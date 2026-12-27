@@ -7,6 +7,8 @@ PLAN.md
 
 # Build outputs
 /build/
+/frontend/node_modules/
+/frontend/dist/
 *.obj
 *.o
 *.pdb
