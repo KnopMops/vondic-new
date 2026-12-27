@@ -4,7 +4,7 @@ function oauth_register_client(Request $req): string {
     $name = trim($req->param("name"));
     $redirectUri = trim($req->param("redirect_uri"));
     if ($name === "" || $redirectUri === "") {
-        return json_error("validation_error", "name and redirect_uri are required");
+        return json_error("validation_error", "Укажите название приложения (name) и redirect_uri");
     }
 
     $clientId = gen_id("vapp");
@@ -32,13 +32,13 @@ function oauth_authorize(Request $req): string {
 
     $username = auth_get_user($token);
     if ($username === "") {
-        return json_error("unauthorized", "Login to Vondic first");
+        return json_error("unauthorized", "Сначала выполните вход в аккаунт Vondic");
     }
 
     $clients = new Store("oauth_clients");
     $rawClient = $clients->get($clientId);
     if ($rawClient === "") {
-        return json_error("invalid_client", "Unknown client_id");
+        return json_error("invalid_client", "Неизвестный client_id");
     }
 
     $code = gen_id("vcode");
@@ -63,22 +63,22 @@ function oauth_exchange_token(Request $req): string {
     $clients = new Store("oauth_clients");
     $rawClient = $clients->get($clientId);
     if ($rawClient === "") {
-        return json_error("invalid_client", "Unknown client_id");
+        return json_error("invalid_client", "Неизвестный client_id");
     }
     $client = json_decode($rawClient);
     if ($client["client_secret"] !== $clientSecret) {
-        return json_error("invalid_client", "Wrong client_secret");
+        return json_error("invalid_client", "Неверный client_secret");
     }
 
     $rawCode = cache_get("oauth_code:" . $code);
     if ($rawCode === "") {
-        return json_error("invalid_grant", "Authorization code expired or used");
+        return json_error("invalid_grant", "Код авторизации истёк или уже использован");
     }
     cache_del("oauth_code:" . $code);
 
     $grant = json_decode($rawCode);
     if ($grant["client_id"] !== $clientId) {
-        return json_error("invalid_grant", "Code does not belong to this client");
+        return json_error("invalid_grant", "Код авторизации выдан другому приложению");
     }
 
     $username = $grant["username"];
@@ -95,7 +95,7 @@ function oauth_userinfo(Request $req): string {
     $token = $req->query("token");
     $username = auth_get_user($token);
     if ($username === "") {
-        return json_error("unauthorized", "Invalid access_token");
+        return json_error("unauthorized", "Недействительный access_token");
     }
     $users = new Store("users");
     $raw = $users->get($username);

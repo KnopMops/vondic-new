@@ -6,12 +6,12 @@ function auth_handle_register(Request $req): string {
     $display = trim($req->param("display_name"));
 
     if ($username === "" || $password === "") {
-        return json_error("validation_error", "username and password are required");
+        return json_error("validation_error", "Укажите имя пользователя и пароль");
     }
 
     $users = new Store("users");
     if ($users->get($username) !== "") {
-        return json_error("user_exists", "Username already taken");
+        return json_error("user_exists", "Это имя пользователя уже занято");
     }
 
     $uid = gen_id("usr");
@@ -39,12 +39,12 @@ function auth_handle_login(Request $req): string {
     $users = new Store("users");
     $raw = $users->get($username);
     if ($raw === "") {
-        return json_error("invalid_credentials", "User not found");
+        return json_error("invalid_credentials", "Пользователь не найден");
     }
 
     $user = json_decode($raw);
     if (!auth_verify_password($password, $user["password_hash"])) {
-        return json_error("invalid_credentials", "Wrong password");
+        return json_error("invalid_credentials", "Неверный пароль");
     }
 
     $token = auth_issue_token($user["id"], $username);
@@ -62,7 +62,7 @@ function auth_handle_me(Request $req): string {
     }
     $username = auth_get_user($token);
     if ($username === "") {
-        return json_error("unauthorized", "Invalid or expired JWT");
+        return json_error("unauthorized", "Недействительный или просроченный JWT-токен");
     }
     return json_ok([
         "authenticated" => "true",
@@ -75,5 +75,5 @@ function auth_handle_logout(Request $req): string {
     if ($token !== "") {
         auth_revoke_token($token);
     }
-    return json_ok(["status" => "logged_out"]);
+    return json_ok(["status" => "Выход выполнен успешно"]);
 }

@@ -476,11 +476,11 @@ inline void http_serve(int64_t port, HttpHandler handler) {
     addr.sin_port = htons(static_cast<uint16_t>(port));
 
     if (bind(server_fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
-        std::cerr << "[vphp] Failed to bind port " << port << "\n";
+        std::cerr << "[vphp] Не удалось занять порт " << port << "\n";
         return;
     }
     listen(server_fd, 256);
-    std::cout << "[vphp] Native HTTP server listening on http://127.0.0.1:" << port << "\n" << std::flush;
+    std::cout << "[vphp] Нативный HTTP-сервер запущен на http://127.0.0.1:" << port << "\n" << std::flush;
 
     while (true) {
         sockaddr_in client_addr{};
@@ -511,7 +511,7 @@ inline void http_serve(int64_t port, HttpHandler handler) {
                 "Content-Security-Policy: default-src 'self'\r\n";
 
             if (!rate_limit_allow(client_ip, 120)) {
-                std::string body = R"({"error":"rate_limited","message":"Too many requests"})";
+                std::string body = R"({"error":"rate_limited","message":"Слишком много запросов, попробуйте позже"})";
                 std::string resp =
                     "HTTP/1.1 429 Too Many Requests\r\n"
                     "Content-Type: application/json; charset=utf-8\r\n" +

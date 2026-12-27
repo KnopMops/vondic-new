@@ -45,9 +45,9 @@ function handle(string $method, string $path, string $body): string {
 env_load(".env");
 $pgOk = pg_init_from_env();
 if ($pgOk) {
-    echo "[vondic] Connected to PostgreSQL\n";
+    echo "[vondic] Подключено к PostgreSQL\n";
 } else {
-    echo "[vondic] PostgreSQL offline, running with in-memory Store + LRU Cache\n";
+    echo "[vondic] PostgreSQL недоступен, работаем на встроенном Store + LRU кэше\n";
 }
 
 $port = env_int("APP_PORT");

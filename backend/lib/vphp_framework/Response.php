@@ -22,6 +22,7 @@ function json_error(string $code, string $message): string {
 function json_not_found(string $method, string $path): string {
     return json_encode([
         "error" => "not_found",
+        "message" => "Маршрут не найден",
         "method" => $method,
         "path" => $path
     ]);
