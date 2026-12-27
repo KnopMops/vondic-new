@@ -8,5 +8,4 @@ require_once "Cache.php";
 require_once "Jwt.php";
 require_once "Pg.php";
 require_once "Orm.php";
-require_once "Models.php";
 require_once "Auth.php";

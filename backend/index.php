@@ -1,9 +1,21 @@
 <?php
 
+// Framework
 require_once "lib/vphp_framework/vphp.php";
-require_once "migrations.php";
-require_once "auth.php";
-require_once "oauth.php";
+
+// Database
+require_once "database/migrations.php";
+
+// Models
+require_once "models/UserModel.php";
+require_once "models/OAuthClientModel.php";
+require_once "models/ChannelModel.php";
+require_once "models/MessageModel.php";
+require_once "models/CallRoomModel.php";
+
+// Modules (NestJS-style: service + controller)
+require_once "modules/auth/auth.controller.php";
+require_once "modules/oauth/oauth.controller.php";
 
 function handle(string $method, string $path, string $body): string {
     $req = new Request($method, $path, $body);
@@ -12,32 +24,32 @@ function handle(string $method, string $path, string $body): string {
         return html_page(cfg("title"), "<h1>Hello World — " . cfg("title") . "</h1>");
     }
 
-    // Core Auth (JWT + Argon2id)
+    // Auth Module
     if (route_is($req, "POST", "/api/auth/register")) {
-        return auth_handle_register($req);
+        return auth_controller_register($req);
     }
     if (route_is($req, "POST", "/api/auth/login")) {
-        return auth_handle_login($req);
+        return auth_controller_login($req);
     }
     if (route_is($req, "GET", "/api/auth/me")) {
-        return auth_handle_me($req);
+        return auth_controller_me($req);
     }
     if (route_is($req, "POST", "/api/auth/logout")) {
-        return auth_handle_logout($req);
+        return auth_controller_logout($req);
     }
 
-    // OAuth 2.0 Provider (Unified SSO for Vondic & third-party sites)
+    // OAuth 2.0 Module
     if (route_is($req, "POST", "/oauth/clients")) {
-        return oauth_register_client($req);
+        return oauth_controller_register_client($req);
     }
     if (route_is($req, "GET", "/oauth/authorize")) {
-        return oauth_authorize($req);
+        return oauth_controller_authorize($req);
     }
     if (route_is($req, "POST", "/oauth/token")) {
-        return oauth_exchange_token($req);
+        return oauth_controller_token($req);
     }
     if (route_is($req, "GET", "/oauth/userinfo")) {
-        return oauth_userinfo($req);
+        return oauth_controller_userinfo($req);
     }
 
     return json_not_found($method, $path);

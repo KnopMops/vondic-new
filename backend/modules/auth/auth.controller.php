@@ -1,0 +1,41 @@
+<?php
+
+require_once "auth.service.php";
+
+function auth_controller_register(Request $req): string {
+    return auth_service_register(
+        trim($req->param("username")),
+        $req->param("password"),
+        trim($req->param("display_name"))
+    );
+}
+
+function auth_controller_login(Request $req): string {
+    return auth_service_login(
+        trim($req->param("username")),
+        $req->param("password")
+    );
+}
+
+function auth_controller_me(Request $req): string {
+    $token = $req->query("token");
+    if ($token === "") {
+        $token = $req->param("token");
+    }
+    $username = auth_get_user($token);
+    if ($username === "") {
+        return json_error("unauthorized", "Недействительный или просроченный JWT-токен");
+    }
+    return json_ok([
+        "authenticated" => "true",
+        "username" => $username
+    ]);
+}
+
+function auth_controller_logout(Request $req): string {
+    $token = $req->param("token");
+    if ($token !== "") {
+        auth_revoke_token($token);
+    }
+    return json_ok(["status" => "Выход выполнен успешно"]);
+}

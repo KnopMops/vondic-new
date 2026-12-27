@@ -1,8 +1,6 @@
 <?php
 
-function oauth_register_client(Request $req): string {
-    $name = trim($req->param("name"));
-    $redirectUri = trim($req->param("redirect_uri"));
+function oauth_service_register_client(string $name, string $redirectUri): string {
     if ($name === "" || $redirectUri === "") {
         return json_error("validation_error", "Укажите название приложения (name) и redirect_uri");
     }
@@ -19,18 +17,11 @@ function oauth_register_client(Request $req): string {
         "created_at" => now_ms()
     ]);
 
-    return json_created([
-        "client_id" => $clientId,
-        "client_secret" => $clientSecret,
-        "name" => $name,
-        "redirect_uri" => $redirectUri
-    ]);
+    $model = new OAuthClientModel($clientId, $clientSecret, $name, $redirectUri);
+    return $model->toJson();
 }
 
-function oauth_authorize(Request $req): string {
-    $clientId = $req->query("client_id");
-    $token = $req->query("token");
-
+function oauth_service_authorize(string $clientId, string $token): string {
     $username = auth_get_user($token);
     if ($username === "") {
         return json_error("unauthorized", "Сначала выполните вход в аккаунт Vondic");
@@ -57,11 +48,7 @@ function oauth_authorize(Request $req): string {
     ]);
 }
 
-function oauth_exchange_token(Request $req): string {
-    $code = $req->param("code");
-    $clientId = $req->param("client_id");
-    $clientSecret = $req->param("client_secret");
-
+function oauth_service_exchange_token(string $code, string $clientId, string $clientSecret): string {
     $q = orm_table("oauth_clients");
     $q->where("client_id", $clientId);
     $q->limit(1);
@@ -94,8 +81,7 @@ function oauth_exchange_token(Request $req): string {
     ]);
 }
 
-function oauth_userinfo(Request $req): string {
-    $token = $req->query("token");
+function oauth_service_userinfo(string $token): string {
     $username = auth_get_user($token);
     if ($username === "") {
         return json_error("unauthorized", "Недействительный access_token");

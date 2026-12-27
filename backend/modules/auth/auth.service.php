@@ -1,10 +1,6 @@
 <?php
 
-function auth_handle_register(Request $req): string {
-    $username = trim($req->param("username"));
-    $password = $req->param("password");
-    $display = trim($req->param("display_name"));
-
+function auth_service_register(string $username, string $password, string $display): string {
     if ($username === "" || $password === "") {
         return json_error("validation_error", "Укажите имя пользователя и пароль");
     }
@@ -36,10 +32,7 @@ function auth_handle_register(Request $req): string {
     ]);
 }
 
-function auth_handle_login(Request $req): string {
-    $username = trim($req->param("username"));
-    $password = $req->param("password");
-
+function auth_service_login(string $username, string $password): string {
     $q = orm_table("users");
     $q->where("username", $username);
     $q->limit(1);
@@ -58,27 +51,4 @@ function auth_handle_login(Request $req): string {
         "username" => $username,
         "token" => $token
     ]);
-}
-
-function auth_handle_me(Request $req): string {
-    $token = $req->query("token");
-    if ($token === "") {
-        $token = $req->param("token");
-    }
-    $username = auth_get_user($token);
-    if ($username === "") {
-        return json_error("unauthorized", "Недействительный или просроченный JWT-токен");
-    }
-    return json_ok([
-        "authenticated" => "true",
-        "username" => $username
-    ]);
-}
-
-function auth_handle_logout(Request $req): string {
-    $token = $req->param("token");
-    if ($token !== "") {
-        auth_revoke_token($token);
-    }
-    return json_ok(["status" => "Выход выполнен успешно"]);
 }
