@@ -3,11 +3,13 @@
 class Request {
     public string $method;
     public string $path;
+    public string $rawPath;
     public string $body;
 
     public function __construct(string $method, string $path, string $body) {
         $this->method = $method;
-        $this->path = $path;
+        $this->rawPath = $path;
+        $this->path = path_clean($path);
         $this->body = $body;
     }
 
@@ -34,6 +36,10 @@ class Request {
     public function param(string $key): string {
         $data = json_decode($this->body);
         return $data[$key];
+    }
+
+    public function query(string $key): string {
+        return query_get($this->rawPath, $key);
     }
 
     public function pathStartsWith(string $prefix): bool {

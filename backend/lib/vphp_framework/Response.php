@@ -8,6 +8,10 @@ function json_created(array $data): string {
     return json_encode($data);
 }
 
+function json_list(array $rawJsonItems): string {
+    return json_raw_list($rawJsonItems);
+}
+
 function json_error(string $code, string $message): string {
     return json_encode([
         "error" => $code,

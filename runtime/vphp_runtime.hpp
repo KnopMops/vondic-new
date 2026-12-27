@@ -4,7 +4,9 @@
 #include <cctype>
 #include <chrono>
 #include <cstdint>
+#include <fstream>
 #include <functional>
+#include <iomanip>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -160,6 +162,126 @@ inline Array kv_list(const std::string& list_key) {
         for (const auto& item : it->second) a.push(item);
     }
     return a;
+}
+
+inline void kv_del(const std::string& key) {
+    std::lock_guard<std::mutex> lock(kv_mutex());
+    kv_store().erase(key);
+    kv_lists().erase(key);
+}
+
+inline Array kv_keys(const std::string& prefix) {
+    std::lock_guard<std::mutex> lock(kv_mutex());
+    Array a;
+    for (const auto& [k, _] : kv_store()) {
+        if (k.size() >= prefix.size() && k.compare(0, prefix.size(), prefix) == 0) {
+            a.push(k);
+        }
+    }
+    return a;
+}
+
+inline Array kv_search(const std::string& prefix, const std::string& query) {
+    std::lock_guard<std::mutex> lock(kv_mutex());
+    Array a;
+    std::string q = query;
+    std::transform(q.begin(), q.end(), q.begin(), [](unsigned char c) { return std::tolower(c); });
+    for (const auto& [k, v] : kv_store()) {
+        if (k.size() >= prefix.size() && k.compare(0, prefix.size(), prefix) == 0) {
+            std::string vl = v;
+            std::transform(vl.begin(), vl.end(), vl.begin(), [](unsigned char c) { return std::tolower(c); });
+            if (q.empty() || vl.find(q) != std::string::npos) {
+                a.push(v);
+            }
+        }
+    }
+    return a;
+}
+
+inline bool kv_save(const std::string& filepath) {
+    std::lock_guard<std::mutex> lock(kv_mutex());
+    std::ofstream out(filepath, std::ios::binary);
+    if (!out) return false;
+    for (const auto& [k, v] : kv_store()) {
+        out << "K\t" << k << "\t" << v << "\n";
+    }
+    for (const auto& [k, vec] : kv_lists()) {
+        for (const auto& item : vec) {
+            out << "L\t" << k << "\t" << item << "\n";
+        }
+    }
+    return true;
+}
+
+inline bool kv_load(const std::string& filepath) {
+    std::lock_guard<std::mutex> lock(kv_mutex());
+    std::ifstream in(filepath, std::ios::binary);
+    if (!in) return false;
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.size() < 3) continue;
+        char kind = line[0];
+        auto tab2 = line.find('\t', 2);
+        if (tab2 == std::string::npos) continue;
+        std::string k = line.substr(2, tab2 - 2);
+        std::string v = line.substr(tab2 + 1);
+        if (kind == 'K') kv_store()[k] = v;
+        else if (kind == 'L') kv_lists()[k].push_back(v);
+    }
+    return true;
+}
+
+inline std::string hash_str(const std::string& s) {
+    uint64_t h1 = 14695981039346656037ULL;
+    uint64_t h2 = 1099511628211ULL;
+    for (unsigned char c : s) {
+        h1 ^= c;
+        h1 *= 1099511628211ULL;
+        h2 = (h2 * 31) ^ (c + 0x9e3779b97f4a7c15ULL);
+    }
+    std::ostringstream oss;
+    oss << std::hex << std::setfill('0') << std::setw(16) << h1 << std::setw(16) << h2;
+    return oss.str();
+}
+
+inline std::string gen_id(const std::string& prefix) {
+    static std::mutex m;
+    static int64_t seq = 1;
+    std::lock_guard<std::mutex> lock(m);
+    return prefix + "_" + std::to_string(now_ms()) + "_" + std::to_string(seq++);
+}
+
+inline std::string path_clean(const std::string& path) {
+    auto q = path.find('?');
+    return q == std::string::npos ? path : path.substr(0, q);
+}
+
+inline std::string query_get(const std::string& path, const std::string& key) {
+    auto q = path.find('?');
+    if (q == std::string::npos) return "";
+    std::string qs = path.substr(q + 1);
+    std::string needle = key + "=";
+    size_t pos = 0;
+    while (pos < qs.size()) {
+        auto amp = qs.find('&', pos);
+        std::string pair = amp == std::string::npos ? qs.substr(pos) : qs.substr(pos, amp - pos);
+        if (pair.compare(0, needle.size(), needle) == 0) {
+            return pair.substr(needle.size());
+        }
+        if (amp == std::string::npos) break;
+        pos = amp + 1;
+    }
+    return "";
+}
+
+inline std::string json_raw_list(const Array& a) {
+    std::string out = "[";
+    for (size_t i = 0; i < a.entries.size(); ++i) {
+        if (i > 0) out += ",";
+        out += a.entries[i].second;
+    }
+    out += "]";
+    return out;
 }
 
 inline std::string trim(const std::string& s) {
