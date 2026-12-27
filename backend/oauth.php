@@ -10,13 +10,14 @@ function oauth_register_client(Request $req): string {
     $clientId = gen_id("vapp");
     $clientSecret = hash_str($clientId . "_" . now_ms() . "_secret");
 
-    $clients = new Store("oauth_clients");
-    $clients->set($clientId, json_encode([
+    $ins = orm_table("oauth_clients");
+    $ins->insert([
         "client_id" => $clientId,
         "client_secret" => $clientSecret,
         "name" => $name,
-        "redirect_uri" => $redirectUri
-    ]));
+        "redirect_uri" => $redirectUri,
+        "created_at" => now_ms()
+    ]);
 
     return json_created([
         "client_id" => $clientId,
@@ -35,9 +36,11 @@ function oauth_authorize(Request $req): string {
         return json_error("unauthorized", "Сначала выполните вход в аккаунт Vondic");
     }
 
-    $clients = new Store("oauth_clients");
-    $rawClient = $clients->get($clientId);
-    if ($rawClient === "") {
+    $q = orm_table("oauth_clients");
+    $q->where("client_id", $clientId);
+    $q->limit(1);
+    $client = pg_first_row($q->selectJson());
+    if ($client["client_id"] === "") {
         return json_error("invalid_client", "Неизвестный client_id");
     }
 
@@ -47,7 +50,6 @@ function oauth_authorize(Request $req): string {
         "username" => $username
     ]), 60);
 
-    $client = json_decode($rawClient);
     return json_ok([
         "code" => $code,
         "redirect_uri" => $client["redirect_uri"] . "?code=" . $code,
@@ -60,12 +62,13 @@ function oauth_exchange_token(Request $req): string {
     $clientId = $req->param("client_id");
     $clientSecret = $req->param("client_secret");
 
-    $clients = new Store("oauth_clients");
-    $rawClient = $clients->get($clientId);
-    if ($rawClient === "") {
+    $q = orm_table("oauth_clients");
+    $q->where("client_id", $clientId);
+    $q->limit(1);
+    $client = pg_first_row($q->selectJson());
+    if ($client["client_id"] === "") {
         return json_error("invalid_client", "Неизвестный client_id");
     }
-    $client = json_decode($rawClient);
     if ($client["client_secret"] !== $clientSecret) {
         return json_error("invalid_client", "Неверный client_secret");
     }
@@ -97,12 +100,13 @@ function oauth_userinfo(Request $req): string {
     if ($username === "") {
         return json_error("unauthorized", "Недействительный access_token");
     }
-    $users = new Store("users");
-    $raw = $users->get($username);
-    if ($raw === "") {
+    $q = orm_table("users");
+    $q->where("username", $username);
+    $q->limit(1);
+    $u = pg_first_row($q->selectJson());
+    if ($u["id"] === "") {
         return json_ok(["username" => $username]);
     }
-    $u = json_decode($raw);
     return json_ok([
         "id" => $u["id"],
         "username" => $u["username"],

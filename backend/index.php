@@ -1,6 +1,7 @@
 <?php
 
 require_once "lib/vphp_framework/vphp.php";
+require_once "migrations.php";
 require_once "auth.php";
 require_once "oauth.php";
 
@@ -46,6 +47,7 @@ env_load(".env");
 $pgOk = pg_init_from_env();
 if ($pgOk) {
     echo "[vondic] Подключено к PostgreSQL\n";
+    db_migrate();
 } else {
     echo "[vondic] PostgreSQL недоступен, работаем на встроенном Store + LRU кэше\n";
 }

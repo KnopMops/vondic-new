@@ -9,20 +9,24 @@ function auth_handle_register(Request $req): string {
         return json_error("validation_error", "Укажите имя пользователя и пароль");
     }
 
-    $users = new Store("users");
-    if ($users->get($username) !== "") {
+    $q = orm_table("users");
+    $q->where("username", $username);
+    $q->limit(1);
+    $existing = pg_first_row($q->selectJson());
+    if ($existing["id"] !== "") {
         return json_error("user_exists", "Это имя пользователя уже занято");
     }
 
     $uid = gen_id("usr");
     $hash = auth_hash_password($password);
-    $userRecord = json_encode([
+    $ins = orm_table("users");
+    $ins->insert([
         "id" => $uid,
         "username" => $username,
         "display_name" => $display,
-        "password_hash" => $hash
+        "password_hash" => $hash,
+        "created_at" => now_ms()
     ]);
-    $users->set($username, $userRecord);
 
     $token = auth_issue_token($uid, $username);
     return json_created([
@@ -36,13 +40,14 @@ function auth_handle_login(Request $req): string {
     $username = trim($req->param("username"));
     $password = $req->param("password");
 
-    $users = new Store("users");
-    $raw = $users->get($username);
-    if ($raw === "") {
+    $q = orm_table("users");
+    $q->where("username", $username);
+    $q->limit(1);
+    $user = pg_first_row($q->selectJson());
+    if ($user["id"] === "") {
         return json_error("invalid_credentials", "Пользователь не найден");
     }
 
-    $user = json_decode($raw);
     if (!auth_verify_password($password, $user["password_hash"])) {
         return json_error("invalid_credentials", "Неверный пароль");
     }
