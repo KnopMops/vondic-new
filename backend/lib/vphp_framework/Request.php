@@ -19,7 +19,28 @@ class Request {
         return $this->method === "POST";
     }
 
+    public function isPut(): bool {
+        return $this->method === "PUT";
+    }
+
+    public function isDelete(): bool {
+        return $this->method === "DELETE";
+    }
+
     public function json(): array {
         return json_decode($this->body);
+    }
+
+    public function param(string $key): string {
+        $data = json_decode($this->body);
+        return $data[$key];
+    }
+
+    public function pathStartsWith(string $prefix): bool {
+        return str_starts_with($this->path, $prefix);
+    }
+
+    public function pathTail(string $prefix): string {
+        return str_after($this->path, $prefix);
     }
 }

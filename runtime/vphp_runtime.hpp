@@ -190,6 +190,17 @@ inline std::string str_replace(const std::string& from, const std::string& to, s
     return subject;
 }
 
+inline bool str_starts_with(const std::string& s, const std::string& prefix) {
+    return s.size() >= prefix.size() && s.compare(0, prefix.size(), prefix) == 0;
+}
+
+inline std::string str_after(const std::string& s, const std::string& prefix) {
+    if (str_starts_with(s, prefix)) {
+        return s.substr(prefix.size());
+    }
+    return "";
+}
+
 inline std::string json_escape(const std::string& s) {
     std::string out;
     out.reserve(s.size() + 4);

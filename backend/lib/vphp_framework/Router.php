@@ -17,3 +17,7 @@ class Route {
 function route_is(Request $req, string $method, string $path): bool {
     return $req->method === $method && $req->path === $path;
 }
+
+function route_prefix(Request $req, string $method, string $prefix): bool {
+    return $req->method === $method && $req->pathStartsWith($prefix);
+}
