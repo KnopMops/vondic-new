@@ -39,3 +39,11 @@ function auth_controller_logout(Request $req): string {
     }
     return json_ok(["status" => "Выход выполнен успешно"]);
 }
+
+function auth_controller_2fa_send(Request $req): string {
+    return auth_service_2fa_send($req->param("token"), trim($req->param("email")));
+}
+
+function auth_controller_2fa_verify(Request $req): string {
+    return auth_service_2fa_verify($req->param("token"), trim($req->param("code")));
+}

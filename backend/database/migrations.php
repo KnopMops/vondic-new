@@ -4,6 +4,11 @@ function db_migrate(): void {
     pg_sql("CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, display_name TEXT NOT NULL, password_hash TEXT NOT NULL, bio TEXT NOT NULL DEFAULT '', avatar_url TEXT NOT NULL DEFAULT '', created_at BIGINT NOT NULL)");
     pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS bio TEXT NOT NULL DEFAULT ''");
     pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url TEXT NOT NULL DEFAULT ''");
+    pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT NOT NULL DEFAULT ''");
+    pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS theme TEXT NOT NULL DEFAULT 'dark'");
+    pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS accent_color TEXT NOT NULL DEFAULT '#2D81E0'");
+    pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS two_fa_enabled BOOLEAN NOT NULL DEFAULT FALSE");
+    pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS setup_complete BOOLEAN NOT NULL DEFAULT FALSE");
     pg_sql("CREATE TABLE IF NOT EXISTS oauth_clients (client_id TEXT PRIMARY KEY, client_secret TEXT NOT NULL, name TEXT NOT NULL, redirect_uri TEXT NOT NULL, created_at BIGINT NOT NULL)");
     pg_sql("CREATE TABLE IF NOT EXISTS friendships (id TEXT PRIMARY KEY, user_name TEXT NOT NULL, friend_name TEXT NOT NULL, status TEXT NOT NULL, created_at BIGINT NOT NULL)");
     pg_sql("CREATE TABLE IF NOT EXISTS chats (id TEXT PRIMARY KEY, title TEXT NOT NULL, is_group BOOLEAN NOT NULL DEFAULT FALSE, created_by TEXT NOT NULL, created_at BIGINT NOT NULL)");

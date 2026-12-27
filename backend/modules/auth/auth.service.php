@@ -21,6 +21,7 @@ function auth_service_register(string $username, string $password, string $displ
         "username" => $username,
         "display_name" => $display,
         "password_hash" => $hash,
+        "setup_complete" => "false",
         "created_at" => now_ms()
     ]);
 
@@ -28,7 +29,8 @@ function auth_service_register(string $username, string $password, string $displ
     return json_created([
         "id" => $uid,
         "username" => $username,
-        "token" => $token
+        "token" => $token,
+        "setup_complete" => "false"
     ]);
 }
 
@@ -46,9 +48,58 @@ function auth_service_login(string $username, string $password): string {
     }
 
     $token = auth_issue_token($user["id"], $username);
+    $done = "false";
+    if ($user["setup_complete"] === "t" || $user["setup_complete"] === "true") {
+        $done = "true";
+    }
     return json_ok([
         "id" => $user["id"],
         "username" => $username,
-        "token" => $token
+        "token" => $token,
+        "setup_complete" => $done
+    ]);
+}
+
+function auth_service_2fa_send(string $token, string $email): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    if ($email === "" || !str_contains($email, "@")) {
+        return json_error("validation_error", "Укажите корректный email");
+    }
+    $code = gen_code_6();
+    cache_set("2fa:" . $me, $code . "|" . $email, 300);
+    mail_send($email, "Vondic 2FA: код подтверждения", "Ваш код подтверждения: " . $code . " (действует 5 минут)");
+    return json_ok([
+        "sent" => "true",
+        "email" => $email
+    ]);
+}
+
+function auth_service_2fa_verify(string $token, string $code): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $stored = cache_get("2fa:" . $me);
+    if ($stored === "") {
+        return json_error("expired", "Код истёк или не запрашивался");
+    }
+    if (!str_starts_with($stored, $code . "|")) {
+        return json_error("invalid_code", "Неверный 6-значный код");
+    }
+    $email = str_after($stored, $code . "|");
+    cache_del("2fa:" . $me);
+
+    $q = orm_table("users");
+    $q->where("username", $me);
+    $q->update([
+        "email" => $email,
+        "two_fa_enabled" => "true"
+    ]);
+    return json_ok([
+        "two_fa_enabled" => "true",
+        "email" => $email
     ]);
 }

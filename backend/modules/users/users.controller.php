@@ -26,3 +26,14 @@ function users_controller_by_username(Request $req): string {
     }
     return users_service_get_profile($uname);
 }
+
+function users_controller_setup(Request $req): string {
+    return users_service_complete_setup(
+        $req->param("token"),
+        trim($req->param("display_name")),
+        trim($req->param("bio")),
+        trim($req->param("avatar_url")),
+        trim($req->param("theme")),
+        trim($req->param("accent_color"))
+    );
+}

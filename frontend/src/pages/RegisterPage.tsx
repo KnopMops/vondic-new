@@ -43,6 +43,8 @@ export function RegisterPage({ onNavigate }: RegisterPageProps) {
         });
         if (!saved.ok) {
           setError(saved.error || 'Лимит аккаунтов');
+        } else if (data.setup_complete !== 'true') {
+          onNavigate('/setup');
         } else {
           setDoneUser(data.username);
         }

@@ -31,3 +31,33 @@ function users_service_update_me(string $token, string $displayName, string $bio
     ]);
     return users_service_get_profile($username);
 }
+
+function users_service_complete_setup(
+    string $token,
+    string $displayName,
+    string $bio,
+    string $avatarUrl,
+    string $theme,
+    string $accentColor
+): string {
+    $username = auth_get_user($token);
+    if ($username === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $q = orm_table("users");
+    $q->where("username", $username);
+    $q->update([
+        "display_name" => $displayName,
+        "bio" => $bio,
+        "avatar_url" => $avatarUrl,
+        "theme" => $theme,
+        "accent_color" => $accentColor,
+        "setup_complete" => "true"
+    ]);
+    return json_ok([
+        "username" => $username,
+        "setup_complete" => "true",
+        "theme" => $theme,
+        "accent_color" => $accentColor
+    ]);
+}

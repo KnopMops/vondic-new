@@ -44,6 +44,12 @@ function handle(string $method, string $path, string $body): string {
     if (route_is($req, "POST", "/api/auth/logout")) {
         return auth_controller_logout($req);
     }
+    if (route_is($req, "POST", "/api/auth/2fa/send")) {
+        return auth_controller_2fa_send($req);
+    }
+    if (route_is($req, "POST", "/api/auth/2fa/verify")) {
+        return auth_controller_2fa_verify($req);
+    }
 
     // OAuth 2.0 Module
     if (route_is($req, "POST", "/oauth/clients")) {
@@ -65,6 +71,9 @@ function handle(string $method, string $path, string $body): string {
     }
     if (route_is($req, "PUT", "/api/users/me")) {
         return users_controller_update_me($req);
+    }
+    if (route_is($req, "PUT", "/api/users/setup")) {
+        return users_controller_setup($req);
     }
     if (route_prefix($req, "GET", "/api/users/")) {
         return users_controller_by_username($req);

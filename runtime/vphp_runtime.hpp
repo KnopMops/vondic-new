@@ -167,6 +167,54 @@ inline int64_t env_int(const std::string& key) {
     try { return std::stoll(v); } catch (...) { return 0; }
 }
 
+// Email dispatcher (logs locally for dev + supports SMTP_HOST from .env)
+inline bool mail_send(const std::string& to, const std::string& subject, const std::string& body) {
+    std::cout << "[vphp-mail] -> " << to << " | " << subject << " | " << body << "\n" << std::flush;
+    std::string smtp_host = env_get("SMTP_HOST");
+    if (smtp_host.empty()) {
+        return true;
+    }
+    int64_t smtp_port = env_int("SMTP_PORT");
+    if (smtp_port == 0) smtp_port = 25;
+#ifdef _WIN32
+    SOCKET fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (fd == INVALID_SOCKET) return false;
+#else
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return false;
+#endif
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(static_cast<uint16_t>(smtp_port));
+    inet_pton(AF_INET, smtp_host.c_str(), &addr.sin_addr);
+    if (connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0) {
+        std::string from = env_get("SMTP_FROM");
+        if (from.empty()) from = "noreply@vondic.app";
+        std::string msg =
+            "EHLO vondic.local\r\n"
+            "MAIL FROM:<" + from + ">\r\n"
+            "RCPT TO:<" + to + ">\r\n"
+            "DATA\r\n"
+            "From: Vondic <" + from + ">\r\n"
+            "To: <" + to + ">\r\n"
+            "Subject: " + subject + "\r\n\r\n" +
+            body + "\r\n.\r\nQUIT\r\n";
+        send(fd, msg.data(), static_cast<int>(msg.size()), 0);
+    }
+#ifdef _WIN32
+    closesocket(fd);
+#else
+    close(fd);
+#endif
+    return true;
+}
+
+inline std::string gen_code_6() {
+    int64_t v = (steady_ms() ^ (now_ms() * 31)) % 900000;
+    if (v < 0) v = -v;
+    return std::to_string(100000 + v);
+}
+
 // Thread-safe in-memory KV & list store for native PHP backends
 inline std::mutex& kv_mutex() {
     static std::mutex m;

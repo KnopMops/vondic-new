@@ -17,6 +17,7 @@ import { VondicLogo } from './components/VondicLogo';
 import { LoginPage } from './pages/LoginPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { OAuthAuthorizePage } from './pages/OAuthAuthorizePage';
+import { SetupPage } from './pages/SetupPage';
 import {
   getAccounts,
   getActiveAccount,
@@ -50,6 +51,9 @@ export default function App() {
   }
   if (pathname === '/oauth/authorize') {
     return <OAuthAuthorizePage onNavigate={navigate} />;
+  }
+  if (pathname === '/setup') {
+    return <SetupPage onNavigate={navigate} />;
   }
 
   const accounts = getAccounts();
