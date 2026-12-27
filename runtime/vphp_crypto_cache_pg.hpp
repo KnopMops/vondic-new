@@ -198,6 +198,91 @@ inline std::string argon2_hash(const std::string& password, const std::string& s
 }
 
 // ============================================================================
+// 1.5. VProto AEAD Encryption (SHA-256 CTR + HMAC-SHA256 Encrypt-then-MAC)
+// ============================================================================
+inline std::string vproto_encrypt(const std::string& plaintext, const std::string& secret) {
+    if (secret.empty()) return plaintext;
+    // Derive 12-byte nonce from steady clock + counter
+    static std::mutex nmtx;
+    static uint64_t nseq = 1;
+    uint64_t s1, s2;
+    {
+        std::lock_guard<std::mutex> lk(nmtx);
+        s1 = static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+        s2 = nseq++;
+    }
+    uint8_t nonce[12];
+    for (int i = 0; i < 8; ++i) nonce[i] = static_cast<uint8_t>((s1 >> (i * 8)) & 0xFF);
+    for (int i = 0; i < 4; ++i) nonce[8 + i] = static_cast<uint8_t>((s2 >> (i * 8)) & 0xFF);
+
+    auto enc_key = crypto::hmac_sha256(secret, "vproto_enc_key");
+    auto mac_key = crypto::hmac_sha256(secret, "vproto_mac_key");
+
+    std::vector<uint8_t> ct(plaintext.size());
+    uint32_t ctr = 0;
+    for (size_t off = 0; off < plaintext.size(); off += 32, ++ctr) {
+        uint8_t block_in[48];
+        std::memcpy(block_in, enc_key.data(), 32);
+        std::memcpy(block_in + 32, nonce, 12);
+        block_in[44] = (ctr >> 24) & 0xFF;
+        block_in[45] = (ctr >> 16) & 0xFF;
+        block_in[46] = (ctr >> 8) & 0xFF;
+        block_in[47] = ctr & 0xFF;
+        auto ks = crypto::sha256_bytes(block_in, 48);
+        size_t chunk = std::min<size_t>(32, plaintext.size() - off);
+        for (size_t i = 0; i < chunk; ++i) {
+            ct[off + i] = static_cast<uint8_t>(plaintext[off + i]) ^ ks[i];
+        }
+    }
+
+    std::string mac_input(reinterpret_cast<const char*>(nonce), 12);
+    mac_input.append(reinterpret_cast<const char*>(ct.data()), ct.size());
+    std::string mac_key_str(reinterpret_cast<const char*>(mac_key.data()), 32);
+    auto tag = crypto::hmac_sha256(mac_key_str, mac_input);
+
+    return "vp1:" + crypto::base64url_encode(nonce, 12) + "." +
+           crypto::base64url_encode(ct.data(), ct.size()) + "." +
+           crypto::base64url_encode(tag.data(), 16);
+}
+
+inline std::string vproto_decrypt(const std::string& token, const std::string& secret) {
+    if (secret.empty() || token.compare(0, 4, "vp1:") != 0) return token;
+    auto d1 = token.find('.', 4);
+    if (d1 == std::string::npos) return "";
+    auto d2 = token.find('.', d1 + 1);
+    if (d2 == std::string::npos) return "";
+
+    std::string nonce_s = crypto::base64url_decode(token.substr(4, d1 - 4));
+    std::string ct_s = crypto::base64url_decode(token.substr(d1 + 1, d2 - d1 - 1));
+    std::string tag_b64 = token.substr(d2 + 1);
+    if (nonce_s.size() != 12) return "";
+
+    auto enc_key = crypto::hmac_sha256(secret, "vproto_enc_key");
+    auto mac_key = crypto::hmac_sha256(secret, "vproto_mac_key");
+    std::string mac_key_str(reinterpret_cast<const char*>(mac_key.data()), 32);
+    auto expected_tag = crypto::hmac_sha256(mac_key_str, nonce_s + ct_s);
+    if (crypto::base64url_encode(expected_tag.data(), 16) != tag_b64) return "";
+
+    std::string pt(ct_s.size(), '\0');
+    uint32_t ctr = 0;
+    for (size_t off = 0; off < ct_s.size(); off += 32, ++ctr) {
+        uint8_t block_in[48];
+        std::memcpy(block_in, enc_key.data(), 32);
+        std::memcpy(block_in + 32, nonce_s.data(), 12);
+        block_in[44] = (ctr >> 24) & 0xFF;
+        block_in[45] = (ctr >> 16) & 0xFF;
+        block_in[46] = (ctr >> 8) & 0xFF;
+        block_in[47] = ctr & 0xFF;
+        auto ks = crypto::sha256_bytes(block_in, 48);
+        size_t chunk = std::min<size_t>(32, ct_s.size() - off);
+        for (size_t i = 0; i < chunk; ++i) {
+            pt[off + i] = static_cast<char>(static_cast<uint8_t>(ct_s[off + i]) ^ ks[i]);
+        }
+    }
+    return pt;
+}
+
+// ============================================================================
 // 2. High-Performance Sharded LRU + TTL Cache (16 shards, zero-lock contention)
 // ============================================================================
 struct CacheShard {

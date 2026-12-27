@@ -51,12 +51,14 @@ function chats_service_send_message(string $token, string $chatId, string $text)
     }
     $mid = gen_id("msg");
     $ts = now_ms();
+    $secret = env_get("VPROTO_MASTER_KEY");
+    $storedText = vproto_encrypt($text, $secret);
     $ins = orm_table("messages");
     $ins->insert([
         "id" => $mid,
         "chat_id" => $chatId,
         "author" => $me,
-        "text" => $text,
+        "text" => $storedText,
         "ts" => $ts
     ]);
     $m = new MessageModel($mid, $chatId, $me, $text, $ts);

@@ -21,6 +21,7 @@ require_once "modules/friends/friends.controller.php";
 require_once "modules/chats/chats.controller.php";
 require_once "modules/channels/channels.controller.php";
 require_once "modules/calls/calls.controller.php";
+require_once "modules/keys/keys.controller.php";
 require_once "modules/search/search.controller.php";
 
 function handle(string $method, string $path, string $body): string {
@@ -123,6 +124,14 @@ function handle(string $method, string $path, string $body): string {
     }
     if (route_is($req, "GET", "/api/calls")) {
         return calls_controller_list($req);
+    }
+
+    // E2EE Keys Module (X3DH PreKeys)
+    if (route_is($req, "POST", "/api/keys/publish")) {
+        return keys_controller_publish($req);
+    }
+    if (route_prefix($req, "GET", "/api/keys/")) {
+        return keys_controller_get($req);
     }
 
     // Global Search Module

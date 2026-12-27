@@ -3,7 +3,6 @@
 
 # Secrets & local planning docs
 .env
-PLAN.md
 
 # Build outputs
 /build/
@@ -20,3 +19,5 @@ Thumbs.db
 .idea/
 
 PRODUCT.md
+CRYPTO_SPEC.md
+PLAN.md
