@@ -444,6 +444,21 @@ inline Array json_decode(const std::string& s) {
 
 using HttpHandler = std::function<std::string(const std::string&, const std::string&, const std::string&)>;
 
+inline bool rate_limit_allow(const std::string& ip, int max_per_min = 120) {
+    static std::mutex mtx;
+    static std::unordered_map<std::string, std::pair<int64_t, int>> counters;
+    std::lock_guard<std::mutex> lock(mtx);
+    int64_t now_min = steady_ms() / 60000;
+    auto& entry = counters[ip];
+    if (entry.first != now_min) {
+        entry.first = now_min;
+        entry.second = 1;
+        return true;
+    }
+    entry.second++;
+    return entry.second <= max_per_min;
+}
+
 inline void http_serve(int64_t port, HttpHandler handler) {
 #ifdef _WIN32
     WSADATA wsaData;
@@ -468,42 +483,70 @@ inline void http_serve(int64_t port, HttpHandler handler) {
     std::cout << "[vphp] Native HTTP server listening on http://127.0.0.1:" << port << "\n" << std::flush;
 
     while (true) {
+        sockaddr_in client_addr{};
 #ifdef _WIN32
-        SOCKET client_fd = accept(server_fd, nullptr, nullptr);
+        int client_len = sizeof(client_addr);
+        SOCKET client_fd = accept(server_fd, reinterpret_cast<sockaddr*>(&client_addr), &client_len);
         if (client_fd == INVALID_SOCKET) continue;
 #else
-        int client_fd = accept(server_fd, nullptr, nullptr);
+        socklen_t client_len = sizeof(client_addr);
+        int client_fd = accept(server_fd, reinterpret_cast<sockaddr*>(&client_addr), &client_len);
         if (client_fd < 0) continue;
 #endif
-        std::thread([client_fd, handler]() {
-            char buf[8192];
-            int n = recv(client_fd, buf, sizeof(buf) - 1, 0);
-            if (n > 0) {
-                buf[n] = '\0';
-                std::string raw(buf, n);
-                std::istringstream iss(raw);
-                std::string method, path;
-                iss >> method >> path;
+        char ip_buf[INET_ADDRSTRLEN] = "unknown";
+        inet_ntop(AF_INET, &client_addr.sin_addr, ip_buf, sizeof(ip_buf));
+        std::string client_ip(ip_buf);
 
-                std::string body;
-                auto sep = raw.find("\r\n\r\n");
-                if (sep != std::string::npos) {
-                    body = raw.substr(sep + 4);
-                }
+        std::thread([client_fd, client_ip, handler]() {
+            std::string cors_origin = env_get("CORS_ORIGIN");
+            if (cors_origin.empty()) cors_origin = "*";
+            std::string sec_headers =
+                "Access-Control-Allow-Origin: " + cors_origin + "\r\n"
+                "Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS\r\n"
+                "Access-Control-Allow-Headers: Content-Type, Authorization\r\n"
+                "X-Content-Type-Options: nosniff\r\n"
+                "X-Frame-Options: DENY\r\n"
+                "Referrer-Policy: no-referrer\r\n"
+                "X-XSS-Protection: 1; mode=block\r\n"
+                "Content-Security-Policy: default-src 'self'\r\n";
 
-                std::string resp_body = (method == "OPTIONS") ? "" : handler(method, path, body);
-                std::string ctype = (!resp_body.empty() && resp_body[0] == '<')
-                    ? "text/html; charset=utf-8"
-                    : "application/json; charset=utf-8";
+            if (!rate_limit_allow(client_ip, 120)) {
+                std::string body = R"({"error":"rate_limited","message":"Too many requests"})";
                 std::string resp =
-                    "HTTP/1.1 200 OK\r\n"
-                    "Content-Type: " + ctype + "\r\n"
-                    "Access-Control-Allow-Origin: *\r\n"
-                    "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
-                    "Access-Control-Allow-Headers: Content-Type\r\n"
+                    "HTTP/1.1 429 Too Many Requests\r\n"
+                    "Content-Type: application/json; charset=utf-8\r\n" +
+                    sec_headers +
                     "Connection: close\r\n"
-                    "Content-Length: " + std::to_string(resp_body.size()) + "\r\n\r\n" + resp_body;
+                    "Content-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
                 send(client_fd, resp.data(), static_cast<int>(resp.size()), 0);
+            } else {
+                char buf[16384];
+                int n = recv(client_fd, buf, sizeof(buf) - 1, 0);
+                if (n > 0) {
+                    buf[n] = '\0';
+                    std::string raw(buf, n);
+                    std::istringstream iss(raw);
+                    std::string method, path;
+                    iss >> method >> path;
+
+                    std::string body;
+                    auto sep = raw.find("\r\n\r\n");
+                    if (sep != std::string::npos) {
+                        body = raw.substr(sep + 4);
+                    }
+
+                    std::string resp_body = (method == "OPTIONS") ? "" : handler(method, path, body);
+                    std::string ctype = (!resp_body.empty() && resp_body[0] == '<')
+                        ? "text/html; charset=utf-8"
+                        : "application/json; charset=utf-8";
+                    std::string resp =
+                        "HTTP/1.1 200 OK\r\n"
+                        "Content-Type: " + ctype + "\r\n" +
+                        sec_headers +
+                        "Connection: close\r\n"
+                        "Content-Length: " + std::to_string(resp_body.size()) + "\r\n\r\n" + resp_body;
+                    send(client_fd, resp.data(), static_cast<int>(resp.size()), 0);
+                }
             }
 #ifdef _WIN32
             closesocket(client_fd);
