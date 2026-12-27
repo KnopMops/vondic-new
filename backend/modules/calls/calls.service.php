@@ -20,7 +20,9 @@ function calls_service_create(string $token, string $title): string {
         "created_at" => now_ms()
     ]);
     $room = new CallRoomModel($rid, $roomTitle, 1);
-    return $room->toJson();
+    $json = $room->toJson();
+    ws_broadcast("{\"event\":\"call.created\",\"data\":" . $json . "}");
+    return $json;
 }
 
 function calls_service_join(string $token, string $roomId): string {

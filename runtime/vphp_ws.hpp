@@ -1,0 +1,235 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <cstring>
+#include <iostream>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace vphp {
+
+namespace ws_internal {
+
+inline uint32_t rol32(uint32_t v, uint32_t b) { return (v << b) | (v >> (32 - b)); }
+
+// RFC 3174 SHA-1 (required by RFC 6455 WebSocket handshake)
+inline std::array<uint8_t, 20> sha1(const std::string& input) {
+    uint32_t h0 = 0x67452301, h1 = 0xEFCDAB89, h2 = 0x98BADCFE, h3 = 0x10325476, h4 = 0xC3D2E1F0;
+    std::vector<uint8_t> msg(input.begin(), input.end());
+    uint64_t bit_len = static_cast<uint64_t>(msg.size()) * 8;
+    msg.push_back(0x80);
+    while ((msg.size() % 64) != 56) msg.push_back(0x00);
+    for (int i = 7; i >= 0; --i) msg.push_back(static_cast<uint8_t>((bit_len >> (i * 8)) & 0xFF));
+
+    for (size_t chunk = 0; chunk < msg.size(); chunk += 64) {
+        uint32_t w[80];
+        for (int i = 0; i < 16; ++i) {
+            w[i] = (uint32_t(msg[chunk + i * 4]) << 24) |
+                   (uint32_t(msg[chunk + i * 4 + 1]) << 16) |
+                   (uint32_t(msg[chunk + i * 4 + 2]) << 8) |
+                   uint32_t(msg[chunk + i * 4 + 3]);
+        }
+        for (int i = 16; i < 80; ++i) w[i] = rol32(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+        uint32_t a = h0, b = h1, c = h2, d = h3, e = h4;
+        for (int i = 0; i < 80; ++i) {
+            uint32_t f, k;
+            if (i < 20) { f = (b & c) | ((~b) & d); k = 0x5A827999; }
+            else if (i < 40) { f = b ^ c ^ d; k = 0x6ED9EBA1; }
+            else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDC; }
+            else { f = b ^ c ^ d; k = 0xCA62C1D6; }
+            uint32_t temp = rol32(a, 5) + f + e + k + w[i];
+            e = d; d = c; c = rol32(b, 30); b = a; a = temp;
+        }
+        h0 += a; h1 += b; h2 += c; h3 += d; h4 += e;
+    }
+    std::array<uint8_t, 20> out{};
+    uint32_t hs[5] = {h0, h1, h2, h3, h4};
+    for (int i = 0; i < 5; ++i) {
+        out[i * 4] = (hs[i] >> 24) & 0xFF;
+        out[i * 4 + 1] = (hs[i] >> 16) & 0xFF;
+        out[i * 4 + 2] = (hs[i] >> 8) & 0xFF;
+        out[i * 4 + 3] = hs[i] & 0xFF;
+    }
+    return out;
+}
+
+inline std::string base64_std(const uint8_t* data, size_t len) {
+    static constexpr char tbl[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve(((len + 2) / 3) * 4);
+    for (size_t i = 0; i < len; i += 3) {
+        uint32_t v = uint32_t(data[i]) << 16;
+        if (i + 1 < len) v |= uint32_t(data[i + 1]) << 8;
+        if (i + 2 < len) v |= uint32_t(data[i + 2]);
+        out.push_back(tbl[(v >> 18) & 0x3F]);
+        out.push_back(tbl[(v >> 12) & 0x3F]);
+        out.push_back((i + 1 < len) ? tbl[(v >> 6) & 0x3F] : '=');
+        out.push_back((i + 2 < len) ? tbl[v & 0x3F] : '=');
+    }
+    return out;
+}
+
+#ifdef _WIN32
+using WsSock = SOCKET;
+#else
+using WsSock = int;
+#endif
+
+struct WsHub {
+    std::mutex mtx;
+    std::vector<WsSock> clients;
+};
+
+inline WsHub& hub() {
+    static WsHub h;
+    return h;
+}
+
+inline std::vector<uint8_t> make_text_frame(const std::string& payload) {
+    std::vector<uint8_t> frame;
+    frame.push_back(0x81);  // FIN + Text frame
+    size_t len = payload.size();
+    if (len <= 125) {
+        frame.push_back(static_cast<uint8_t>(len));
+    } else if (len <= 65535) {
+        frame.push_back(126);
+        frame.push_back(static_cast<uint8_t>((len >> 8) & 0xFF));
+        frame.push_back(static_cast<uint8_t>(len & 0xFF));
+    } else {
+        frame.push_back(127);
+        for (int i = 7; i >= 0; --i) frame.push_back(static_cast<uint8_t>((len >> (i * 8)) & 0xFF));
+    }
+    frame.insert(frame.end(), payload.begin(), payload.end());
+    return frame;
+}
+
+}  // namespace ws_internal
+
+inline void ws_broadcast(const std::string& message) {
+    auto frame = ws_internal::make_text_frame(message);
+    auto& h = ws_internal::hub();
+    std::lock_guard<std::mutex> lock(h.mtx);
+    for (auto fd : h.clients) {
+        send(fd, reinterpret_cast<const char*>(frame.data()), static_cast<int>(frame.size()), 0);
+    }
+}
+
+inline void ws_start(int64_t port) {
+    std::thread([port]() {
+#ifdef _WIN32
+        WSADATA wsa;
+        WSAStartup(MAKEWORD(2, 2), &wsa);
+        SOCKET server_fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+#else
+        int server_fd = socket(AF_INET, SOCK_STREAM, 0);
+#endif
+        int opt = 1;
+        setsockopt(server_fd, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&opt), sizeof(opt));
+
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = INADDR_ANY;
+        addr.sin_port = htons(static_cast<uint16_t>(port));
+
+        if (bind(server_fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
+            std::cerr << "[vphp-ws] Не удалось занять WS-порт " << port << "\n";
+            return;
+        }
+        listen(server_fd, 256);
+        std::cout << "[vphp-ws] Нативный WebSocket-сервер запущен на ws://127.0.0.1:" << port << "\n" << std::flush;
+
+        while (true) {
+#ifdef _WIN32
+            SOCKET client_fd = accept(server_fd, nullptr, nullptr);
+            if (client_fd == INVALID_SOCKET) continue;
+#else
+            int client_fd = accept(server_fd, nullptr, nullptr);
+            if (client_fd < 0) continue;
+#endif
+            std::thread([client_fd]() {
+                char buf[4096];
+                int n = recv(client_fd, buf, sizeof(buf) - 1, 0);
+                if (n <= 0) {
+#ifdef _WIN32
+                    closesocket(client_fd);
+#else
+                    close(client_fd);
+#endif
+                    return;
+                }
+                std::string req(buf, n);
+                auto key_pos = req.find("Sec-WebSocket-Key:");
+                if (key_pos == std::string::npos) key_pos = req.find("sec-websocket-key:");
+                if (key_pos == std::string::npos) {
+#ifdef _WIN32
+                    closesocket(client_fd);
+#else
+                    close(client_fd);
+#endif
+                    return;
+                }
+                auto nl = req.find("\r\n", key_pos);
+                std::string key = req.substr(key_pos + 18, nl - (key_pos + 18));
+                while (!key.empty() && key.front() == ' ') key.erase(key.begin());
+                while (!key.empty() && (key.back() == ' ' || key.back() == '\r')) key.pop_back();
+
+                auto hash = ws_internal::sha1(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
+                std::string accept_key = ws_internal::base64_std(hash.data(), hash.size());
+                std::string handshake =
+                    "HTTP/1.1 101 Switching Protocols\r\n"
+                    "Upgrade: websocket\r\n"
+                    "Connection: Upgrade\r\n"
+                    "Sec-WebSocket-Accept: " + accept_key + "\r\n\r\n";
+                send(client_fd, handshake.data(), static_cast<int>(handshake.size()), 0);
+
+                {
+                    auto& h = ws_internal::hub();
+                    std::lock_guard<std::mutex> lock(h.mtx);
+                    h.clients.push_back(client_fd);
+                }
+
+                // Keep connection alive & relay client text frames (WebRTC signaling / typing)
+                uint8_t fbuf[4096];
+                while (true) {
+                    int rn = recv(client_fd, reinterpret_cast<char*>(fbuf), sizeof(fbuf), 0);
+                    if (rn <= 0) break;
+                    uint8_t opcode = fbuf[0] & 0x0F;
+                    if (opcode == 0x8) break;  // Close frame
+                    if (opcode == 0x1 && rn >= 6) {
+                        bool masked = (fbuf[1] & 0x80) != 0;
+                        size_t plen = fbuf[1] & 0x7F;
+                        size_t offset = 2;
+                        if (plen == 126 && rn >= 8) {
+                            plen = (size_t(fbuf[2]) << 8) | fbuf[3];
+                            offset = 4;
+                        }
+                        if (masked && offset + 4 + plen <= static_cast<size_t>(rn)) {
+                            std::string msg(plen, '\0');
+                            for (size_t i = 0; i < plen; ++i) {
+                                msg[i] = static_cast<char>(fbuf[offset + 4 + i] ^ fbuf[offset + (i % 4)]);
+                            }
+                            ws_broadcast(msg);
+                        }
+                    }
+                }
+
+                {
+                    auto& h = ws_internal::hub();
+                    std::lock_guard<std::mutex> lock(h.mtx);
+                    h.clients.erase(std::remove(h.clients.begin(), h.clients.end(), client_fd), h.clients.end());
+                }
+#ifdef _WIN32
+                closesocket(client_fd);
+#else
+                close(client_fd);
+#endif
+            }).detach();
+        }
+    }).detach();
+}
+
+}  // namespace vphp

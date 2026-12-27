@@ -142,6 +142,12 @@ if ($pgOk) {
     echo "[vondic] PostgreSQL недоступен, работаем на встроенном Store + LRU кэше\n";
 }
 
+$wsPort = env_int("WS_PORT");
+if ($wsPort === 0) {
+    $wsPort = 8081;
+}
+ws_start($wsPort);
+
 $port = env_int("APP_PORT");
 if ($port === 0) {
     $port = cfg_int("port");

@@ -30,6 +30,7 @@
 #endif
 
 #include "vphp_crypto_cache_pg.hpp"
+#include "vphp_ws.hpp"
 
 namespace vphp {
 

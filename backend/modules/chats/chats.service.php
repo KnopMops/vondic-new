@@ -56,7 +56,9 @@ function chats_service_send_message(string $token, string $chatId, string $text)
         "ts" => $ts
     ]);
     $m = new MessageModel($mid, $chatId, $me, $text, $ts);
-    return $m->toJson();
+    $json = $m->toJson();
+    ws_broadcast("{\"event\":\"message.new\",\"data\":" . $json . "}");
+    return $json;
 }
 
 function chats_service_get_messages(string $chatId): string {
