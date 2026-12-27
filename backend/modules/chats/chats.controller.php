@@ -1,0 +1,19 @@
+<?php
+
+require_once "chats.service.php";
+
+function chats_controller_create(Request $req): string {
+    return chats_service_create($req->param("token"), trim($req->param("title")), $req->param("is_group"));
+}
+
+function chats_controller_list(Request $req): string {
+    return chats_service_list($req->query("token"));
+}
+
+function chats_controller_send_message(Request $req): string {
+    return chats_service_send_message($req->param("token"), trim($req->param("chat_id")), trim($req->param("text")));
+}
+
+function chats_controller_get_messages(Request $req): string {
+    return chats_service_get_messages($req->query("chat_id"));
+}

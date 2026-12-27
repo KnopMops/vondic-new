@@ -1,0 +1,71 @@
+<?php
+
+function chats_service_create(string $token, string $title, string $isGroup): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    if ($title === "") {
+        return json_error("validation_error", "Укажите название чата");
+    }
+    $cid = gen_id("chat");
+    $grp = "false";
+    if ($isGroup === "true" || $isGroup === "1") {
+        $grp = "true";
+    }
+    $ins = orm_table("chats");
+    $ins->insert([
+        "id" => $cid,
+        "title" => $title,
+        "is_group" => $grp,
+        "created_by" => $me,
+        "created_at" => now_ms()
+    ]);
+    return json_created([
+        "id" => $cid,
+        "title" => $title,
+        "is_group" => $grp,
+        "created_by" => $me
+    ]);
+}
+
+function chats_service_list(string $token): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    return pg_sql("SELECT id, title, is_group, created_by, created_at FROM chats ORDER BY created_at DESC LIMIT 50");
+}
+
+function chats_service_send_message(string $token, string $chatId, string $text): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    if ($chatId === "" || $text === "") {
+        return json_error("validation_error", "Укажите chat_id и текст сообщения");
+    }
+    $mid = gen_id("msg");
+    $ts = now_ms();
+    $ins = orm_table("messages");
+    $ins->insert([
+        "id" => $mid,
+        "chat_id" => $chatId,
+        "author" => $me,
+        "text" => $text,
+        "ts" => $ts
+    ]);
+    $m = new MessageModel($mid, $chatId, $me, $text, $ts);
+    return $m->toJson();
+}
+
+function chats_service_get_messages(string $chatId): string {
+    if ($chatId === "") {
+        return json_error("validation_error", "Укажите chat_id");
+    }
+    $q = orm_table("messages");
+    $q->where("chat_id", $chatId);
+    $q->orderBy("ts", "ASC");
+    $q->limit(100);
+    return $q->selectJson();
+}

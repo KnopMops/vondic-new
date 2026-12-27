@@ -18,6 +18,9 @@ require_once "modules/auth/auth.controller.php";
 require_once "modules/oauth/oauth.controller.php";
 require_once "modules/users/users.controller.php";
 require_once "modules/friends/friends.controller.php";
+require_once "modules/chats/chats.controller.php";
+require_once "modules/channels/channels.controller.php";
+require_once "modules/calls/calls.controller.php";
 require_once "modules/search/search.controller.php";
 
 function handle(string $method, string $path, string $body): string {
@@ -75,6 +78,51 @@ function handle(string $method, string $path, string $body): string {
     }
     if (route_is($req, "GET", "/api/friends")) {
         return friends_controller_list($req);
+    }
+
+    // Chats Module
+    if (route_is($req, "POST", "/api/chats")) {
+        return chats_controller_create($req);
+    }
+    if (route_is($req, "GET", "/api/chats")) {
+        return chats_controller_list($req);
+    }
+    if (route_is($req, "POST", "/api/chats/messages")) {
+        return chats_controller_send_message($req);
+    }
+    if (route_is($req, "GET", "/api/chats/messages")) {
+        return chats_controller_get_messages($req);
+    }
+
+    // Channels Module (Telegram-style)
+    if (route_is($req, "POST", "/api/channels")) {
+        return channels_controller_create($req);
+    }
+    if (route_is($req, "GET", "/api/channels")) {
+        return channels_controller_list($req);
+    }
+    if (route_is($req, "POST", "/api/channels/subscribe")) {
+        return channels_controller_subscribe($req);
+    }
+    if (route_is($req, "POST", "/api/channels/posts")) {
+        return channels_controller_publish($req);
+    }
+    if (route_is($req, "GET", "/api/channels/posts")) {
+        return channels_controller_posts($req);
+    }
+
+    // Calls Module (Discord-grade HD Voice/Video)
+    if (route_is($req, "POST", "/api/calls/create")) {
+        return calls_controller_create($req);
+    }
+    if (route_is($req, "POST", "/api/calls/join")) {
+        return calls_controller_join($req);
+    }
+    if (route_is($req, "POST", "/api/calls/leave")) {
+        return calls_controller_leave($req);
+    }
+    if (route_is($req, "GET", "/api/calls")) {
+        return calls_controller_list($req);
     }
 
     // Global Search Module

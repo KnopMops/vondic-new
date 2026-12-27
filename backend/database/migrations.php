@@ -8,6 +8,10 @@ function db_migrate(): void {
     pg_sql("CREATE TABLE IF NOT EXISTS friendships (id TEXT PRIMARY KEY, user_name TEXT NOT NULL, friend_name TEXT NOT NULL, status TEXT NOT NULL, created_at BIGINT NOT NULL)");
     pg_sql("CREATE TABLE IF NOT EXISTS chats (id TEXT PRIMARY KEY, title TEXT NOT NULL, is_group BOOLEAN NOT NULL DEFAULT FALSE, created_by TEXT NOT NULL, created_at BIGINT NOT NULL)");
     pg_sql("CREATE TABLE IF NOT EXISTS channels (slug TEXT PRIMARY KEY, title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', owner TEXT NOT NULL DEFAULT '', subscribers INT NOT NULL DEFAULT 0, verified BOOLEAN NOT NULL DEFAULT FALSE, created_at BIGINT NOT NULL)");
+    pg_sql("ALTER TABLE channels ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT ''");
+    pg_sql("ALTER TABLE channels ADD COLUMN IF NOT EXISTS owner TEXT NOT NULL DEFAULT ''");
+    pg_sql("CREATE TABLE IF NOT EXISTS channel_posts (id TEXT PRIMARY KEY, channel_slug TEXT NOT NULL, author TEXT NOT NULL, text TEXT NOT NULL, views INT NOT NULL DEFAULT 1, created_at BIGINT NOT NULL)");
     pg_sql("CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, author TEXT NOT NULL, text TEXT NOT NULL, ts BIGINT NOT NULL)");
+    pg_sql("CREATE TABLE IF NOT EXISTS call_rooms (id TEXT PRIMARY KEY, title TEXT NOT NULL, codec TEXT NOT NULL DEFAULT 'opus-48khz-hd', host TEXT NOT NULL, participants INT NOT NULL DEFAULT 1, created_at BIGINT NOT NULL)");
     echo "[vondic] Миграции PostgreSQL применены\n";
 }
