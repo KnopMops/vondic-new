@@ -1,0 +1,16 @@
+# Exclude VPHP compiler source workspace from git
+/vphp/
+
+# Build outputs
+/build/
+*.obj
+*.o
+*.pdb
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+PRODUCT.md

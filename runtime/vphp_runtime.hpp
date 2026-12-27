@@ -1,0 +1,342 @@
+#pragma once
+
+#include <algorithm>
+#include <cctype>
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <iostream>
+#include <memory>
+#include <mutex>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#pragma comment(lib, "ws2_32.lib")
+#else
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
+
+namespace vphp {
+
+inline std::string to_string(const std::string& s) { return s; }
+inline std::string to_string(const char* s) { return std::string(s); }
+inline std::string to_string(int64_t v) { return std::to_string(v); }
+inline std::string to_string(int v) { return std::to_string(v); }
+inline std::string to_string(double v) {
+    std::ostringstream oss;
+    oss << v;
+    return oss.str();
+}
+inline std::string to_string(bool v) { return v ? "1" : ""; }
+
+template <typename A, typename B>
+inline std::string concat(const A& a, const B& b) {
+    return to_string(a) + to_string(b);
+}
+
+// Ordered PHP-style hybrid list/associative array
+struct Array {
+    std::vector<std::pair<std::string, std::string>> entries;
+    bool is_list = true;
+    int64_t next_idx = 0;
+
+    static Array from_list(std::initializer_list<std::string> vals) {
+        Array a;
+        for (const auto& v : vals) a.push(v);
+        return a;
+    }
+
+    static Array from_map(std::initializer_list<std::pair<std::string, std::string>> kvs) {
+        Array a;
+        a.is_list = false;
+        for (const auto& [k, v] : kvs) a.set(k, v);
+        return a;
+    }
+
+    void push(const std::string& val) {
+        entries.emplace_back(std::to_string(next_idx++), val);
+    }
+
+    void set(const std::string& key, const std::string& val) {
+        is_list = false;
+        for (auto& [k, v] : entries) {
+            if (k == key) {
+                v = val;
+                return;
+            }
+        }
+        entries.emplace_back(key, val);
+    }
+
+    std::string get(const std::string& key) const {
+        for (const auto& [k, v] : entries) {
+            if (k == key) return v;
+        }
+        return "";
+    }
+
+    int64_t count() const { return static_cast<int64_t>(entries.size()); }
+};
+
+inline double microtime() {
+    using namespace std::chrono;
+    return duration<double>(steady_clock::now().time_since_epoch()).count();
+}
+
+inline int64_t now_ms() {
+    using namespace std::chrono;
+    return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+}
+
+// Embedded .cfg settings (compiled directly into the native binary)
+inline std::unordered_map<std::string, std::string>& cfg_store() {
+    static std::unordered_map<std::string, std::string> s;
+    return s;
+}
+
+inline void cfg_init(std::initializer_list<std::pair<std::string, std::string>> items) {
+    auto& s = cfg_store();
+    for (const auto& [k, v] : items) s[k] = v;
+}
+
+inline std::string cfg(const std::string& key) {
+    auto& s = cfg_store();
+    auto it = s.find(key);
+    return it == s.end() ? "" : it->second;
+}
+
+inline int64_t cfg_int(const std::string& key) {
+    auto v = cfg(key);
+    if (v.empty()) return 0;
+    try { return std::stoll(v); } catch (...) { return 0; }
+}
+
+// Thread-safe in-memory KV & list store for native PHP backends
+inline std::mutex& kv_mutex() {
+    static std::mutex m;
+    return m;
+}
+inline std::unordered_map<std::string, std::string>& kv_store() {
+    static std::unordered_map<std::string, std::string> s;
+    return s;
+}
+inline std::unordered_map<std::string, std::vector<std::string>>& kv_lists() {
+    static std::unordered_map<std::string, std::vector<std::string>> s;
+    return s;
+}
+
+inline void kv_set(const std::string& key, const std::string& val) {
+    std::lock_guard<std::mutex> lock(kv_mutex());
+    kv_store()[key] = val;
+}
+
+inline std::string kv_get(const std::string& key) {
+    std::lock_guard<std::mutex> lock(kv_mutex());
+    auto it = kv_store().find(key);
+    return it == kv_store().end() ? "" : it->second;
+}
+
+inline void kv_push(const std::string& list_key, const std::string& item) {
+    std::lock_guard<std::mutex> lock(kv_mutex());
+    kv_lists()[list_key].push_back(item);
+}
+
+inline Array kv_list(const std::string& list_key) {
+    std::lock_guard<std::mutex> lock(kv_mutex());
+    Array a;
+    auto it = kv_lists().find(list_key);
+    if (it != kv_lists().end()) {
+        for (const auto& item : it->second) a.push(item);
+    }
+    return a;
+}
+
+inline std::string trim(const std::string& s) {
+    size_t start = 0;
+    while (start < s.size() && std::isspace(static_cast<unsigned char>(s[start]))) start++;
+    size_t end = s.size();
+    while (end > start && std::isspace(static_cast<unsigned char>(s[end - 1]))) end--;
+    return s.substr(start, end - start);
+}
+
+inline std::string strtolower(std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return std::tolower(c); });
+    return s;
+}
+
+inline std::string strtoupper(std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return std::toupper(c); });
+    return s;
+}
+
+inline std::string str_replace(const std::string& from, const std::string& to, std::string subject) {
+    if (from.empty()) return subject;
+    size_t pos = 0;
+    while ((pos = subject.find(from, pos)) != std::string::npos) {
+        subject.replace(pos, from.size(), to);
+        pos += to.size();
+    }
+    return subject;
+}
+
+inline std::string json_escape(const std::string& s) {
+    std::string out;
+    out.reserve(s.size() + 4);
+    for (char c : s) {
+        switch (c) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default: out += c; break;
+        }
+    }
+    return out;
+}
+
+inline std::string json_encode(const Array& a) {
+    if (a.is_list) {
+        std::string out = "[";
+        for (size_t i = 0; i < a.entries.size(); ++i) {
+            if (i > 0) out += ",";
+            out += "\"" + json_escape(a.entries[i].second) + "\"";
+        }
+        out += "]";
+        return out;
+    }
+    std::string out = "{";
+    for (size_t i = 0; i < a.entries.size(); ++i) {
+        if (i > 0) out += ",";
+        out += "\"" + json_escape(a.entries[i].first) + "\":\"" + json_escape(a.entries[i].second) + "\"";
+    }
+    out += "}";
+    return out;
+}
+
+// Flat JSON object decoder {"k":"v", ...} -> vphp::Array
+inline Array json_decode(const std::string& s) {
+    Array res;
+    res.is_list = false;
+    size_t i = 0, n = s.size();
+    auto skip_ws = [&]() { while (i < n && std::isspace(static_cast<unsigned char>(s[i]))) i++; };
+    auto read_str = [&]() -> std::string {
+        std::string out;
+        if (i < n && s[i] == '"') {
+            i++;
+            while (i < n && s[i] != '"') {
+                if (s[i] == '\\' && i + 1 < n) { i++; }
+                out.push_back(s[i++]);
+            }
+            if (i < n) i++;
+        }
+        return out;
+    };
+    skip_ws();
+    if (i < n && s[i] == '{') i++;
+    while (i < n) {
+        skip_ws();
+        if (i >= n || s[i] == '}') break;
+        std::string key = read_str();
+        skip_ws();
+        if (i < n && s[i] == ':') i++;
+        skip_ws();
+        std::string val;
+        if (i < n && s[i] == '"') {
+            val = read_str();
+        } else {
+            size_t start = i;
+            while (i < n && s[i] != ',' && s[i] != '}' && !std::isspace(static_cast<unsigned char>(s[i]))) i++;
+            val = s.substr(start, i - start);
+        }
+        if (!key.empty()) res.set(key, val);
+        skip_ws();
+        if (i < n && s[i] == ',') i++;
+    }
+    return res;
+}
+
+using HttpHandler = std::function<std::string(const std::string&, const std::string&, const std::string&)>;
+
+inline void http_serve(int64_t port, HttpHandler handler) {
+#ifdef _WIN32
+    WSADATA wsaData;
+    WSAStartup(MAKEWORD(2, 2), &wsaData);
+    SOCKET server_fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+#else
+    int server_fd = socket(AF_INET, SOCK_STREAM, 0);
+#endif
+    int opt = 1;
+    setsockopt(server_fd, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&opt), sizeof(opt));
+
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = INADDR_ANY;
+    addr.sin_port = htons(static_cast<uint16_t>(port));
+
+    if (bind(server_fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
+        std::cerr << "[vphp] Failed to bind port " << port << "\n";
+        return;
+    }
+    listen(server_fd, 256);
+    std::cout << "[vphp] Native HTTP server listening on http://127.0.0.1:" << port << "\n" << std::flush;
+
+    while (true) {
+#ifdef _WIN32
+        SOCKET client_fd = accept(server_fd, nullptr, nullptr);
+        if (client_fd == INVALID_SOCKET) continue;
+#else
+        int client_fd = accept(server_fd, nullptr, nullptr);
+        if (client_fd < 0) continue;
+#endif
+        std::thread([client_fd, handler]() {
+            char buf[8192];
+            int n = recv(client_fd, buf, sizeof(buf) - 1, 0);
+            if (n > 0) {
+                buf[n] = '\0';
+                std::string raw(buf, n);
+                std::istringstream iss(raw);
+                std::string method, path;
+                iss >> method >> path;
+
+                std::string body;
+                auto sep = raw.find("\r\n\r\n");
+                if (sep != std::string::npos) {
+                    body = raw.substr(sep + 4);
+                }
+
+                std::string resp_body = (method == "OPTIONS") ? "" : handler(method, path, body);
+                std::string ctype = (!resp_body.empty() && resp_body[0] == '<')
+                    ? "text/html; charset=utf-8"
+                    : "application/json; charset=utf-8";
+                std::string resp =
+                    "HTTP/1.1 200 OK\r\n"
+                    "Content-Type: " + ctype + "\r\n"
+                    "Access-Control-Allow-Origin: *\r\n"
+                    "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
+                    "Access-Control-Allow-Headers: Content-Type\r\n"
+                    "Connection: close\r\n"
+                    "Content-Length: " + std::to_string(resp_body.size()) + "\r\n\r\n" + resp_body;
+                send(client_fd, resp.data(), static_cast<int>(resp.size()), 0);
+            }
+#ifdef _WIN32
+            closesocket(client_fd);
+#else
+            close(client_fd);
+#endif
+        }).detach();
+    }
+}
+
+}  // namespace vphp
