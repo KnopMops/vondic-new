@@ -34,7 +34,11 @@ function chats_service_list(string $token): string {
     if ($me === "") {
         return json_error("unauthorized", "Требуется авторизация");
     }
-    return pg_sql("SELECT id, title, is_group, created_by, created_at FROM chats ORDER BY created_at DESC LIMIT 50");
+    $q = orm_table("chats");
+    $q->select("id, title, is_group, created_by, created_at");
+    $q->orderBy("created_at", "DESC");
+    $q->limit(50);
+    return $q->selectJson();
 }
 
 function chats_service_send_message(string $token, string $chatId, string $text): string {

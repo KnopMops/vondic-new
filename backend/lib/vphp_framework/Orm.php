@@ -2,15 +2,21 @@
 
 class OrmQuery {
     public string $table;
+    public string $columns;
     public string $whereClause;
     public string $orderClause;
     public int $limitVal;
 
     public function __construct(string $table) {
         $this->table = $table;
+        $this->columns = "*";
         $this->whereClause = "";
         $this->orderClause = "";
         $this->limitVal = 0;
+    }
+
+    public function select(string $cols): void {
+        $this->columns = $cols;
     }
 
     public function where(string $col, string $val): void {
@@ -19,6 +25,42 @@ class OrmQuery {
             $this->whereClause = " WHERE " . $cond;
         } else {
             $this->whereClause .= " AND " . $cond;
+        }
+    }
+
+    public function orWhere(string $col, string $val): void {
+        $cond = $col . " = '" . pg_escape($val) . "'";
+        if ($this->whereClause === "") {
+            $this->whereClause = " WHERE " . $cond;
+        } else {
+            $this->whereClause .= " OR " . $cond;
+        }
+    }
+
+    public function whereGt(string $col, int $val): void {
+        $cond = $col . " > " . $val;
+        if ($this->whereClause === "") {
+            $this->whereClause = " WHERE " . $cond;
+        } else {
+            $this->whereClause .= " AND " . $cond;
+        }
+    }
+
+    public function whereLike(string $col, string $pattern): void {
+        $cond = $col . " ILIKE '%" . pg_escape($pattern) . "%'";
+        if ($this->whereClause === "") {
+            $this->whereClause = " WHERE " . $cond;
+        } else {
+            $this->whereClause .= " AND " . $cond;
+        }
+    }
+
+    public function orWhereLike(string $col, string $pattern): void {
+        $cond = $col . " ILIKE '%" . pg_escape($pattern) . "%'";
+        if ($this->whereClause === "") {
+            $this->whereClause = " WHERE " . $cond;
+        } else {
+            $this->whereClause .= " OR " . $cond;
         }
     }
 
@@ -31,7 +73,7 @@ class OrmQuery {
     }
 
     public function selectJson(): string {
-        $sql = "SELECT * FROM " . $this->table . $this->whereClause . $this->orderClause;
+        $sql = "SELECT " . $this->columns . " FROM " . $this->table . $this->whereClause . $this->orderClause;
         if ($this->limitVal > 0) {
             $sql .= " LIMIT " . $this->limitVal;
         }
@@ -66,6 +108,16 @@ class OrmQuery {
             $sets .= $k . " = '" . pg_escape($v) . "'";
         }
         $sql = "UPDATE " . $this->table . " SET " . $sets . $this->whereClause . " RETURNING *";
+        return pg_query_json($sql);
+    }
+
+    public function increment(string $col, int $delta): string {
+        $sql = "UPDATE " . $this->table . " SET " . $col . " = " . $col . " + " . $delta . $this->whereClause;
+        return pg_query_json($sql);
+    }
+
+    public function decrement(string $col, int $delta): string {
+        $sql = "UPDATE " . $this->table . " SET " . $col . " = GREATEST(" . $col . " - " . $delta . ", 0)" . $this->whereClause;
         return pg_query_json($sql);
     }
 

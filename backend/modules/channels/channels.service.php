@@ -27,7 +27,11 @@ function channels_service_create(string $token, string $slug, string $title, str
 }
 
 function channels_service_list(): string {
-    return pg_sql("SELECT slug, title, description, owner, subscribers, verified FROM channels ORDER BY subscribers DESC LIMIT 50");
+    $q = orm_table("channels");
+    $q->select("slug, title, description, owner, subscribers, verified");
+    $q->orderBy("subscribers", "DESC");
+    $q->limit(50);
+    return $q->selectJson();
 }
 
 function channels_service_subscribe(string $token, string $slug): string {
@@ -35,8 +39,9 @@ function channels_service_subscribe(string $token, string $slug): string {
     if ($me === "") {
         return json_error("unauthorized", "Требуется авторизация");
     }
-    $safe = pg_escape($slug);
-    pg_sql("UPDATE channels SET subscribers = subscribers + 1 WHERE slug = '" . $safe . "'");
+    $q = orm_table("channels");
+    $q->where("slug", $slug);
+    $q->increment("subscribers", 1);
     return json_ok(["slug" => $slug, "subscribed" => "true"]);
 }
 

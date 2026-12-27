@@ -55,6 +55,10 @@ function friends_service_list(string $token): string {
     if ($me === "") {
         return json_error("unauthorized", "Требуется авторизация");
     }
-    $safeMe = pg_escape($me);
-    return pg_sql("SELECT id, user_name, friend_name, status, created_at FROM friendships WHERE user_name = '" . $safeMe . "' OR friend_name = '" . $safeMe . "' ORDER BY created_at DESC");
+    $q = orm_table("friendships");
+    $q->select("id, user_name, friend_name, status, created_at");
+    $q->where("user_name", $me);
+    $q->orWhere("friend_name", $me);
+    $q->orderBy("created_at", "DESC");
+    return $q->selectJson();
 }

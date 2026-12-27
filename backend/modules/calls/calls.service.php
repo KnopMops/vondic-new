@@ -30,8 +30,9 @@ function calls_service_join(string $token, string $roomId): string {
     if ($me === "") {
         return json_error("unauthorized", "Требуется авторизация");
     }
-    $safe = pg_escape($roomId);
-    pg_sql("UPDATE call_rooms SET participants = participants + 1 WHERE id = '" . $safe . "'");
+    $q = orm_table("call_rooms");
+    $q->where("id", $roomId);
+    $q->increment("participants", 1);
     return json_ok(["room_id" => $roomId, "joined" => "true", "codec" => "opus-48khz-hd"]);
 }
 
@@ -40,11 +41,17 @@ function calls_service_leave(string $token, string $roomId): string {
     if ($me === "") {
         return json_error("unauthorized", "Требуется авторизация");
     }
-    $safe = pg_escape($roomId);
-    pg_sql("UPDATE call_rooms SET participants = GREATEST(participants - 1, 0) WHERE id = '" . $safe . "'");
+    $q = orm_table("call_rooms");
+    $q->where("id", $roomId);
+    $q->decrement("participants", 1);
     return json_ok(["room_id" => $roomId, "left" => "true"]);
 }
 
 function calls_service_list(): string {
-    return pg_sql("SELECT id, title, codec, host, participants, created_at FROM call_rooms WHERE participants > 0 ORDER BY created_at DESC LIMIT 30");
+    $q = orm_table("call_rooms");
+    $q->select("id, title, codec, host, participants, created_at");
+    $q->whereGt("participants", 0);
+    $q->orderBy("created_at", "DESC");
+    $q->limit(30);
+    return $q->selectJson();
 }
