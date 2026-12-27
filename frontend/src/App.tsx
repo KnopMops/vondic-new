@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Globe,
   Monitor,
@@ -9,29 +9,52 @@ import {
   ShieldCheck,
   ArrowRight,
   Check,
-  Mic,
-  Video,
-  ScreenShare,
-  PhoneOff,
-  Hash,
-  Send,
 } from 'lucide-react';
-import { AuthModal } from './components/AuthModal';
 import { VondicLogo } from './components/VondicLogo';
+import { LoginPage } from './pages/LoginPage';
+import { RegisterPage } from './pages/RegisterPage';
+import { OAuthAuthorizePage } from './pages/OAuthAuthorizePage';
 
 export default function App() {
-  const [authMode, setAuthMode] = useState<'login' | 'register' | null>(null);
-  const [previewTab, setPreviewTab] = useState<'chats' | 'calls'>('chats');
+  const [pathname, setPathname] = useState(() => window.location.pathname);
 
-  const currentUser =
-    typeof window !== 'undefined' ? localStorage.getItem('vondic_user') : null;
+  useEffect(() => {
+    const onPop = () => setPathname(window.location.pathname);
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  function navigate(path: string) {
+    window.history.pushState({}, '', path);
+    setPathname(path.split('?')[0]);
+    window.scrollTo(0, 0);
+  }
+
+  if (pathname === '/login') {
+    return <LoginPage onNavigate={navigate} />;
+  }
+  if (pathname === '/register') {
+    return <RegisterPage onNavigate={navigate} />;
+  }
+  if (pathname === '/oauth/authorize') {
+    return <OAuthAuthorizePage onNavigate={navigate} />;
+  }
+
+  const currentUser = localStorage.getItem('vondic_user');
 
   return (
     <div className="min-h-screen bg-[#141414] text-[#F2F3F5]">
       {/* Sticky Top Navbar */}
       <header className="sticky top-0 z-40 border-b border-white/[0.07] bg-[#141414]/85 backdrop-blur-md">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-5">
-          <a href="#" className="flex items-center gap-2.5">
+          <a
+            href="/"
+            onClick={(e) => {
+              e.preventDefault();
+              navigate('/');
+            }}
+            className="flex items-center gap-2.5"
+          >
             <VondicLogo size={32} />
             <span className="text-lg font-semibold tracking-tight text-white">Vondic</span>
           </a>
@@ -55,14 +78,14 @@ export default function App() {
               <>
                 <button
                   type="button"
-                  onClick={() => setAuthMode('login')}
+                  onClick={() => navigate('/login')}
                   className="btn-tactile rounded-xl px-3.5 py-2 text-sm font-medium text-[#B5BAC1] hover:bg-white/[0.06] hover:text-white"
                 >
                   Войти
                 </button>
                 <button
                   type="button"
-                  onClick={() => setAuthMode('register')}
+                  onClick={() => navigate('/register')}
                   className="btn-tactile hidden rounded-xl border border-white/[0.1] bg-[#1E1F22] px-3.5 py-2 text-sm font-medium text-white hover:bg-white/[0.08] sm:inline-flex"
                 >
                   Регистрация
@@ -71,7 +94,7 @@ export default function App() {
             )}
             <button
               type="button"
-              onClick={() => setAuthMode('login')}
+              onClick={() => navigate('/login')}
               className="btn-tactile inline-flex items-center gap-1.5 rounded-xl bg-[#2D81E0] px-4 py-2 text-sm font-medium text-white hover:bg-[#3390EC]"
             >
               <Globe className="h-4 w-4" />
@@ -82,11 +105,15 @@ export default function App() {
       </header>
 
       <main>
-        {/* Hero Section */}
-        <section className="relative overflow-hidden pt-16 pb-20 md:pt-24 md:pb-28">
+        {/* Clean Hero Section (no demo preview) */}
+        <section className="relative overflow-hidden py-24 md:py-32">
           <div className="pointer-events-none absolute inset-x-0 top-0 h-[420px] bg-[radial-gradient(ellipse_at_top,rgba(45,129,224,0.16),transparent_70%)]" />
 
-          <div className="relative mx-auto max-w-6xl px-5 text-center">
+          <div className="relative mx-auto max-w-4xl px-5 text-center">
+            <div className="mb-7 flex justify-center">
+              <VondicLogo size={64} />
+            </div>
+
             <h1 className="mx-auto max-w-3xl text-4xl font-bold tracking-tight text-white sm:text-5xl md:text-6xl md:leading-[1.08]">
               Быстрый мессенджер для чатов, каналов и звонков
             </h1>
@@ -96,11 +123,10 @@ export default function App() {
               голосовых комнатах — всё в одном лёгком приложении.
             </p>
 
-            {/* Primary Actions */}
             <div className="mt-9 flex flex-wrap items-center justify-center gap-3">
               <button
                 type="button"
-                onClick={() => setAuthMode('login')}
+                onClick={() => navigate('/login')}
                 className="btn-tactile inline-flex items-center gap-2 rounded-xl bg-[#2D81E0] px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-[#2D81E0]/20 hover:bg-[#3390EC]"
               >
                 <Globe className="h-4 w-4" />
@@ -117,7 +143,7 @@ export default function App() {
               </a>
             </div>
 
-            <div className="mt-5 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs text-[#8E9299]">
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs text-[#8E9299]">
               <a href="#download" className="hover:text-white">Windows</a>
               <span className="text-white/15">•</span>
               <a href="#download" className="hover:text-white">macOS</a>
@@ -127,149 +153,6 @@ export default function App() {
               <a href="#download" className="hover:text-white">iOS</a>
               <span className="text-white/15">•</span>
               <a href="#download" className="hover:text-white">Android</a>
-            </div>
-
-            {/* Live Vector Interface Preview */}
-            <div className="mt-14">
-              <div className="mb-5 inline-flex rounded-xl border border-white/[0.08] bg-[#1E1F22] p-1">
-                <button
-                  type="button"
-                  onClick={() => setPreviewTab('chats')}
-                  className={`rounded-lg px-4 py-1.5 text-xs font-medium transition-colors ${
-                    previewTab === 'chats'
-                      ? 'bg-[#2D81E0] text-white'
-                      : 'text-[#8E9299] hover:text-white'
-                  }`}
-                >
-                  Чаты и каналы
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPreviewTab('calls')}
-                  className={`rounded-lg px-4 py-1.5 text-xs font-medium transition-colors ${
-                    previewTab === 'calls'
-                      ? 'bg-[#2D81E0] text-white'
-                      : 'text-[#8E9299] hover:text-white'
-                  }`}
-                >
-                  Звонки HD
-                </button>
-              </div>
-
-              <div className="mx-auto max-w-4xl overflow-hidden rounded-2xl border border-white/[0.08] bg-[#18191C] text-left shadow-2xl shadow-black/60">
-                {previewTab === 'chats' ? (
-                  <div className="grid min-h-[340px] md:grid-cols-[240px_1fr]">
-                    {/* Sidebar */}
-                    <div className="border-b border-white/[0.06] bg-[#141518] p-3.5 md:border-b-0 md:border-r">
-                      <div className="mb-3 flex items-center justify-between px-1">
-                        <span className="text-xs font-semibold text-white">Чаты</span>
-                        <span className="rounded-md bg-[#2D81E0]/15 px-2 py-0.5 text-[11px] font-medium text-[#3390EC]">
-                          Все
-                        </span>
-                      </div>
-                      <div className="space-y-1">
-                        {[
-                          { name: 'Дизайн и Технологии', sub: 'Новый релиз уже доступен', badge: '12', active: true },
-                          { name: 'Алексей', sub: 'Созвонимся в 19:00?', badge: '2', active: false },
-                          { name: 'Команда продукта', sub: 'Собрали новую версию', badge: '', active: false },
-                        ].map((item) => (
-                          <div
-                            key={item.name}
-                            className={`flex items-center justify-between rounded-xl px-2.5 py-2 ${
-                              item.active ? 'bg-[#2D81E0]/15' : 'hover:bg-white/[0.04]'
-                            }`}
-                          >
-                            <div className="min-w-0">
-                              <div className="truncate text-xs font-medium text-white">{item.name}</div>
-                              <div className="truncate text-[11px] text-[#8E9299]">{item.sub}</div>
-                            </div>
-                            {item.badge && (
-                              <span className="ml-2 rounded-full bg-[#2D81E0] px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                                {item.badge}
-                              </span>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Main Feed */}
-                    <div className="flex flex-col justify-between p-5">
-                      <div>
-                        <div className="flex items-center justify-between border-b border-white/[0.06] pb-3">
-                          <div className="flex items-center gap-2">
-                            <Hash className="h-4 w-4 text-[#3390EC]" />
-                            <span className="text-sm font-semibold text-white">Дизайн и Технологии</span>
-                          </div>
-                          <span className="text-xs text-[#8E9299]">48 200 подписчиков</span>
-                        </div>
-
-                        <div className="mt-4 space-y-3">
-                          <div className="rounded-xl border border-white/[0.07] bg-[#1E1F22] p-4">
-                            <p className="text-sm leading-relaxed text-[#E3E5E8]">
-                              Запустили обновлённый движок доставки сообщений — задержка снизилась
-                              до нескольких миллисекунд, а каналы теперь поддерживают мгновенные
-                              комментарии.
-                            </p>
-                            <div className="mt-3 flex items-center justify-between text-xs text-[#8E9299]">
-                              <span>36 комментариев</span>
-                              <span>14.2K просмотров</span>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="mt-5 flex items-center gap-2 rounded-xl border border-white/[0.07] bg-[#141518] px-3.5 py-2.5">
-                        <span className="flex-1 text-xs text-[#6B707A]">Написать сообщение...</span>
-                        <Send className="h-4 w-4 text-[#2D81E0]" />
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex min-h-[340px] flex-col justify-between p-6">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <div className="text-sm font-semibold text-white">Команда продукта</div>
-                        <div className="mt-0.5 flex items-center gap-2 text-xs text-[#4BB34B]">
-                          <span className="h-2 w-2 rounded-full bg-[#4BB34B]" />
-                          <span>HD · 48 kHz · Шумоподавление</span>
-                        </div>
-                      </div>
-                      <span className="rounded-lg border border-white/[0.07] bg-[#141518] px-2.5 py-1 text-xs text-[#B5BAC1]">
-                        24:18
-                      </span>
-                    </div>
-
-                    <div className="my-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
-                      {[
-                        { name: 'Анна', speaking: true },
-                        { name: 'Максим', speaking: false },
-                        { name: 'Елена', speaking: false },
-                        { name: 'Дмитрий', speaking: false },
-                      ].map((p) => (
-                        <div
-                          key={p.name}
-                          className={`flex flex-col items-center justify-center rounded-xl border bg-[#1E1F22] py-6 ${
-                            p.speaking ? 'border-[#4BB34B]/70' : 'border-white/[0.07]'
-                          }`}
-                        >
-                          <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[#2D81E0]/20 text-sm font-semibold text-white">
-                            {p.name[0]}
-                          </div>
-                          <span className="mt-2.5 text-xs font-medium text-white">{p.name}</span>
-                        </div>
-                      ))}
-                    </div>
-
-                    <div className="mx-auto inline-flex items-center gap-2 rounded-2xl border border-white/[0.08] bg-[#141518] p-2">
-                      <span className="rounded-xl bg-white/[0.06] p-2.5 text-white"><Mic className="h-4 w-4" /></span>
-                      <span className="rounded-xl bg-white/[0.06] p-2.5 text-white"><Video className="h-4 w-4" /></span>
-                      <span className="rounded-xl bg-[#2D81E0]/20 p-2.5 text-[#3390EC]"><ScreenShare className="h-4 w-4" /></span>
-                      <span className="rounded-xl bg-red-500/90 p-2.5 text-white"><PhoneOff className="h-4 w-4" /></span>
-                    </div>
-                  </div>
-                )}
-              </div>
             </div>
           </div>
         </section>
@@ -306,8 +189,8 @@ export default function App() {
                 </div>
                 <h3 className="text-base font-semibold text-white">Скорость и защита</h3>
                 <p className="mt-2 text-sm leading-relaxed text-[#8E9299]">
-                  Мгновенная синхронизация в реальном времени, надёжное шифрование паролей и единый
-                  безопасный вход на всех устройствах.
+                  Мгновенная синхронизация в реальном времени, надёжное шифрование и единый
+                  безопасный вход Vondic ID.
                 </p>
               </div>
             </div>
@@ -424,18 +307,10 @@ export default function App() {
             <span>Vondic © 2026</span>
           </div>
           <div className="flex items-center gap-5">
-            <button
-              type="button"
-              onClick={() => setAuthMode('login')}
-              className="hover:text-white"
-            >
-              Web-версия
+            <button type="button" onClick={() => navigate('/login')} className="hover:text-white">
+              Войти
             </button>
-            <button
-              type="button"
-              onClick={() => setAuthMode('register')}
-              className="hover:text-white"
-            >
+            <button type="button" onClick={() => navigate('/register')} className="hover:text-white">
               Регистрация
             </button>
             <a href="#download" className="hover:text-white">
@@ -444,14 +319,6 @@ export default function App() {
           </div>
         </div>
       </footer>
-
-      {authMode && (
-        <AuthModal
-          mode={authMode}
-          onClose={() => setAuthMode(null)}
-          onSwitchMode={(m) => setAuthMode(m)}
-        />
-      )}
     </div>
   );
 }
