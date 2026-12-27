@@ -29,6 +29,8 @@
 #include <unistd.h>
 #endif
 
+#include "vphp_crypto_cache_pg.hpp"
+
 namespace vphp {
 
 inline std::string to_string(const std::string& s) { return s; }
@@ -120,6 +122,46 @@ inline std::string cfg(const std::string& key) {
 
 inline int64_t cfg_int(const std::string& key) {
     auto v = cfg(key);
+    if (v.empty()) return 0;
+    try { return std::stoll(v); } catch (...) { return 0; }
+}
+
+inline std::string trim(const std::string& s);
+
+// Runtime .env loader (KEY=VALUE)
+inline std::unordered_map<std::string, std::string>& env_store() {
+    static std::unordered_map<std::string, std::string> s;
+    return s;
+}
+
+inline bool env_load(const std::string& filepath) {
+    std::ifstream in(filepath);
+    if (!in) return false;
+    auto& s = env_store();
+    std::string line;
+    while (std::getline(in, line)) {
+        std::string t = trim(line);
+        if (t.empty() || t[0] == '#') continue;
+        auto eq = t.find('=');
+        if (eq == std::string::npos) continue;
+        std::string k = trim(t.substr(0, eq));
+        std::string v = trim(t.substr(eq + 1));
+        if (v.size() >= 2 && ((v.front() == '"' && v.back() == '"') || (v.front() == '\'' && v.back() == '\''))) {
+            v = v.substr(1, v.size() - 2);
+        }
+        s[k] = v;
+    }
+    return true;
+}
+
+inline std::string env_get(const std::string& key) {
+    auto& s = env_store();
+    auto it = s.find(key);
+    return it == s.end() ? "" : it->second;
+}
+
+inline int64_t env_int(const std::string& key) {
+    auto v = env_get(key);
     if (v.empty()) return 0;
     try { return std::stoll(v); } catch (...) { return 0; }
 }

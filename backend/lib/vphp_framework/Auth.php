@@ -1,23 +1,25 @@
 <?php
 
 function auth_hash_password(string $password): string {
-    return hash_str("vondic_salt_" . $password);
+    return argon2_hash($password, "vondic_a2_salt");
 }
 
 function auth_verify_password(string $password, string $storedHash): bool {
     return auth_hash_password($password) === $storedHash;
 }
 
-function auth_issue_token(string $username): string {
-    $token = gen_id("vnd");
-    kv_set("session:" . $token, $username);
-    return $token;
+function auth_issue_token(string $userId, string $username): string {
+    return jwt_create($userId, $username, 86400);
 }
 
 function auth_get_user(string $token): string {
-    return kv_get("session:" . $token);
+    if (jwt_is_revoked($token)) {
+        return "";
+    }
+    $claims = jwt_parse($token);
+    return $claims["username"];
 }
 
 function auth_revoke_token(string $token): void {
-    kv_del("session:" . $token);
+    jwt_revoke($token);
 }

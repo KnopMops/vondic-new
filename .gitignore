@@ -1,6 +1,9 @@
 # Exclude VPHP compiler source workspace from git
 /vphp/
 
+# Secrets
+.env
+
 # Build outputs
 /build/
 *.obj

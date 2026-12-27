@@ -1,0 +1,51 @@
+<?php
+
+function jwt_secret(): string {
+    $s = cfg("jwt_secret");
+    if ($s === "") {
+        return "vondic_dev_secret_change_me";
+    }
+    return $s;
+}
+
+function jwt_create(string $userId, string $username, int $ttlSec): string {
+    $now = now_ms();
+    $exp = $now + ($ttlSec * 1000);
+    $payload = json_encode([
+        "sub" => $userId,
+        "username" => $username,
+        "iat" => $now,
+        "exp" => $exp
+    ]);
+    $token = jwt_sign($payload, jwt_secret());
+    // Cache verified payload in sharded LRU+TTL cache for O(1) hot-path auth
+    cache_set("jwt:" . $token, $payload, $ttlSec);
+    return $token;
+}
+
+function jwt_parse(string $token): array {
+    if ($token === "") {
+        return [];
+    }
+    // 1. Check sharded LRU+TTL cache first
+    $cached = cache_get("jwt:" . $token);
+    if ($cached !== "") {
+        return json_decode($cached);
+    }
+    // 2. Fallback to cryptographic HS256 verification
+    $payload = jwt_verify($token, jwt_secret());
+    if ($payload === "") {
+        return [];
+    }
+    cache_set("jwt:" . $token, $payload, 300);
+    return json_decode($payload);
+}
+
+function jwt_revoke(string $token): void {
+    cache_del("jwt:" . $token);
+    cache_set("jwt_blacklist:" . $token, "1", 86400);
+}
+
+function jwt_is_revoked(string $token): bool {
+    return cache_get("jwt_blacklist:" . $token) === "1";
+}
