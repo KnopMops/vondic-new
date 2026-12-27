@@ -9,14 +9,26 @@ import {
   ShieldCheck,
   ArrowRight,
   Check,
+  ChevronDown,
+  LogOut,
+  Plus,
 } from 'lucide-react';
 import { VondicLogo } from './components/VondicLogo';
 import { LoginPage } from './pages/LoginPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { OAuthAuthorizePage } from './pages/OAuthAuthorizePage';
+import {
+  getAccounts,
+  getActiveAccount,
+  switchAccount,
+  removeAccount,
+  MAX_ACCOUNTS,
+} from './lib/accounts';
 
 export default function App() {
   const [pathname, setPathname] = useState(() => window.location.pathname);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [, setTick] = useState(0);
 
   useEffect(() => {
     const onPop = () => setPathname(window.location.pathname);
@@ -40,7 +52,8 @@ export default function App() {
     return <OAuthAuthorizePage onNavigate={navigate} />;
   }
 
-  const currentUser = localStorage.getItem('vondic_user');
+  const accounts = getAccounts();
+  const activeAccount = getActiveAccount();
 
   return (
     <div className="min-h-screen bg-[#141414] text-[#F2F3F5]">
@@ -69,11 +82,73 @@ export default function App() {
           </nav>
 
           <div className="flex items-center gap-2.5">
-            {currentUser ? (
-              <span className="hidden items-center gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.05] px-3 py-1.5 text-xs text-[#B5BAC1] sm:inline-flex">
-                <span className="h-2 w-2 rounded-full bg-[#4BB34B]" />
-                @{currentUser}
-              </span>
+            {activeAccount ? (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setMenuOpen((v) => !v)}
+                  className="btn-tactile inline-flex items-center gap-2 rounded-xl border border-white/[0.08] bg-[#1E1F22] px-3 py-1.5 text-xs font-medium text-white hover:bg-white/[0.08]"
+                >
+                  <span className="h-2 w-2 rounded-full bg-[#4BB34B]" />
+                  <span>@{activeAccount.username}</span>
+                  <ChevronDown className="h-3.5 w-3.5 text-[#8E9299]" />
+                </button>
+
+                {menuOpen && (
+                  <div className="absolute right-0 mt-2 w-56 rounded-2xl border border-white/[0.08] bg-[#1E1F22] p-2 shadow-2xl">
+                    <div className="px-2.5 py-1.5 text-[11px] font-medium text-[#8E9299]">
+                      Аккаунты ({accounts.length}/{MAX_ACCOUNTS})
+                    </div>
+                    {accounts.map((acc) => (
+                      <div
+                        key={acc.username}
+                        className="flex items-center justify-between rounded-xl px-2.5 py-2 hover:bg-white/[0.05]"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            switchAccount(acc.username);
+                            setMenuOpen(false);
+                            setTick((t) => t + 1);
+                          }}
+                          className="flex flex-1 items-center gap-2 text-left text-xs text-white"
+                        >
+                          <span
+                            className={`h-2 w-2 rounded-full ${
+                              acc.username === activeAccount.username ? 'bg-[#4BB34B]' : 'bg-white/20'
+                            }`}
+                          />
+                          <span>@{acc.username}</span>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Выйти"
+                          onClick={() => {
+                            removeAccount(acc.username);
+                            setTick((t) => t + 1);
+                          }}
+                          className="rounded-lg p-1 text-[#8E9299] hover:text-red-400"
+                        >
+                          <LogOut className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                    {accounts.length < MAX_ACCOUNTS && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          navigate('/login');
+                        }}
+                        className="mt-1 flex w-full items-center gap-2 rounded-xl border-t border-white/[0.06] px-2.5 py-2 text-xs font-medium text-[#3390EC] hover:bg-white/[0.05]"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>Добавить аккаунт</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
             ) : (
               <>
                 <button

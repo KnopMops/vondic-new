@@ -1,6 +1,7 @@
 import { useState, FormEvent } from 'react';
 import { Loader2, ArrowLeft, CheckCircle2 } from 'lucide-react';
 import { VondicLogo } from '../components/VondicLogo';
+import { addAccount } from '../lib/accounts';
 
 const API_BASE = 'http://127.0.0.1:8080';
 
@@ -34,9 +35,17 @@ export function RegisterPage({ onNavigate }: RegisterPageProps) {
       if (data.error) {
         setError(data.message || 'Ошибка регистрации');
       } else if (data.token) {
-        localStorage.setItem('vondic_token', data.token);
-        localStorage.setItem('vondic_user', data.username);
-        setDoneUser(data.username);
+        const saved = addAccount({
+          id: data.id || '',
+          username: data.username,
+          token: data.token,
+          addedAt: Date.now(),
+        });
+        if (!saved.ok) {
+          setError(saved.error || 'Лимит аккаунтов');
+        } else {
+          setDoneUser(data.username);
+        }
       }
     } catch {
       setError('Не удалось подключиться к серверу Vondic (127.0.0.1:8080)');
