@@ -16,6 +16,9 @@ require_once "models/CallRoomModel.php";
 // Modules (NestJS-style: service + controller)
 require_once "modules/auth/auth.controller.php";
 require_once "modules/oauth/oauth.controller.php";
+require_once "modules/users/users.controller.php";
+require_once "modules/friends/friends.controller.php";
+require_once "modules/search/search.controller.php";
 
 function handle(string $method, string $path, string $body): string {
     $req = new Request($method, $path, $body);
@@ -50,6 +53,33 @@ function handle(string $method, string $path, string $body): string {
     }
     if (route_is($req, "GET", "/oauth/userinfo")) {
         return oauth_controller_userinfo($req);
+    }
+
+    // Users Module
+    if (route_is($req, "GET", "/api/users/me")) {
+        return users_controller_me($req);
+    }
+    if (route_is($req, "PUT", "/api/users/me")) {
+        return users_controller_update_me($req);
+    }
+    if (route_prefix($req, "GET", "/api/users/")) {
+        return users_controller_by_username($req);
+    }
+
+    // Friends Module
+    if (route_is($req, "POST", "/api/friends/request")) {
+        return friends_controller_request($req);
+    }
+    if (route_is($req, "POST", "/api/friends/accept")) {
+        return friends_controller_accept($req);
+    }
+    if (route_is($req, "GET", "/api/friends")) {
+        return friends_controller_list($req);
+    }
+
+    // Global Search Module
+    if (route_is($req, "GET", "/api/search")) {
+        return search_controller_global($req);
     }
 
     return json_not_found($method, $path);

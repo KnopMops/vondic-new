@@ -1,8 +1,9 @@
 # Exclude VPHP compiler source workspace from git
 /vphp/
 
-# Secrets
+# Secrets & local planning docs
 .env
+PLAN.md
 
 # Build outputs
 /build/

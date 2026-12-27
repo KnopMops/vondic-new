@@ -523,14 +523,34 @@ inline void http_serve(int64_t port, HttpHandler handler) {
                 char buf[16384];
                 int n = recv(client_fd, buf, sizeof(buf) - 1, 0);
                 if (n > 0) {
-                    buf[n] = '\0';
                     std::string raw(buf, n);
+                    // Handle Expect: 100-continue (used by PowerShell / curl)
+                    if (raw.find("100-continue") != std::string::npos || raw.find("100-Continue") != std::string::npos) {
+                        const char* cont = "HTTP/1.1 100 Continue\r\n\r\n";
+                        send(client_fd, cont, static_cast<int>(std::strlen(cont)), 0);
+                    }
+                    // Parse Content-Length and read remaining body if split across TCP packets
+                    size_t content_len = 0;
+                    auto cl_pos = raw.find("Content-Length:");
+                    if (cl_pos == std::string::npos) cl_pos = raw.find("content-length:");
+                    if (cl_pos != std::string::npos) {
+                        auto nl = raw.find("\r\n", cl_pos);
+                        if (nl != std::string::npos) {
+                            try { content_len = std::stoul(trim(raw.substr(cl_pos + 15, nl - (cl_pos + 15)))); } catch (...) {}
+                        }
+                    }
+                    auto sep = raw.find("\r\n\r\n");
+                    while (sep != std::string::npos && (raw.size() - (sep + 4)) < content_len && raw.size() < 65536) {
+                        int more = recv(client_fd, buf, sizeof(buf) - 1, 0);
+                        if (more <= 0) break;
+                        raw.append(buf, more);
+                    }
+
                     std::istringstream iss(raw);
                     std::string method, path;
                     iss >> method >> path;
 
                     std::string body;
-                    auto sep = raw.find("\r\n\r\n");
                     if (sep != std::string::npos) {
                         body = raw.substr(sep + 4);
                     }
