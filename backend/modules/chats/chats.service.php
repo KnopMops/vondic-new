@@ -75,5 +75,6 @@ function chats_service_get_messages(string $chatId): string {
     $q->where("chat_id", $chatId);
     $q->orderBy("ts", "ASC");
     $q->limit(100);
-    return $q->selectJson();
+    $raw = $q->selectJson();
+    return vproto_decrypt_json($raw, env_get("VPROTO_MASTER_KEY"));
 }

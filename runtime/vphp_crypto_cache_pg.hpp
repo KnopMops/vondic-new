@@ -282,6 +282,39 @@ inline std::string vproto_decrypt(const std::string& token, const std::string& s
     return pt;
 }
 
+// Decrypts all "vp1:..." values inside a JSON array string returned by PostgreSQL
+inline std::string vproto_decrypt_json(const std::string& json_str, const std::string& secret) {
+    if (secret.empty()) return json_str;
+    std::string out;
+    out.reserve(json_str.size());
+    size_t pos = 0;
+    while (pos < json_str.size()) {
+        auto idx = json_str.find("\"vp1:", pos);
+        if (idx == std::string::npos) {
+            out.append(json_str, pos, std::string::npos);
+            break;
+        }
+        out.append(json_str, pos, idx - pos);
+        auto end_q = json_str.find('"', idx + 1);
+        if (end_q == std::string::npos) {
+            out.append(json_str, idx, std::string::npos);
+            break;
+        }
+        std::string token = json_str.substr(idx + 1, end_q - (idx + 1));
+        std::string plain = vproto_decrypt(token, secret);
+        out.push_back('"');
+        for (char c : plain) {
+            if (c == '"') out += "\\\"";
+            else if (c == '\\') out += "\\\\";
+            else if (c == '\n') out += "\\n";
+            else out.push_back(c);
+        }
+        out.push_back('"');
+        pos = end_q + 1;
+    }
+    return out;
+}
+
 // ============================================================================
 // 2. High-Performance Sharded LRU + TTL Cache (16 shards, zero-lock contention)
 // ============================================================================
