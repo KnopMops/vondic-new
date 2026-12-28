@@ -509,8 +509,16 @@ inline Array json_decode(const std::string& s) {
         if (i < n && s[i] == '"') {
             i++;
             while (i < n && s[i] != '"') {
-                if (s[i] == '\\' && i + 1 < n) { i++; }
-                out.push_back(s[i++]);
+                if (s[i] == '\\' && i + 1 < n) {
+                    i++;
+                    char esc = s[i++];
+                    if (esc == 'n') out.push_back('\n');
+                    else if (esc == 'r') out.push_back('\r');
+                    else if (esc == 't') out.push_back('\t');
+                    else out.push_back(esc);
+                } else {
+                    out.push_back(s[i++]);
+                }
             }
             if (i < n) i++;
         }

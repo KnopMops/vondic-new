@@ -25,7 +25,7 @@ class Bot:
 
     def _request_sync(self, method: str, path: str, body: Optional[Dict[str, Any]] = None) -> Any:
         url = f"{self.api_url}{path}"
-        data = json.dumps(body).encode("utf-8") if body is not None else None
+        data = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else None
         headers = {"Content-Type": "application/json"} if body is not None else {}
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         with urllib.request.urlopen(req, timeout=15) as resp:

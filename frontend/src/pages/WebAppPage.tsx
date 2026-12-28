@@ -1182,7 +1182,9 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
 
   const filteredChats = chats.filter((c) => {
     const title = getChatDisplayTitle(c, active.username);
-    if (!title.toLowerCase().includes(searchQ.toLowerCase())) return false;
+    // Exclude pinned system chats (Saved Messages & BotFather) so they never duplicate
+    if (c.id.startsWith('saved_') || title.toLowerCase() === 'botfather') return false;
+    if (!title.toLowerCase().includes(searchQ.replace('@', '').toLowerCase())) return false;
     if (folder === 'groups') return c.is_group === 't' || c.is_group === 'true';
     if (folder === 'direct') return c.is_group === 'f' || c.is_group === 'false';
     return true;
@@ -1191,13 +1193,17 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   // Compute live status subtitle for selected chat header
   let chatStatusText = 'Групповой чат';
   let chatStatusOnline = false;
+  let selectedChatIsBot = false;
   if (selectedChat) {
     if (selectedChat.id.startsWith('saved_')) {
       chatStatusText = 'Личные заметки';
     } else {
       const peer = getDmPeer(selectedChat, active.username);
       if (peer) {
-        if (onlineUsers.includes(peer)) {
+        if (isBotUsername(peer)) {
+          selectedChatIsBot = true;
+          chatStatusText = 'бот';
+        } else if (onlineUsers.includes(peer)) {
           chatStatusText = 'Онлайн';
           chatStatusOnline = true;
         } else if (lastSeenMap[peer]) {
@@ -1370,41 +1376,64 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
         {searchResults ? (
           <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4 space-y-2">
             <div className={`px-2 text-[11px] font-semibold ${muted}`}>
-              Пользователи ({searchResults.users.length})
+              Пользователи и боты ({searchResults.users.length})
             </div>
-            {searchResults.users.map((u) => (
-              <div key={u.id} className={`flex items-center justify-between rounded-xl px-3 py-2 ${bgItem}`}>
-                <div>
-                  <div className="text-xs font-semibold">{u.display_name || u.username}</div>
-                  <div className={`text-[11px] ${muted}`}>@{u.username}</div>
+            {searchResults.users.map((u) => {
+              const isBot = isBotUsername(u.username);
+              return (
+                <div key={u.id} className={`flex items-center justify-between rounded-xl px-3 py-2 ${bgItem}`}>
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {isBot ? (
+                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#0077FF] to-[#06B6D4] text-white">
+                        <BotIcon className="h-4 w-4" />
+                      </div>
+                    ) : (
+                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#0077FF]/20 text-xs font-bold text-[#0077FF]">
+                        {(u.display_name || u.username)[0]?.toUpperCase()}
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold">
+                        <span className="truncate">{u.display_name || u.username}</span>
+                        {isBot && (
+                          <span className="rounded bg-[#0077FF]/20 px-1 py-0.2 text-[9px] font-bold text-[#4F9EFF]">
+                            BOT
+                          </span>
+                        )}
+                      </div>
+                      <div className={`truncate text-[11px] ${muted}`}>@{u.username}</div>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenDirectChat(u.username)}
+                      className="rounded-lg bg-[#0077FF]/15 px-2.5 py-1 text-[11px] font-medium text-[#0077FF]"
+                    >
+                      {isBot ? 'Открыть' : 'Чат'}
+                    </button>
+                    {!isBot && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const res = await fetch(`${API_BASE}/api/friends/request`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ token: active.token, friend_username: u.username }),
+                          });
+                          const d = await res.json();
+                          if (d.error) toast.error(d.message);
+                          else toast.success(`Заявка отправлена @${u.username}`);
+                        }}
+                        className="rounded-lg bg-[#4BB34B]/15 px-2 py-1 text-[11px] font-medium text-[#4BB34B]"
+                      >
+                        + Друг
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <div className="flex gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => handleOpenDirectChat(u.username)}
-                    className="rounded-lg bg-[#0077FF]/15 px-2 py-1 text-[11px] font-medium text-[#0077FF]"
-                  >
-                    Чат
-                  </button>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const res = await fetch(`${API_BASE}/api/friends/request`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ token: active.token, friend_username: u.username }),
-                      });
-                      const d = await res.json();
-                      if (d.error) toast.error(d.message);
-                      else toast.success(`Заявка отправлена @${u.username}`);
-                    }}
-                    className="rounded-lg bg-[#4BB34B]/15 px-2 py-1 text-[11px] font-medium text-[#4BB34B]"
-                  >
-                    + Друг
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
 
             <div className={`px-2 pt-2 text-[11px] font-semibold ${muted}`}>
               Каналы ({searchResults.channels.length})
@@ -1481,7 +1510,11 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                   <button
                     type="button"
                     onClick={() => handleOpenDirectChat('BotFather')}
-                    className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left ${bgItem}`}
+                    className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left ${
+                      selectedChat && getChatDisplayTitle(selectedChat, active.username).toLowerCase() === 'botfather'
+                        ? 'bg-[#0077FF]/15'
+                        : bgItem
+                    }`}
                   >
                     <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#0077FF] to-[#06B6D4] text-white">
                       <BotIcon className="h-5 w-5" />
@@ -1500,7 +1533,8 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                   {filteredChats.map((c) => {
                     const displayTitle = getChatDisplayTitle(c, active.username);
                     const peer = getDmPeer(c, active.username);
-                    const isOnline = peer ? onlineUsers.includes(peer) : false;
+                    const isBot = peer ? isBotUsername(peer) : false;
+                    const isOnline = peer && !isBot ? onlineUsers.includes(peer) : false;
                     return (
                       <button
                         key={c.id}
@@ -1510,9 +1544,9 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                           selectedChat?.id === c.id ? 'bg-[#0077FF]/15' : bgItem
                         }`}
                       >
-                        <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#0077FF] to-[#7C3AED] text-sm font-bold text-white">
-                          {displayTitle[0]?.toUpperCase()}
-                          {peer && (
+                        <div className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-sm font-bold text-white ${isBot ? 'bg-gradient-to-br from-[#0077FF] to-[#06B6D4]' : 'bg-gradient-to-br from-[#0077FF] to-[#7C3AED]'}`}>
+                          {isBot ? <BotIcon className="h-5 w-5" /> : displayTitle[0]?.toUpperCase()}
+                          {peer && !isBot && (
                             <span
                               className={`absolute right-0 bottom-0 h-3 w-3 rounded-full border-2 border-[#17191E] ${
                                 isOnline ? 'bg-[#4BB34B]' : 'bg-[#6B7685]'
@@ -1521,15 +1555,24 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                           )}
                         </div>
                         <div className="min-w-0 flex-1">
-                          <div className="truncate text-sm font-semibold">{displayTitle}</div>
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate text-sm font-semibold">{displayTitle}</span>
+                            {isBot && (
+                              <span className="rounded bg-[#0077FF]/20 px-1.5 py-0.5 text-[9px] font-bold text-[#3390EC]">
+                                BOT
+                              </span>
+                            )}
+                          </div>
                           <div className={`truncate text-xs ${isOnline ? 'text-[#4BB34B]' : muted}`}>
-                            {peer
-                              ? isOnline
-                                ? 'Онлайн'
-                                : lastSeenMap[peer]
-                                  ? `был(а) в ${fmtTime(lastSeenMap[peer])}`
-                                  : 'Не в сети'
-                              : 'Групповой чат'}
+                            {isBot
+                              ? 'бот'
+                              : peer
+                                ? isOnline
+                                  ? 'Онлайн'
+                                  : lastSeenMap[peer]
+                                    ? `был(а) в ${fmtTime(lastSeenMap[peer])}`
+                                    : 'Не в сети'
+                                : 'Групповой чат'}
                           </div>
                         </div>
                       </button>
@@ -1872,13 +1915,20 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                   {getChatDisplayTitle(selectedChat, active.username)[0]?.toUpperCase()}
                 </div>
                 <div>
-                  <div className="text-sm font-semibold">{getChatDisplayTitle(selectedChat, active.username)}</div>
+                  <div className="flex items-center gap-1.5 text-sm font-semibold">
+                    <span>{getChatDisplayTitle(selectedChat, active.username)}</span>
+                    {selectedChatIsBot && (
+                      <span className="rounded bg-[#0077FF]/20 px-1.5 py-0.5 text-[9px] font-bold text-[#3390EC]">
+                        BOT
+                      </span>
+                    )}
+                  </div>
                   <div className={`text-[11px] ${chatStatusOnline ? 'text-[#4BB34B]' : muted}`}>
                     {chatStatusText}
                   </div>
                 </div>
               </div>
-              {!selectedChat.id.startsWith('saved_') && (
+              {!selectedChat.id.startsWith('saved_') && !selectedChatIsBot && (
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"

@@ -1,7 +1,7 @@
 <?php
 
 function search_service_global(string $query): string {
-    $q = trim($query);
+    $q = str_replace("@", "", trim($query));
     if ($q === "") {
         return json_ok(["users" => "[]", "channels" => "[]"]);
     }
