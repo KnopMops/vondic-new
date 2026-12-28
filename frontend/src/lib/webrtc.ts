@@ -72,9 +72,24 @@ export class VondicRtcSession {
     }
   }
 
-  async handleSignal(msg: { event: string; from?: string; sdp?: RTCSessionDescriptionInit; candidate?: RTCIceCandidateInit }) {
+  sendJoin() {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(
+        JSON.stringify({
+          event: 'webrtc.join',
+          room_id: this.roomId,
+          from: this.username,
+        })
+      );
+    }
+  }
+
+  async handleSignal(msg: { event: string; room_id?: string; from?: string; sdp?: RTCSessionDescriptionInit; candidate?: RTCIceCandidateInit }) {
     if (msg.from === this.username) return;
-    if (msg.event === 'webrtc.offer' && msg.sdp) {
+    if (msg.room_id && msg.room_id !== this.roomId) return;
+    if (msg.event === 'webrtc.join') {
+      await this.createOffer();
+    } else if (msg.event === 'webrtc.offer' && msg.sdp) {
       await this.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
       const answer = await this.pc.createAnswer();
       await this.pc.setLocalDescription(answer);

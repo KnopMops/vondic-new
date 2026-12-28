@@ -18,6 +18,25 @@ function friends_service_request(string $token, string $friendRaw): string {
         return json_error("not_found", "Пользователь не найден");
     }
 
+    // Prevent duplicate requests in either direction
+    $chk1 = orm_table("friendships");
+    $chk1->where("user_name", $me);
+    $chk1->where("friend_name", $friendName);
+    $chk1->limit(1);
+    $ex1 = pg_first_row($chk1->selectJson());
+    if ($ex1["id"] !== "") {
+        return json_error("already_exists", "Заявка уже отправлена или вы уже друзья");
+    }
+
+    $chk2 = orm_table("friendships");
+    $chk2->where("user_name", $friendName);
+    $chk2->where("friend_name", $me);
+    $chk2->limit(1);
+    $ex2 = pg_first_row($chk2->selectJson());
+    if ($ex2["id"] !== "") {
+        return json_error("already_exists", "Этот пользователь уже отправил вам заявку или уже в друзьях");
+    }
+
     $rid = gen_id("fr");
     $ins = orm_table("friendships");
     $ins->insert([
@@ -51,6 +70,19 @@ function friends_service_accept(string $token, string $requestId): string {
         "id" => $requestId,
         "status" => "accepted"
     ]);
+    ws_broadcast("{\"event\":\"friend.update\",\"data\":" . $out . "}");
+    return $out;
+}
+
+function friends_service_remove(string $token, string $requestId): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $q = orm_table("friendships");
+    $q->where("id", $requestId);
+    $q->delete();
+    $out = json_ok(["id" => $requestId, "removed" => "true"]);
     ws_broadcast("{\"event\":\"friend.update\",\"data\":" . $out . "}");
     return $out;
 }

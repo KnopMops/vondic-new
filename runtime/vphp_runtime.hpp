@@ -657,7 +657,7 @@ inline void http_serve(int64_t port, HttpHandler handler) {
                                 std::ofstream out("media/" + fname, std::ios::binary);
                                 out.write(body.data(), static_cast<std::streamsize>(body.size()));
                                 out.close();
-                                std::string ok = "{\"url\":\"http://127.0.0.1:" + std::to_string(port) + "/media/" + fname + "\",\"type\":\"" + kind + "\",\"size\":" + std::to_string(body.size()) + "}";
+                                std::string ok = "{\"url\":\"/media/" + fname + "\",\"type\":\"" + kind + "\",\"size\":" + std::to_string(body.size()) + "}";
                                 std::string resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\n" + sec_headers + "Connection: close\r\nContent-Length: " + std::to_string(ok.size()) + "\r\n\r\n" + ok;
                                 send(client_fd, resp.data(), static_cast<int>(resp.size()), 0);
                             }

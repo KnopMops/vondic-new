@@ -2,8 +2,7 @@ import { useState } from 'react';
 import { ShieldCheck, Check, Loader2, ExternalLink, Plus } from 'lucide-react';
 import { VondicLogo } from '../components/VondicLogo';
 import { getAccounts, getActiveAccount, MAX_ACCOUNTS } from '../lib/accounts';
-
-const API_BASE = 'http://127.0.0.1:8080';
+import { API_BASE } from '../lib/config';
 
 interface OAuthAuthorizePageProps {
   onNavigate: (path: string) => void;

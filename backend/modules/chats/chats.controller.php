@@ -21,3 +21,15 @@ function chats_controller_send_message(Request $req): string {
 function chats_controller_get_messages(Request $req): string {
     return chats_service_get_messages($req->query("chat_id"));
 }
+
+function chats_controller_edit_message(Request $req): string {
+    return chats_service_edit_message($req->param("token"), trim($req->param("message_id")), trim($req->param("text")));
+}
+
+function chats_controller_delete_message(Request $req): string {
+    return chats_service_delete_message($req->param("token"), trim($req->param("message_id")));
+}
+
+function chats_controller_react_message(Request $req): string {
+    return chats_service_react_message($req->param("token"), trim($req->param("message_id")), trim($req->param("emoji")));
+}

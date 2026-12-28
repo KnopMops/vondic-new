@@ -136,3 +136,68 @@ function chats_service_get_messages(string $chatId): string {
     $raw = $q->selectJson();
     return vproto_decrypt_json($raw, env_get("VPROTO_MASTER_KEY"));
 }
+
+function chats_service_edit_message(string $token, string $msgId, string $newText): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    if ($msgId === "" || $newText === "") {
+        return json_error("validation_error", "Укажите message_id и новый текст");
+    }
+    $stored = vproto_encrypt($newText, env_get("VPROTO_MASTER_KEY"));
+    $q = orm_table("messages");
+    $q->where("id", $msgId);
+    $q->where("author", $me);
+    $q->update(["text" => $stored]);
+
+    $out = json_ok(["id" => $msgId, "text" => $newText, "edited" => "true"]);
+    ws_broadcast("{\"event\":\"message.edited\",\"data\":" . $out . "}");
+    return $out;
+}
+
+function chats_service_delete_message(string $token, string $msgId): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $q = orm_table("messages");
+    $q->where("id", $msgId);
+    $q->where("author", $me);
+    $q->delete();
+
+    $out = json_ok(["id" => $msgId, "deleted" => "true"]);
+    ws_broadcast("{\"event\":\"message.deleted\",\"data\":" . $out . "}");
+    return $out;
+}
+
+function chats_service_react_message(string $token, string $msgId, string $emoji): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    if ($msgId === "" || $emoji === "") {
+        return json_error("validation_error", "Укажите message_id и emoji");
+    }
+    $q = orm_table("messages");
+    $q->where("id", $msgId);
+    $q->limit(1);
+    $row = pg_first_row($q->selectJson());
+    if ($row["id"] === "") {
+        return json_error("not_found", "Сообщение не найдено");
+    }
+    $cur = $row["reactions"];
+    $next = $cur;
+    if ($next === "") {
+        $next = $emoji;
+    } else {
+        $next = $next . " " . $emoji;
+    }
+    $u = orm_table("messages");
+    $u->where("id", $msgId);
+    $u->update(["reactions" => $next]);
+
+    $out = json_ok(["id" => $msgId, "reactions" => $next]);
+    ws_broadcast("{\"event\":\"message.reacted\",\"data\":" . $out . "}");
+    return $out;
+}

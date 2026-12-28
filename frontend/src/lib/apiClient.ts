@@ -1,4 +1,4 @@
-const API_BASE = 'http://127.0.0.1:8080';
+import { API_BASE } from './config';
 
 async function rpcPost<T>(path: string, body: Record<string, unknown>): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {

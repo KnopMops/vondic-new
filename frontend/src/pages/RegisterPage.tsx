@@ -2,8 +2,7 @@ import { useState, FormEvent } from 'react';
 import { Loader2, ArrowLeft, CheckCircle2 } from 'lucide-react';
 import { VondicLogo } from '../components/VondicLogo';
 import { addAccount } from '../lib/accounts';
-
-const API_BASE = 'http://127.0.0.1:8080';
+import { API_BASE } from '../lib/config';
 
 interface RegisterPageProps {
   onNavigate: (path: string) => void;

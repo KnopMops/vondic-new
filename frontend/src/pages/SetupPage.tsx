@@ -2,8 +2,7 @@ import { useState } from 'react';
 import { User, Palette, ShieldCheck, Check, Loader2, Mail, ArrowRight } from 'lucide-react';
 import { VondicLogo } from '../components/VondicLogo';
 import { getActiveAccount } from '../lib/accounts';
-
-const API_BASE = 'http://127.0.0.1:8080';
+import { API_BASE } from '../lib/config';
 
 interface SetupPageProps {
   onNavigate: (path: string) => void;

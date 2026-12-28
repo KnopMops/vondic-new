@@ -29,6 +29,10 @@ import {
   Paperclip,
   Square,
   Loader2,
+  Reply,
+  Pencil,
+  Trash2,
+  Copy,
 } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
 import { VondicLogo } from '../components/VondicLogo';
@@ -40,9 +44,8 @@ import {
   MAX_ACCOUNTS,
 } from '../lib/accounts';
 import { VondicRtcSession } from '../lib/webrtc';
+import { API_BASE, WS_URL, resolveMediaUrl } from '../lib/config';
 
-const API_BASE = 'http://127.0.0.1:8080';
-const WS_URL = 'ws://127.0.0.1:8081/';
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
 
 interface WebAppPageProps {
@@ -68,6 +71,7 @@ interface MessageItem {
   chat_id: string;
   author: string;
   text: string;
+  reactions?: string;
   ts: string;
 }
 
@@ -122,7 +126,7 @@ function getChatDisplayTitle(chat: ChatItem, myUsername: string): string {
 
 function renderMessageContent(text: string) {
   if (text.startsWith('[image:') && text.endsWith(']')) {
-    const url = text.slice(7, -1);
+    const url = resolveMediaUrl(text.slice(7, -1));
     return (
       <a href={url} target="_blank" rel="noreferrer" className="block">
         <img
@@ -134,7 +138,7 @@ function renderMessageContent(text: string) {
     );
   }
   if (text.startsWith('[video:') && text.endsWith(']')) {
-    const url = text.slice(7, -1);
+    const url = resolveMediaUrl(text.slice(7, -1));
     return (
       <video
         src={url}
@@ -144,7 +148,7 @@ function renderMessageContent(text: string) {
     );
   }
   if (text.startsWith('[audio:') && text.endsWith(']')) {
-    const url = text.slice(7, -1);
+    const url = resolveMediaUrl(text.slice(7, -1));
     return (
       <div className="flex items-center gap-2 py-0.5">
         <audio src={url} controls className="h-9 max-w-[240px]" />
@@ -209,10 +213,15 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   const screenStreamRef = useRef<MediaStream | null>(null);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const screenVideoRef = useRef<HTMLVideoElement | null>(null);
+  const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
+  const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
+  const [hasRemoteStream, setHasRemoteStream] = useState(false);
 
   const [messages, setMessages] = useState<MessageItem[]>([]);
   const [channelPosts, setChannelPosts] = useState<{ id: string; author: string; text: string }[]>([]);
   const [inputText, setInputText] = useState('');
+  const [replyTo, setReplyTo] = useState<MessageItem | null>(null);
+  const [editingMsg, setEditingMsg] = useState<MessageItem | null>(null);
 
   const [createModal, setCreateModal] = useState<'chat' | 'channel' | 'call' | 'friend' | null>(null);
   const [modalValue, setModalValue] = useState('');
@@ -318,6 +327,19 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               prev.some((m) => m.id === parsed.data.id) ? prev : [...prev, parsed.data]
             );
           }
+        }
+        if (parsed.event === 'message.edited' && parsed.data) {
+          setMessages((prev) =>
+            prev.map((m) => (m.id === parsed.data.id ? { ...m, text: parsed.data.text } : m))
+          );
+        }
+        if (parsed.event === 'message.deleted' && parsed.data) {
+          setMessages((prev) => prev.filter((m) => m.id !== parsed.data.id));
+        }
+        if (parsed.event === 'message.reacted' && parsed.data) {
+          setMessages((prev) =>
+            prev.map((m) => (m.id === parsed.data.id ? { ...m, reactions: parsed.data.reactions } : m))
+          );
         }
         if (parsed.event === 'call.created' && parsed.data) {
           setCalls((prev) =>
@@ -451,6 +473,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     screenStreamRef.current = null;
     setCamOff(true);
     setScreenSharing(false);
+    setHasRemoteStream(false);
     setIceState('отключён');
   }
 
@@ -467,19 +490,25 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       active.username,
       wsRef.current,
       (st) => setIceState(st),
-      () => {}
+      (remoteStream) => {
+        setHasRemoteStream(true);
+        setTimeout(() => {
+          if (remoteAudioRef.current) remoteAudioRef.current.srcObject = remoteStream;
+          if (remoteVideoRef.current) remoteVideoRef.current.srcObject = remoteStream;
+        }, 50);
+      }
     );
     rtcRef.current = rtc;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
       localStreamRef.current = stream;
       rtc.addStream(stream);
-      await rtc.createOffer();
       setMicMuted(false);
     } catch {
       toast.info('Микрофон недоступен — подключено в режиме слушателя');
       setMicMuted(true);
     }
+    rtc.sendJoin();
   }
 
   async function handleToggleMic() {
@@ -655,6 +684,35 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     toast.success('Заявка принята');
   }
 
+  async function handleRemoveFriend(requestId: string) {
+    if (!active) return;
+    await fetch(`${API_BASE}/api/friends/remove`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: active.token, request_id: requestId }),
+    });
+    setFriends((prev) => prev.filter((f) => f.id !== requestId));
+    toast.success('Удалено из списка друзей');
+  }
+
+  async function handleReactMessage(msgId: string, emoji: string) {
+    if (!active) return;
+    await fetch(`${API_BASE}/api/chats/messages/react`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: active.token, message_id: msgId, emoji }),
+    });
+  }
+
+  async function handleDeleteMessage(msgId: string) {
+    if (!active) return;
+    await fetch(`${API_BASE}/api/chats/messages`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: active.token, message_id: msgId }),
+    });
+  }
+
   async function handleSend(e: FormEvent) {
     e.preventDefault();
     if (!active || !inputText.trim()) return;
@@ -662,7 +720,20 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     setInputText('');
 
     if (section === 'chats' && selectedChat) {
-      await sendChatText(text);
+      if (editingMsg) {
+        await fetch(`${API_BASE}/api/chats/messages`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: active.token, message_id: editingMsg.id, text }),
+        });
+        setEditingMsg(null);
+        return;
+      }
+      const finalText = replyTo
+        ? `↩ @${replyTo.author}: ${replyTo.text.slice(0, 60)}\n${text}`
+        : text;
+      setReplyTo(null);
+      await sendChatText(finalText);
     } else if (section === 'channels' && selectedChannel) {
       const res = await fetch(`${API_BASE}/api/channels/posts`, {
         method: 'POST',
@@ -1153,6 +1224,14 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                         >
                           Написать
                         </button>
+                        <button
+                          type="button"
+                          title="Удалить"
+                          onClick={() => handleRemoveFriend(f.id)}
+                          className={`rounded-lg p-1.5 ${muted} hover:text-red-400`}
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
                       </div>
                     </div>
                   );
@@ -1197,12 +1276,15 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               </div>
 
               <div className={`relative flex min-h-[220px] flex-col items-center justify-center overflow-hidden rounded-2xl border p-6 ${bgSurface}`}>
+                <audio ref={remoteAudioRef} autoPlay />
                 {screenSharing ? (
                   <video ref={screenVideoRef} autoPlay muted playsInline className="h-full w-full rounded-xl object-contain" />
+                ) : hasRemoteStream ? (
+                  <video ref={remoteVideoRef} autoPlay playsInline className="h-full w-full rounded-xl object-cover" />
                 ) : (
                   <>
                     <Headphones className={`h-8 w-8 ${muted}`} />
-                    <div className={`mt-2 text-xs ${muted}`}>Нажмите «Экран», чтобы начать демонстрацию</div>
+                    <div className={`mt-2 text-xs ${muted}`}>Ожидание собеседника по WebRTC...</div>
                   </>
                 )}
               </div>
@@ -1265,25 +1347,96 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               {messages.map((m) => {
                 const mine = m.author === active.username;
                 return (
-                  <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
-                    <div
-                      style={{
-                        fontSize: `${fontSizePx}px`,
-                        ...(mine ? { backgroundColor: accentColor } : {}),
-                      }}
-                      className={`max-w-[72%] overflow-hidden rounded-2xl px-3.5 py-2 shadow-sm ${
-                        mine
-                          ? 'text-white rounded-br-md'
-                          : dark
-                            ? 'bg-[#17191E] border border-[#262932] rounded-bl-md'
-                            : 'bg-white border border-[#DCE1E6] rounded-bl-md'
-                      }`}
-                    >
-                      {!mine && <div className="mb-0.5 text-[11px] font-semibold text-[#3390EC]">@{m.author}</div>}
-                      {renderMessageContent(m.text)}
-                      <div className={`mt-1 flex items-center justify-end gap-1 text-[10px] ${mine ? 'text-white/75' : muted}`}>
-                        <span>{fmtTime(m.ts)}</span>
-                        {mine && <CheckCheck className="h-3 w-3" />}
+                  <div key={m.id} className={`group flex flex-col ${mine ? 'items-end' : 'items-start'}`}>
+                    <div className={`flex items-end gap-1.5 max-w-[82%] ${mine ? 'flex-row-reverse' : 'flex-row'}`}>
+                      <div
+                        style={{
+                          fontSize: `${fontSizePx}px`,
+                          ...(mine ? { backgroundColor: accentColor } : {}),
+                        }}
+                        className={`overflow-hidden rounded-2xl px-3.5 py-2 shadow-sm ${
+                          mine
+                            ? 'text-white rounded-br-md'
+                            : dark
+                              ? 'bg-[#17191E] border border-[#262932] rounded-bl-md'
+                              : 'bg-white border border-[#DCE1E6] rounded-bl-md'
+                        }`}
+                      >
+                        {!mine && <div className="mb-0.5 text-[11px] font-semibold text-[#3390EC]">@{m.author}</div>}
+                        {renderMessageContent(m.text)}
+                        {m.reactions && (
+                          <div className="mt-1.5 flex flex-wrap gap-1">
+                            {m.reactions.split(' ').filter(Boolean).map((em, idx) => (
+                              <span key={idx} className="rounded-full bg-black/20 px-1.5 py-0.5 text-xs">
+                                {em}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        <div className={`mt-1 flex items-center justify-end gap-1 text-[10px] ${mine ? 'text-white/75' : muted}`}>
+                          <span>{fmtTime(m.ts)}</span>
+                          {mine && <CheckCheck className="h-3 w-3" />}
+                        </div>
+                      </div>
+
+                      {/* Telegram / Discord Hover Action Bar */}
+                      <div className={`hidden items-center gap-0.5 rounded-xl border px-1 py-0.5 shadow-md group-hover:flex ${bgSurface}`}>
+                        {['👍', '❤️', '🔥'].map((em) => (
+                          <button
+                            key={em}
+                            type="button"
+                            onClick={() => handleReactMessage(m.id, em)}
+                            className="rounded-lg px-1 py-0.5 text-xs hover:bg-white/10"
+                          >
+                            {em}
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          title="Ответить"
+                          onClick={() => {
+                            setEditingMsg(null);
+                            setReplyTo(m);
+                          }}
+                          className={`rounded-lg p-1 ${muted} hover:text-white`}
+                        >
+                          <Reply className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          title="Копировать"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(m.text);
+                            toast.success('Скопировано');
+                          }}
+                          className={`rounded-lg p-1 ${muted} hover:text-white`}
+                        >
+                          <Copy className="h-3.5 w-3.5" />
+                        </button>
+                        {mine && !m.text.startsWith('[') && (
+                          <button
+                            type="button"
+                            title="Редактировать"
+                            onClick={() => {
+                              setReplyTo(null);
+                              setEditingMsg(m);
+                              setInputText(m.text);
+                            }}
+                            className={`rounded-lg p-1 ${muted} hover:text-white`}
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                        {mine && (
+                          <button
+                            type="button"
+                            title="Удалить"
+                            onClick={() => handleDeleteMessage(m.id)}
+                            className={`rounded-lg p-1 ${muted} hover:text-red-400`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -1291,6 +1444,28 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               })}
               <div ref={bottomRef} />
             </div>
+
+            {(replyTo || editingMsg) && (
+              <div className={`flex shrink-0 items-center justify-between border-t px-4 py-2 text-xs ${bgSurface}`}>
+                <div className="truncate">
+                  <span className="font-semibold text-[#0077FF]">
+                    {editingMsg ? 'Редактирование: ' : `Ответ @${replyTo?.author}: `}
+                  </span>
+                  <span className={muted}>{editingMsg ? editingMsg.text : replyTo?.text}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReplyTo(null);
+                    setEditingMsg(null);
+                    setInputText('');
+                  }}
+                  className={muted}
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            )}
 
             <form onSubmit={handleSend} className={`flex shrink-0 items-center gap-2 border-t p-3 ${bgSurface}`}>
               <input

@@ -86,6 +86,9 @@ function handle(string $method, string $path, string $body): string {
     if (route_is($req, "POST", "/api/friends/accept")) {
         return friends_controller_accept($req);
     }
+    if (route_is($req, "POST", "/api/friends/remove")) {
+        return friends_controller_remove($req);
+    }
     if (route_is($req, "GET", "/api/friends")) {
         return friends_controller_list($req);
     }
@@ -105,6 +108,15 @@ function handle(string $method, string $path, string $body): string {
     }
     if (route_is($req, "GET", "/api/chats/messages")) {
         return chats_controller_get_messages($req);
+    }
+    if (route_is($req, "PUT", "/api/chats/messages")) {
+        return chats_controller_edit_message($req);
+    }
+    if (route_is($req, "DELETE", "/api/chats/messages")) {
+        return chats_controller_delete_message($req);
+    }
+    if (route_is($req, "POST", "/api/chats/messages/react")) {
+        return chats_controller_react_message($req);
     }
 
     // Channels Module (Telegram-style)

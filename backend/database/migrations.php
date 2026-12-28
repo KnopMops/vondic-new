@@ -17,7 +17,8 @@ function db_migrate(): void {
     pg_sql("ALTER TABLE channels ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT ''");
     pg_sql("ALTER TABLE channels ADD COLUMN IF NOT EXISTS owner TEXT NOT NULL DEFAULT ''");
     pg_sql("CREATE TABLE IF NOT EXISTS channel_posts (id TEXT PRIMARY KEY, channel_slug TEXT NOT NULL, author TEXT NOT NULL, text TEXT NOT NULL, views INT NOT NULL DEFAULT 1, created_at BIGINT NOT NULL)");
-    pg_sql("CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, author TEXT NOT NULL, text TEXT NOT NULL, ts BIGINT NOT NULL)");
+    pg_sql("CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, author TEXT NOT NULL, text TEXT NOT NULL, reactions TEXT NOT NULL DEFAULT '', ts BIGINT NOT NULL)");
+    pg_sql("ALTER TABLE messages ADD COLUMN IF NOT EXISTS reactions TEXT NOT NULL DEFAULT ''");
     pg_sql("CREATE TABLE IF NOT EXISTS call_rooms (id TEXT PRIMARY KEY, title TEXT NOT NULL, codec TEXT NOT NULL DEFAULT 'opus-48khz-hd', host TEXT NOT NULL, participants INT NOT NULL DEFAULT 1, created_at BIGINT NOT NULL)");
     pg_sql("CREATE TABLE IF NOT EXISTS device_prekeys (username TEXT PRIMARY KEY, identity_key TEXT NOT NULL, signed_prekey TEXT NOT NULL, updated_at BIGINT NOT NULL)");
     pg_sql("CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id TEXT NOT NULL, username TEXT NOT NULL, device TEXT NOT NULL DEFAULT 'Vondic Web', created_at BIGINT NOT NULL)");
