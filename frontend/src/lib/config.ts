@@ -1,7 +1,10 @@
-const host = typeof window !== 'undefined' ? window.location.hostname : '127.0.0.1';
+const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
+const hostPort = typeof window !== 'undefined' ? window.location.host : '127.0.0.1:3000';
+const hostname = typeof window !== 'undefined' ? window.location.hostname : '127.0.0.1';
 
-export const API_BASE = `http://${host}:8080`;
-export const WS_URL = `ws://${host}:8081/`;
+// Over Vite HTTPS proxy: same-origin /api, /media, and wss://<host>/ws (works on all phones!)
+export const API_BASE = isHttps ? '' : `http://${hostname}:8080`;
+export const WS_URL = isHttps ? `wss://${hostPort}/ws` : `ws://${hostname}:8081/`;
 
 export function resolveMediaUrl(url: string): string {
   if (url.startsWith('/media/')) {
