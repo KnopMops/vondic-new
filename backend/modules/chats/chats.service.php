@@ -18,22 +18,51 @@ function chats_user_can_access(string $me, string $chatId): bool {
     return str_contains($row["members"], "," . $me . ",");
 }
 
-function chats_service_create(string $token, string $title, string $isGroup): string {
+function chats_service_create(
+    string $token,
+    string $title,
+    string $isGroup,
+    string $description = "",
+    string $avatarUrl = "",
+    string $initialMembers = ""
+): string {
     $me = auth_get_user($token);
     if ($me === "") {
         return json_error("unauthorized", "Требуется авторизация");
     }
     $safeTitle = sanitize_text($title);
     if ($safeTitle === "") {
-        return json_error("validation_error", "Укажите название чата");
+        return json_error("validation_error", "Укажите название группы");
     }
     $cid = gen_id("chat");
     $grp = ($isGroup === "true" || $isGroup === "1") ? "true" : "false";
     $members = "," . $me . ",";
+
+    if ($initialMembers !== "") {
+        $list = explode(",", $initialMembers);
+        foreach ($list as $rawU) {
+            $u = pg_ident(str_replace("@", "", trim($rawU)));
+            if ($u !== "" && $u !== $me && !str_contains($members, "," . $u . ",")) {
+                $uq = orm_table("users");
+                $uq->select("id");
+                $uq->where("username", $u);
+                $uq->limit(1);
+                $uRow = pg_first_row($uq->selectJson());
+                if ($uRow["id"] !== "") {
+                    $members .= $u . ",";
+                }
+            }
+        }
+    }
+
+    $safeDesc = sanitize_text($description);
+    $safeAvatar = ($avatarUrl === "") ? "" : safe_url($avatarUrl);
     $ins = orm_table("chats");
     $ins->insert([
         "id" => $cid,
         "title" => $safeTitle,
+        "description" => $safeDesc,
+        "avatar_url" => $safeAvatar,
         "is_group" => $grp,
         "members" => $members,
         "created_by" => $me,
@@ -42,6 +71,12 @@ function chats_service_create(string $token, string $title, string $isGroup): st
     $out = json_created([
         "id" => $cid,
         "title" => $safeTitle,
+        "description" => $safeDesc,
+        "avatar_url" => $safeAvatar,
+        "wallpaper" => "default",
+        "accent_color" => "",
+        "pinned" => "false",
+        "muted" => "false",
         "is_group" => $grp,
         "members" => $members,
         "created_by" => $me

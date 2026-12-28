@@ -1,0 +1,25 @@
+<?php
+
+require_once "channels.controller.php";
+
+function channels_routes(Request $req): string {
+    if (route_is($req, "POST", "/api/channels")) {
+        return channels_controller_create($req);
+    }
+    if (route_is($req, "GET", "/api/channels")) {
+        return channels_controller_list($req);
+    }
+    if (route_is($req, "POST", "/api/channels/subscribe")) {
+        return channels_controller_subscribe($req);
+    }
+    if (route_is($req, "POST", "/api/channels/posts")) {
+        return channels_controller_publish($req);
+    }
+    if (route_is($req, "GET", "/api/channels/posts")) {
+        return channels_controller_posts($req);
+    }
+    if (route_is($req, "PUT", "/api/channels/update")) {
+        return channels_controller_update($req);
+    }
+    return "";
+}

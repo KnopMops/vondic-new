@@ -48,6 +48,7 @@ import {
 import { Toaster, toast } from 'sonner';
 import { VondicLogo } from '../components/VondicLogo';
 import { ChatSettingsModal, getWallpaperCss } from '../components/ChatSettingsModal';
+import { CreateGroupModal } from '../components/CreateGroupModal';
 import {
   getAccounts,
   getActiveAccount,
@@ -332,15 +333,33 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   const [botModalValues, setBotModalValues] = useState<Record<string, string>>({});
 
   const [createModal, setCreateModal] = useState<'chat' | 'channel' | 'call' | 'friend' | null>(null);
+  const [createGroupOpen, setCreateGroupOpen] = useState(false);
   const [modalValue, setModalValue] = useState('');
   const [chatSettingsOpen, setChatSettingsOpen] = useState(false);
+  const [callSec, setCallSec] = useState(0);
   const [vpnBanner, setVpnBanner] = useState(false);
 
   const wsRef = useRef<WebSocket | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
-  // IP / GeoIP / Device security tracker on /web entry
+  function dismissVpnBanner() {
+    localStorage.setItem('vondic_vpn_banner_dismissed', '1');
+    setVpnBanner(false);
+  }
+
+  // Live call duration timer (MM:SS)
   useEffect(() => {
+    if (!activeCall) {
+      setCallSec(0);
+      return;
+    }
+    const id = window.setInterval(() => setCallSec((s) => s + 1), 1000);
+    return () => window.clearInterval(id);
+  }, [activeCall?.id]);
+
+  // IP / GeoIP / Device security tracker on /web entry (respects permanent user dismissal!)
+  useEffect(() => {
+    const alreadyDismissed = localStorage.getItem('vondic_vpn_banner_dismissed') === '1';
     fetch(`${API_BASE}/api/tracker/visit`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -348,7 +367,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     })
       .then((r) => r.json())
       .then((d) => {
-        if (d && (d.vpn_warning === 'true' || d.is_russia === 'false')) {
+        if (!alreadyDismissed && d && (d.vpn_warning === 'true' || d.is_russia === 'false')) {
           setVpnBanner(true);
         } else {
           setVpnBanner(false);
@@ -1288,9 +1307,19 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-[#000000] p-6 text-white">
         {vpnBanner && (
-          <div className="mb-6 flex max-w-md items-center gap-2.5 rounded-2xl border border-amber-500/35 bg-amber-500/15 px-4 py-3 text-left text-xs font-semibold text-amber-300">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
-            <span>Отключите VPN для корректной работы Vondic</span>
+          <div className="mb-6 flex max-w-md items-center justify-between gap-3 rounded-2xl border border-amber-500/35 bg-amber-500/15 px-4 py-3 text-left text-xs font-semibold text-amber-300">
+            <div className="flex items-center gap-2.5">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+              <span>Отключите VPN для корректной работы Vondic</span>
+            </div>
+            <button
+              type="button"
+              onClick={dismissVpnBanner}
+              className="shrink-0 rounded-md p-1 text-amber-300 hover:bg-amber-500/20"
+              title="Закрыть и больше не показывать"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
         )}
         <VondicLogo size={54} />
@@ -1381,9 +1410,9 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
           </div>
           <button
             type="button"
-            onClick={() => setVpnBanner(false)}
+            onClick={dismissVpnBanner}
             className="shrink-0 rounded-md p-1 text-amber-300 hover:bg-amber-500/20"
-            title="Скрыть уведомление"
+            title="Закрыть и больше не показывать"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -1392,17 +1421,17 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
 
-      {/* 1. Desktop Slim Rail */}
-      <aside className={`relative hidden w-16 shrink-0 flex-col items-center justify-between border-r py-3 md:flex ${bgSurface}`}>
-        <div className="flex flex-col items-center gap-3">
-          <VondicLogo size={34} />
-          <nav className="mt-3 flex flex-col gap-1.5">
+      {/* 1. Desktop Labeled Navigation Rail (Vondic Obsidian style) */}
+      <aside className={`relative hidden w-[74px] shrink-0 flex-col items-center justify-between border-r py-3.5 md:flex ${bgSurface}`}>
+        <div className="flex w-full flex-col items-center gap-4 px-1.5">
+          <VondicLogo size={36} />
+          <nav className="flex w-full flex-col gap-1.5">
             {(
               [
                 ['chats', MessageCircle, 'Чаты'],
                 ['channels', Megaphone, 'Каналы'],
                 ['calls', Phone, 'Звонки'],
-                ['friends', Users, 'Друзья'],
+                ['friends', Users, 'Контакты'],
               ] as const
             ).map(([key, Icon, label]) => (
               <button
@@ -1411,22 +1440,23 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 title={label}
                 onClick={() => setSection(key)}
                 style={section === key ? { backgroundColor: accentColor } : undefined}
-                className={`btn-tactile flex h-11 w-11 items-center justify-center rounded-xl ${
+                className={`btn-tactile flex w-full flex-col items-center justify-center gap-1 rounded-2xl py-2.5 transition-all ${
                   section === key ? 'text-white shadow-md' : `${muted} ${bgItem}`
                 }`}
               >
-                <Icon className="h-5 w-5" />
+                <Icon className="h-[19px] w-[19px]" />
+                <span className="text-[10px] font-medium leading-none">{label}</span>
               </button>
             ))}
           </nav>
         </div>
 
-        <div className="flex flex-col items-center gap-2">
+        <div className="flex flex-col items-center gap-2.5">
           <button
             type="button"
             onClick={toggleTheme}
             title="Сменить тему"
-            className={`btn-tactile flex h-10 w-10 items-center justify-center rounded-xl ${muted} ${bgItem}`}
+            className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-xl ${muted} ${bgItem}`}
           >
             {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </button>
@@ -1434,7 +1464,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             type="button"
             onClick={() => onNavigate('/settings')}
             title="Настройки"
-            className={`btn-tactile flex h-10 w-10 items-center justify-center rounded-xl ${muted} ${bgItem}`}
+            className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-xl ${muted} ${bgItem}`}
           >
             <Settings className="h-4 w-4" />
           </button>
@@ -1443,9 +1473,10 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             onClick={() => setAccountMenuOpen((v) => !v)}
             title={`@${active.username}`}
             style={{ backgroundColor: accentColor }}
-            className="flex h-9 w-9 items-center justify-center rounded-full text-xs font-bold text-white"
+            className="relative flex h-9 w-9 items-center justify-center rounded-full text-xs font-bold text-white ring-2 ring-white/10"
           >
             {active.username[0]?.toUpperCase()}
+            <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-[#17191E] bg-[#4BB34B]" />
           </button>
         </div>
 
@@ -1511,17 +1542,16 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
           <button
             type="button"
             style={{ backgroundColor: accentColor }}
-            onClick={() =>
-              setCreateModal(
-                section === 'chats'
-                  ? 'chat'
-                  : section === 'channels'
-                    ? 'channel'
-                    : section === 'calls'
-                      ? 'call'
-                      : 'friend'
-              )
-            }
+            title={section === 'chats' ? 'Создать группу' : section === 'channels' ? 'Новый канал' : section === 'calls' ? 'Новый звонок' : 'Добавить контакт'}
+            onClick={() => {
+              if (section === 'chats') {
+                setCreateGroupOpen(true);
+              } else {
+                setCreateModal(
+                  section === 'channels' ? 'channel' : section === 'calls' ? 'call' : 'friend'
+                );
+              }
+            }}
             className="btn-tactile flex h-8 w-8 items-center justify-center rounded-full text-white"
           >
             {section === 'friends' ? <UserPlus className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
@@ -1633,26 +1663,41 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
         ) : (
           <>
             {section === 'chats' && (
-              <div className="flex gap-1 px-3 pb-2">
+              <div className="flex items-center border-b border-white/[0.07] px-3 mb-2">
                 {(
                   [
                     ['all', 'Все'],
                     ['direct', 'Личные'],
+                    ['channels', 'Каналы'],
                     ['groups', 'Группы'],
                   ] as const
-                ).map(([k, label]) => (
-                  <button
-                    key={k}
-                    type="button"
-                    onClick={() => setFolder(k)}
-                    style={folder === k ? { backgroundColor: accentColor } : undefined}
-                    className={`rounded-full px-3 py-1 text-xs font-medium ${
-                      folder === k ? 'text-white' : `${muted} ${bgItem}`
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
+                ).map(([k, label]) => {
+                  const isActive = k !== 'channels' && folder === k;
+                  return (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => {
+                        if (k === 'channels') {
+                          setSection('channels');
+                        } else {
+                          setFolder(k);
+                        }
+                      }}
+                      className={`relative flex-1 pb-2.5 pt-1 text-center text-xs font-medium transition-colors ${
+                        isActive ? 'text-white' : `${muted} hover:text-white/85`
+                      }`}
+                    >
+                      {label}
+                      {isActive && (
+                        <span
+                          style={{ backgroundColor: accentColor }}
+                          className="absolute inset-x-2 bottom-0 h-[2px] rounded-full"
+                        />
+                      )}
+                    </button>
+                  );
+                })}
               </div>
             )}
 
@@ -1917,24 +1962,33 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               callExpanded ? 'flex-1' : 'h-[280px] sm:h-[300px]'
             } ${dark ? 'border-[#262932] bg-[#0B0D12]' : 'border-[#DCE1E6] bg-[#14171F] text-white'}`}
           >
-            {/* Compact Call Header */}
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            {/* Vondic Studio Call Header (Mockup-aligned) */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
               <div className="flex items-center gap-2.5">
-                <span
-                  className={`h-2 w-2 rounded-full ${
-                    rtcStats.iceState === 'connected' || rtcStats.iceState === 'completed'
-                      ? 'bg-[#4BB34B]'
-                      : 'animate-pulse bg-amber-400'
-                  }`}
-                />
-                <span className="text-xs font-semibold text-white">{activeCall.title}</span>
-                <span className="rounded-md bg-white/[0.07] px-2 py-0.5 text-[10px] text-[#A3ACBC]">
-                  {dataSaver ? 'Экономия' : 'Opus 128k HD'}
-                  {rtcStats.rttMs !== null ? ` · ${rtcStats.rttMs} мс` : ''}
+                <span className="text-sm font-semibold text-white">Созвон: {activeCall.title}</span>
+                <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.05] px-2.5 py-1 text-[11px] text-[#B5BAC1]">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#4BB34B]" />
+                  <span>
+                    {dataSaver ? 'Экономия' : 'HD · 48 kHz'}
+                    {dspEnabled ? ' · Шумоподавление' : ''}
+                    {rtcStats.rttMs !== null ? ` · ${rtcStats.rttMs} мс` : ''}
+                  </span>
                 </span>
               </div>
 
               <div className="flex items-center gap-1.5">
+                <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.05] px-2.5 py-1 font-mono text-[11px] font-medium text-white">
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      rtcStats.iceState === 'connected' || rtcStats.iceState === 'completed'
+                        ? 'bg-[#4BB34B]'
+                        : 'animate-pulse bg-amber-400'
+                    }`}
+                  />
+                  <span>
+                    {String(Math.floor(callSec / 60)).padStart(2, '0')}:{String(callSec % 60).padStart(2, '0')}
+                  </span>
+                </span>
                 <button
                   type="button"
                   onClick={() => setShowConnInfo((v) => !v)}
@@ -2029,8 +2083,8 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               </div>
             </div>
 
-            {/* Compact Floating Pill Controls */}
-            <div className="mx-auto flex flex-wrap items-center justify-center gap-1.5 rounded-2xl border border-white/10 bg-[#171A23] px-2.5 py-1.5 shadow-lg">
+            {/* Floating Capsule Call Controls (Vondic Studio style) */}
+            <div className="mx-auto flex flex-wrap items-center justify-center gap-2 rounded-full border border-white/10 bg-[#1B1E24]/95 px-3.5 py-2 shadow-2xl">
               <button
                 type="button"
                 title="Микрофон"
@@ -2552,12 +2606,28 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               </button>
             </header>
 
-            <div className="min-h-0 flex-1 overflow-y-auto p-5 space-y-3">
+            <div className="min-h-0 flex-1 overflow-y-auto p-5 space-y-4">
               {channelPosts.map((p) => (
-                <div key={p.id} className={`max-w-2xl rounded-2xl border p-4 shadow-sm ${bgSurface}`}>
-                  <div className="mb-1 text-xs font-semibold text-[#0077FF]">{selectedChannel.title}</div>
+                <article
+                  key={p.id}
+                  className={`mx-auto max-w-2xl rounded-2xl border p-4 shadow-sm ${
+                    dark ? 'border-white/[0.08] bg-[#181B20]' : 'border-[#DCE1E6] bg-white'
+                  }`}
+                >
+                  <div className="mb-2.5 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <div
+                        style={{ backgroundColor: accentColor }}
+                        className="flex h-7 w-7 items-center justify-center rounded-full text-[11px] font-bold text-white"
+                      >
+                        {selectedChannel.title[0]?.toUpperCase()}
+                      </div>
+                      <span className="text-xs font-semibold text-white">{selectedChannel.title}</span>
+                    </div>
+                    <span className={`text-[11px] ${muted}`}>@{p.author}</span>
+                  </div>
                   <p className="whitespace-pre-wrap [overflow-wrap:anywhere] text-sm leading-relaxed">{p.text}</p>
-                </div>
+                </article>
               ))}
             </div>
 
@@ -2711,6 +2781,24 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               setChats((prev) => prev.filter((c) => c.id !== delId));
               setSelectedChat(null);
             }
+          }}
+        />
+      )}
+
+      {createGroupOpen && (
+        <CreateGroupModal
+          token={active.token}
+          myUsername={active.username}
+          friendNames={friends
+            .filter((f) => f.status === 'accepted')
+            .map((f) => (f.user_name === active.username ? f.friend_name : f.user_name))}
+          dark={dark}
+          accentColor={accentColor}
+          onClose={() => setCreateGroupOpen(false)}
+          onCreated={(newGrp) => {
+            setChats((prev) => (prev.some((c) => c.id === newGrp.id) ? prev : [newGrp, ...prev]));
+            setSection('chats');
+            setSelectedChat(newGrp);
           }}
         />
       )}

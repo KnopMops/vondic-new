@@ -3,7 +3,14 @@
 require_once "chats.service.php";
 
 function chats_controller_create(Request $req): string {
-    return chats_service_create($req->param("token"), trim($req->param("title")), $req->param("is_group"));
+    return chats_service_create(
+        $req->token(),
+        trim($req->param("title")),
+        $req->param("is_group"),
+        trim($req->param("description")),
+        trim($req->param("avatar_url")),
+        trim($req->param("members"))
+    );
 }
 
 function chats_controller_direct(Request $req): string {

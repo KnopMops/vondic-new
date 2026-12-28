@@ -1,0 +1,43 @@
+<?php
+
+require_once "chats.controller.php";
+
+function chats_routes(Request $req): string {
+    if (route_is($req, "POST", "/api/chats")) {
+        return chats_controller_create($req);
+    }
+    if (route_is($req, "POST", "/api/chats/direct")) {
+        return chats_controller_direct($req);
+    }
+    if (route_is($req, "POST", "/api/chats/list") || route_is($req, "GET", "/api/chats")) {
+        return chats_controller_list($req);
+    }
+    if (route_is($req, "POST", "/api/chats/messages")) {
+        return chats_controller_send_message($req);
+    }
+    if (route_is($req, "POST", "/api/chats/messages/list") || route_is($req, "GET", "/api/chats/messages")) {
+        return chats_controller_get_messages($req);
+    }
+    if (route_is($req, "PUT", "/api/chats/messages")) {
+        return chats_controller_edit_message($req);
+    }
+    if (route_is($req, "DELETE", "/api/chats/messages")) {
+        return chats_controller_delete_message($req);
+    }
+    if (route_is($req, "POST", "/api/chats/messages/react")) {
+        return chats_controller_react_message($req);
+    }
+    if (route_is($req, "PUT", "/api/chats/update")) {
+        return chats_controller_update($req);
+    }
+    if (route_is($req, "POST", "/api/chats/members/add")) {
+        return chats_controller_add_member($req);
+    }
+    if (route_is($req, "POST", "/api/chats/members/remove")) {
+        return chats_controller_remove_member($req);
+    }
+    if (route_is($req, "DELETE", "/api/chats")) {
+        return chats_controller_delete($req);
+    }
+    return "";
+}
