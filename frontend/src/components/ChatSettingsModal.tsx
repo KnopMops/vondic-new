@@ -1,0 +1,614 @@
+import { useState, useRef, ChangeEvent } from 'react';
+import {
+  X,
+  Palette,
+  Info,
+  Users,
+  Pin,
+  BellOff,
+  Trash2,
+  UserPlus,
+  Check,
+  ImagePlus,
+  Loader2,
+  Sparkles,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { API_BASE, resolveMediaUrl } from '../lib/config';
+
+export interface EditableChat {
+  id: string;
+  title: string;
+  description?: string;
+  avatar_url?: string;
+  wallpaper?: string;
+  accent_color?: string;
+  pinned?: string;
+  muted?: string;
+  is_group: string;
+  members?: string;
+  created_by?: string;
+}
+
+export const CHAT_WALLPAPERS: { id: string; label: string; style: string }[] = [
+  { id: 'default', label: 'Стандарт', style: '' },
+  {
+    id: 'aurora',
+    label: 'Сияние',
+    style:
+      'radial-gradient(circle at 18% 15%, rgba(0, 119, 255, 0.24), transparent 48%), radial-gradient(circle at 82% 80%, rgba(16, 185, 129, 0.22), transparent 52%), #0B1018',
+  },
+  {
+    id: 'midnight',
+    label: 'Полночь',
+    style:
+      'radial-gradient(circle at 25% 20%, rgba(124, 58, 237, 0.26), transparent 46%), radial-gradient(circle at 80% 75%, rgba(99, 102, 241, 0.22), transparent 50%), #090A14',
+  },
+  {
+    id: 'ocean',
+    label: 'Океан',
+    style:
+      'radial-gradient(circle at 15% 85%, rgba(6, 182, 212, 0.25), transparent 50%), radial-gradient(circle at 85% 20%, rgba(37, 99, 235, 0.24), transparent 50%), #08121C',
+  },
+  {
+    id: 'sunset',
+    label: 'Закат',
+    style:
+      'radial-gradient(circle at 20% 25%, rgba(236, 72, 153, 0.22), transparent 48%), radial-gradient(circle at 80% 80%, rgba(245, 158, 11, 0.2), transparent 52%), #140B12',
+  },
+  {
+    id: 'emerald',
+    label: 'Изумруд',
+    style:
+      'radial-gradient(circle at 30% 20%, rgba(16, 185, 129, 0.22), transparent 50%), radial-gradient(circle at 80% 85%, rgba(6, 95, 70, 0.28), transparent 55%), #081410',
+  },
+];
+
+const CHAT_ACCENTS = [
+  '',
+  '#0077FF',
+  '#7C3AED',
+  '#EC4899',
+  '#10B981',
+  '#F59E0B',
+  '#06B6D4',
+  '#EF4444',
+  '#6366F1',
+];
+
+export function getWallpaperCss(wallpaper?: string): string | undefined {
+  if (!wallpaper || wallpaper === 'default') return undefined;
+  const preset = CHAT_WALLPAPERS.find((w) => w.id === wallpaper);
+  if (preset && preset.style) return preset.style;
+  if (wallpaper.startsWith('http://') || wallpaper.startsWith('https://') || wallpaper.startsWith('/media/')) {
+    return `linear-gradient(rgba(10,12,18,0.62), rgba(10,12,18,0.62)), url("${resolveMediaUrl(wallpaper)}") center/cover no-repeat`;
+  }
+  return undefined;
+}
+
+interface ChatSettingsModalProps {
+  chat: EditableChat;
+  displayTitle: string;
+  myUsername: string;
+  token: string;
+  dark: boolean;
+  globalAccent: string;
+  onlineUsers: string[];
+  onClose: () => void;
+  onUpdated: (updated: EditableChat) => void;
+  onDeleted: (chatId: string) => void;
+}
+
+export function ChatSettingsModal({
+  chat,
+  displayTitle,
+  myUsername,
+  token,
+  dark,
+  globalAccent,
+  onlineUsers,
+  onClose,
+  onUpdated,
+  onDeleted,
+}: ChatSettingsModalProps) {
+  const isGroup = chat.is_group === 't' || chat.is_group === 'true';
+  const isSaved = chat.id.startsWith('saved_');
+  const [tab, setTab] = useState<'info' | 'appearance' | 'members'>('info');
+
+  const [title, setTitle] = useState(isGroup ? chat.title : displayTitle);
+  const [description, setDescription] = useState(chat.description || '');
+  const [avatarUrl, setAvatarUrl] = useState(chat.avatar_url || '');
+  const [wallpaper, setWallpaper] = useState(chat.wallpaper || 'default');
+  const [accentColor, setAccentColor] = useState(chat.accent_color || '');
+  const [pinned, setPinned] = useState(chat.pinned === 't' || chat.pinned === 'true');
+  const [muted, setMuted] = useState(chat.muted === 't' || chat.muted === 'true');
+
+  const [newMember, setNewMember] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
+
+  const membersList = (chat.members || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const previewAccent = accentColor || globalAccent;
+  const surface = dark
+    ? 'border-[#262932] bg-[#17191E] text-[#E1E3E6]'
+    : 'border-[#DCE1E6] bg-white text-[#111317]';
+  const inputCls = dark
+    ? 'border-white/[0.08] bg-[#0E1117] text-white placeholder-[#6D7686]'
+    : 'border-[#DCE1E6] bg-[#F2F4F7] text-black placeholder-[#6B7685]';
+  const mutedTxt = dark ? 'text-[#7C8594]' : 'text-[#6B7685]';
+
+  async function handleAvatarFile(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const ext = file.name.split('.').pop()?.toLowerCase() || '';
+    if (!['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(ext)) {
+      toast.error('Поддерживаются только PNG/JPG/WEBP/GIF');
+      return;
+    }
+    setUploadingAvatar(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/media/upload?ext=${encodeURIComponent(ext)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: file,
+      });
+      const data = await res.json();
+      if (data.url) {
+        setAvatarUrl(data.url);
+        toast.success('Изображение загружено — нажмите «Сохранить»');
+      } else {
+        toast.error(data.message || 'Ошибка загрузки');
+      }
+    } catch {
+      toast.error('Не удалось загрузить файл');
+    } finally {
+      setUploadingAvatar(false);
+    }
+  }
+
+  async function handleSave() {
+    setSaving(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/chats/update`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          token,
+          chat_id: chat.id,
+          title: isGroup ? title.trim() : chat.title,
+          description: description.trim(),
+          avatar_url: avatarUrl.trim(),
+          wallpaper,
+          accent_color: accentColor,
+          pinned: pinned ? 'true' : 'false',
+          muted: muted ? 'true' : 'false',
+        }),
+      });
+      const data = await res.json();
+      if (data.error) {
+        toast.error(data.message || 'Ошибка сохранения');
+      } else {
+        onUpdated({
+          ...chat,
+          ...data,
+        });
+        toast.success('Настройки чата сохранены');
+        onClose();
+      }
+    } catch {
+      toast.error('Не удалось сохранить настройки чата');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleAddMember() {
+    const clean = newMember.replace('@', '').trim();
+    if (!clean) return;
+    const res = await fetch(`${API_BASE}/api/chats/members/add`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token, chat_id: chat.id, username: clean }),
+    });
+    const data = await res.json();
+    if (data.error) {
+      toast.error(data.message || 'Не удалось добавить участника');
+    } else {
+      setNewMember('');
+      onUpdated({ ...chat, members: data.members });
+      toast.success(`@${clean} добавлен(а) в группу`);
+    }
+  }
+
+  async function handleRemoveMember(uname: string) {
+    const res = await fetch(`${API_BASE}/api/chats/members/remove`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token, chat_id: chat.id, username: uname }),
+    });
+    const data = await res.json();
+    if (data.error) {
+      toast.error(data.message || 'Ошибка');
+    } else {
+      onUpdated({ ...chat, members: data.members });
+      toast.success(uname === myUsername ? 'Вы покинули группу' : `@${uname} удалён(а)`);
+      if (uname === myUsername) onClose();
+    }
+  }
+
+  async function handleDeleteChat() {
+    const res = await fetch(`${API_BASE}/api/chats`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token, chat_id: chat.id }),
+    });
+    const data = await res.json();
+    if (data.error) {
+      toast.error(data.message || 'Не удалось удалить чат');
+    } else {
+      toast.success(isSaved ? 'История Избранного очищена' : 'Чат удалён');
+      onDeleted(chat.id);
+      onClose();
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className={`flex max-h-[88vh] w-full max-w-md flex-col overflow-hidden rounded-3xl border shadow-2xl ${surface}`}
+      >
+        {/* Telegram-style Modal Header */}
+        <div className="flex items-center justify-between border-b border-white/[0.07] px-5 py-4">
+          <div className="flex items-center gap-3 min-w-0">
+            {avatarUrl ? (
+              <img
+                src={resolveMediaUrl(avatarUrl)}
+                alt={displayTitle}
+                className="h-11 w-11 shrink-0 rounded-full object-cover ring-2 ring-white/10"
+              />
+            ) : (
+              <div
+                style={{ backgroundColor: previewAccent }}
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-base font-bold text-white"
+              >
+                {displayTitle[0]?.toUpperCase()}
+              </div>
+            )}
+            <div className="min-w-0">
+              <h3 className="truncate text-sm font-semibold">{displayTitle}</h3>
+              <p className={`text-[11px] ${mutedTxt}`}>
+                {isGroup
+                  ? `Группа · ${membersList.length} уч.`
+                  : isSaved
+                    ? 'Личные заметки и облако'
+                    : 'Личный чат · Персонализация'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className={`rounded-xl p-1.5 ${mutedTxt} hover:bg-white/[0.06] hover:text-white`}
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Tabs */}
+        <div className="flex gap-1 border-b border-white/[0.07] px-4 py-2">
+          {(
+            [
+              ['info', Info, 'Основное'],
+              ['appearance', Palette, 'Оформление'],
+              ...(isGroup ? ([['members', Users, `Участники (${membersList.length})`]] as const) : []),
+            ] as const
+          ).map(([id, Icon, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setTab(id)}
+              className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-medium transition-colors ${
+                tab === id
+                  ? 'bg-[#0077FF]/18 text-[#4F9EFF]'
+                  : `${mutedTxt} hover:bg-white/[0.05]`
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+
+        {/* Scrollable Content */}
+        <div className="min-h-0 flex-1 overflow-y-auto p-5 space-y-4">
+          {tab === 'info' && (
+            <>
+              {isGroup && (
+                <div>
+                  <label className={`mb-1.5 block text-xs font-medium ${mutedTxt}`}>Название группы</label>
+                  <input
+                    type="text"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    placeholder="Название чата..."
+                    className={`w-full rounded-xl border px-3.5 py-2.5 text-sm focus:border-[#0077FF] focus:outline-none ${inputCls}`}
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className={`mb-1.5 block text-xs font-medium ${mutedTxt}`}>
+                  {isGroup ? 'Описание группы' : 'Заметка / описание чата'}
+                </label>
+                <textarea
+                  rows={2}
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="О чём этот чат..."
+                  className={`w-full rounded-xl border px-3.5 py-2.5 text-sm focus:border-[#0077FF] focus:outline-none ${inputCls}`}
+                />
+              </div>
+
+              {isGroup && (
+                <div>
+                  <label className={`mb-1.5 block text-xs font-medium ${mutedTxt}`}>Аватарка группы</label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={avatarUrl}
+                      onChange={(e) => setAvatarUrl(e.target.value)}
+                      placeholder="https://... или загрузите файл"
+                      className={`flex-1 rounded-xl border px-3 py-2 text-xs focus:border-[#0077FF] focus:outline-none ${inputCls}`}
+                    />
+                    <input
+                      ref={avatarInputRef}
+                      type="file"
+                      accept="image/*"
+                      onChange={handleAvatarFile}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      disabled={uploadingAvatar}
+                      onClick={() => avatarInputRef.current?.click()}
+                      className="btn-tactile inline-flex items-center gap-1 rounded-xl bg-[#0077FF]/15 px-3 py-2 text-xs font-medium text-[#4F9EFF] hover:bg-[#0077FF]/25"
+                    >
+                      {uploadingAvatar ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ImagePlus className="h-3.5 w-3.5" />}
+                      <span>Фото</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Telegram-style Quick Switches */}
+              <div className="space-y-2 pt-1">
+                {!isSaved && (
+                  <button
+                    type="button"
+                    onClick={() => setPinned((v) => !v)}
+                    className={`flex w-full items-center justify-between rounded-2xl border px-4 py-3 text-xs font-medium transition-colors ${
+                      pinned ? 'border-[#0077FF]/40 bg-[#0077FF]/12 text-white' : `border-white/[0.07] ${mutedTxt}`
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2.5">
+                      <Pin className="h-4 w-4 text-[#4F9EFF]" />
+                      <span>Закрепить чат наверху</span>
+                    </span>
+                    <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${pinned ? 'bg-[#0077FF] text-white' : 'bg-white/10'}`}>
+                      {pinned ? 'Вкл' : 'Выкл'}
+                    </span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setMuted((v) => !v)}
+                  className={`flex w-full items-center justify-between rounded-2xl border px-4 py-3 text-xs font-medium transition-colors ${
+                    muted ? 'border-amber-500/40 bg-amber-500/12 text-amber-200' : `border-white/[0.07] ${mutedTxt}`
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <BellOff className="h-4 w-4 text-amber-400" />
+                    <span>Отключить уведомления</span>
+                  </span>
+                  <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${muted ? 'bg-amber-500 text-black' : 'bg-white/10'}`}>
+                    {muted ? 'Без звука' : 'Вкл'}
+                  </span>
+                </button>
+              </div>
+
+              <div className="pt-2 border-t border-white/[0.07]">
+                <button
+                  type="button"
+                  onClick={handleDeleteChat}
+                  className="btn-tactile flex w-full items-center justify-center gap-2 rounded-2xl bg-red-500/12 py-2.5 text-xs font-semibold text-red-400 hover:bg-red-500/20"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>{isSaved ? 'Очистить историю Избранного' : 'Удалить чат и переписку'}</span>
+                </button>
+              </div>
+            </>
+          )}
+
+          {tab === 'appearance' && (
+            <>
+              {/* Live Chat Bubble & Wallpaper Preview */}
+              <div
+                style={{ background: getWallpaperCss(wallpaper) }}
+                className="rounded-2xl border border-white/10 bg-[#0E1117] p-4 space-y-2"
+              >
+                <div className="flex justify-start">
+                  <div className="rounded-2xl rounded-bl-md border border-white/10 bg-[#17191E]/95 px-3 py-1.5 text-xs text-white">
+                    Как тебе новое оформление чата?
+                  </div>
+                </div>
+                <div className="flex justify-end">
+                  <div
+                    style={{ backgroundColor: previewAccent }}
+                    className="rounded-2xl rounded-br-md px-3 py-1.5 text-xs font-medium text-white shadow"
+                  >
+                    Выглядит отлично, как в Telegram!
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <div className={`mb-2 flex items-center gap-1.5 text-xs font-medium ${mutedTxt}`}>
+                  <Sparkles className="h-3.5 w-3.5 text-[#4F9EFF]" />
+                  <span>Обои чата</span>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {CHAT_WALLPAPERS.map((wp) => (
+                    <button
+                      key={wp.id}
+                      type="button"
+                      onClick={() => setWallpaper(wp.id)}
+                      style={wp.style ? { background: wp.style } : undefined}
+                      className={`relative flex h-16 items-end rounded-xl border p-2 text-left text-[11px] font-medium transition-all ${
+                        wallpaper === wp.id
+                          ? 'border-[#0077FF] ring-2 ring-[#0077FF]/40 text-white'
+                          : 'border-white/10 bg-[#0E1117] text-[#B5BAC1] hover:border-white/25'
+                      }`}
+                    >
+                      <span>{wp.label}</span>
+                      {wallpaper === wp.id && (
+                        <Check className="absolute right-1.5 top-1.5 h-3.5 w-3.5 text-[#4F9EFF]" />
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className={`mb-2 text-xs font-medium ${mutedTxt}`}>Цвет сообщений в этом чате</div>
+                <div className="flex flex-wrap gap-2">
+                  {CHAT_ACCENTS.map((c) => {
+                    const selected = accentColor === c;
+                    return (
+                      <button
+                        key={c || 'default'}
+                        type="button"
+                        title={c ? c : 'Общий акцент'}
+                        onClick={() => setAccentColor(c)}
+                        style={{ backgroundColor: c || globalAccent }}
+                        className={`flex h-8 w-8 items-center justify-center rounded-full border-2 transition-transform ${
+                          selected ? 'scale-110 border-white' : 'border-transparent opacity-80 hover:opacity-100'
+                        }`}
+                      >
+                        {selected ? (
+                          <Check className="h-4 w-4 text-white" />
+                        ) : !c ? (
+                          <span className="text-[9px] font-bold text-white">Авто</span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </>
+          )}
+
+          {tab === 'members' && isGroup && (
+            <>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={newMember}
+                  onChange={(e) => setNewMember(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && handleAddMember()}
+                  placeholder="Добавить @username..."
+                  className={`flex-1 rounded-xl border px-3.5 py-2 text-xs focus:border-[#0077FF] focus:outline-none ${inputCls}`}
+                />
+                <button
+                  type="button"
+                  onClick={handleAddMember}
+                  style={{ backgroundColor: previewAccent }}
+                  className="btn-tactile inline-flex items-center gap-1 rounded-xl px-3.5 py-2 text-xs font-semibold text-white"
+                >
+                  <UserPlus className="h-3.5 w-3.5" />
+                  <span>Добавить</span>
+                </button>
+              </div>
+
+              <div className="space-y-1.5">
+                {membersList.map((u) => {
+                  const isOnline = onlineUsers.includes(u);
+                  const isOwner = chat.created_by === u;
+                  const canKick = u === myUsername || chat.created_by === myUsername;
+                  return (
+                    <div
+                      key={u}
+                      className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-white/[0.03] px-3 py-2"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#0077FF]/20 text-xs font-bold text-[#4F9EFF]">
+                          {u[0]?.toUpperCase()}
+                          {isOnline && (
+                            <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-[#17191E] bg-[#4BB34B]" />
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 text-xs font-semibold">
+                            <span className="truncate">@{u}</span>
+                            {isOwner && (
+                              <span className="rounded bg-[#0077FF]/20 px-1.5 py-0.5 text-[9px] font-bold text-[#4F9EFF]">
+                                Создатель
+                              </span>
+                            )}
+                          </div>
+                          <div className={`text-[10px] ${isOnline ? 'text-[#4BB34B]' : mutedTxt}`}>
+                            {isOnline ? 'Онлайн' : 'Не в сети'}
+                          </div>
+                        </div>
+                      </div>
+                      {canKick && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveMember(u)}
+                          className="rounded-lg px-2 py-1 text-[11px] text-red-400 hover:bg-red-500/15"
+                        >
+                          {u === myUsername ? 'Выйти' : 'Удалить'}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </div>
+
+        {/* Footer Save Bar */}
+        <div className="flex items-center justify-end gap-2 border-t border-white/[0.07] px-5 py-3.5">
+          <button
+            type="button"
+            onClick={onClose}
+            className={`rounded-xl px-4 py-2 text-xs font-medium ${mutedTxt} hover:bg-white/[0.06]`}
+          >
+            Отмена
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={handleSave}
+            style={{ backgroundColor: previewAccent }}
+            className="btn-tactile inline-flex items-center gap-1.5 rounded-xl px-5 py-2 text-xs font-semibold text-white"
+          >
+            {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            <span>Сохранить</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

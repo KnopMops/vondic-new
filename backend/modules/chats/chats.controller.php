@@ -35,5 +35,31 @@ function chats_controller_delete_message(Request $req): string {
 }
 
 function chats_controller_react_message(Request $req): string {
-    return chats_service_react_message($req->param("token"), trim($req->param("message_id")), trim($req->param("emoji")));
+    return chats_service_react_message($req->token(), trim($req->param("message_id")), trim($req->param("emoji")));
+}
+
+function chats_controller_update(Request $req): string {
+    return chats_service_update(
+        $req->token(),
+        trim($req->param("chat_id")),
+        trim($req->param("title")),
+        trim($req->param("description")),
+        trim($req->param("avatar_url")),
+        trim($req->param("wallpaper")),
+        trim($req->param("accent_color")),
+        trim($req->param("pinned")),
+        trim($req->param("muted"))
+    );
+}
+
+function chats_controller_add_member(Request $req): string {
+    return chats_service_add_member($req->token(), trim($req->param("chat_id")), trim($req->param("username")));
+}
+
+function chats_controller_remove_member(Request $req): string {
+    return chats_service_remove_member($req->token(), trim($req->param("chat_id")), trim($req->param("username")));
+}
+
+function chats_controller_delete(Request $req): string {
+    return chats_service_delete($req->token(), trim($req->param("chat_id")));
 }

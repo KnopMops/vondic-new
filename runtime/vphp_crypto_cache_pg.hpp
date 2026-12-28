@@ -702,4 +702,143 @@ inline std::string pg_query_json(const std::string& sql) {
     return "[]";
 }
 
+// True PostgreSQL Wire Protocol v3 Extended Query (Parse + Bind + Describe + Execute + Sync)
+// Parameters are sent out-of-band in binary Bind slots: SQL injection is mathematically impossible!
+inline std::string pg_query_params(const std::string& sql, const std::vector<std::string>& params) {
+    auto& pool = pg_pool();
+    size_t idx = 0;
+    std::string host, user, password, dbname;
+    int64_t port = 5432;
+    {
+        std::lock_guard<std::mutex> lk(pool.cfg_mtx);
+        if (!pool.configured) return "[]";
+        idx = pool.rr++ % PgPool::SIZE;
+        host = pool.host; port = pool.port; user = pool.user; password = pool.password; dbname = pool.dbname;
+    }
+
+    auto& c = pool.slots[idx];
+    std::lock_guard<std::mutex> lock(c.mtx);
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        if (!c.connected) {
+            if (!pg_connect_slot(c, host, port, user, password, dbname)) return "[]";
+        }
+        std::vector<uint8_t> pkt;
+        auto put_u16 = [&](std::vector<uint8_t>& b, uint16_t v) {
+            b.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+            b.push_back(static_cast<uint8_t>(v & 0xFF));
+        };
+
+        // 1. Parse ('P'): unnamed statement "", sql, 0 param OIDs (Postgres infers types)
+        {
+            std::vector<uint8_t> body;
+            body.push_back(0);  // stmt name ""
+            body.insert(body.end(), sql.begin(), sql.end());
+            body.push_back(0);
+            put_u16(body, 0);   // let server infer parameter types
+            pkt.push_back('P');
+            pg_put_u32(pkt, static_cast<uint32_t>(body.size() + 4));
+            pkt.insert(pkt.end(), body.begin(), body.end());
+        }
+        // 2. Bind ('B'): unnamed portal "", unnamed stmt "", text format params
+        {
+            std::vector<uint8_t> body;
+            body.push_back(0);  // portal ""
+            body.push_back(0);  // stmt ""
+            put_u16(body, 0);   // 0 format codes => all text
+            put_u16(body, static_cast<uint16_t>(params.size()));
+            for (const auto& pv : params) {
+                pg_put_u32(body, static_cast<uint32_t>(pv.size()));
+                body.insert(body.end(), pv.begin(), pv.end());
+            }
+            put_u16(body, 0);   // result format codes => all text
+            pkt.push_back('B');
+            pg_put_u32(pkt, static_cast<uint32_t>(body.size() + 4));
+            pkt.insert(pkt.end(), body.begin(), body.end());
+        }
+        // 3. Describe ('D'): Portal 'P', unnamed ""
+        {
+            pkt.push_back('D');
+            pg_put_u32(pkt, 6);
+            pkt.push_back('P');
+            pkt.push_back(0);
+        }
+        // 4. Execute ('E'): unnamed portal "", max rows 0 (unlimited)
+        {
+            pkt.push_back('E');
+            pg_put_u32(pkt, 9);
+            pkt.push_back(0);
+            pg_put_u32(pkt, 0);
+        }
+        // 5. Sync ('S')
+        {
+            pkt.push_back('S');
+            pg_put_u32(pkt, 4);
+        }
+
+        int sent = send(c.fd, reinterpret_cast<const char*>(pkt.data()), static_cast<int>(pkt.size()), 0);
+        if (sent <= 0) {
+            pg_close_slot(c);
+            continue;
+        }
+
+        std::vector<std::string> cols;
+        std::string json_rows = "[";
+        bool first_row = true;
+        bool io_ok = true;
+
+        while (true) {
+            uint8_t hdr[5];
+            if (!pg_recv_exact(c, hdr, 5)) { io_ok = false; break; }
+            char type = static_cast<char>(hdr[0]);
+            uint32_t len = pg_get_u32(hdr + 1) - 4;
+            std::vector<uint8_t> payload(len);
+            if (len > 0 && !pg_recv_exact(c, payload.data(), len)) { io_ok = false; break; }
+
+            if (type == 'T' && len >= 2) {
+                cols.clear();
+                uint16_t ncols = (uint16_t(payload[0]) << 8) | payload[1];
+                size_t pos = 2;
+                for (uint16_t i = 0; i < ncols && pos < len; ++i) {
+                    std::string name;
+                    while (pos < len && payload[pos] != 0) name.push_back(static_cast<char>(payload[pos++]));
+                    pos += 19;
+                    cols.push_back(name);
+                }
+            } else if (type == 'D' && len >= 2) {
+                uint16_t ncols = (uint16_t(payload[0]) << 8) | payload[1];
+                size_t pos = 2;
+                if (!first_row) json_rows += ",";
+                first_row = false;
+                json_rows += "{";
+                for (uint16_t i = 0; i < ncols && pos + 4 <= len; ++i) {
+                    if (i > 0) json_rows += ",";
+                    int32_t flen = static_cast<int32_t>(pg_get_u32(payload.data() + pos));
+                    pos += 4;
+                    std::string val;
+                    if (flen >= 0 && pos + static_cast<size_t>(flen) <= len) {
+                        val.assign(reinterpret_cast<const char*>(payload.data() + pos), static_cast<size_t>(flen));
+                        pos += static_cast<size_t>(flen);
+                    }
+                    std::string cname = i < cols.size() ? cols[i] : ("col" + std::to_string(i));
+                    json_rows += "\"";
+                    pg_append_json_escaped(json_rows, cname);
+                    json_rows += "\":\"";
+                    pg_append_json_escaped(json_rows, val);
+                    json_rows += "\"";
+                }
+                json_rows += "}";
+            } else if (type == 'Z') {
+                break;
+            }
+        }
+        if (!io_ok) {
+            pg_close_slot(c);
+            continue;
+        }
+        json_rows += "]";
+        return json_rows;
+    }
+    return "[]";
+}
+
 }  // namespace vphp

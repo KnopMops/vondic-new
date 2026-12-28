@@ -26,3 +26,12 @@ function channels_controller_publish(Request $req): string {
 function channels_controller_posts(Request $req): string {
     return channels_service_posts($req->query("slug"));
 }
+
+function channels_controller_update(Request $req): string {
+    return channels_service_update(
+        $req->token(),
+        trim($req->param("slug")),
+        trim($req->param("title")),
+        trim($req->param("description"))
+    );
+}

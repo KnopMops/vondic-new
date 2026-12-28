@@ -99,3 +99,35 @@ function channels_service_posts(string $slug): string {
     }
     return vproto_decrypt_json($raw, vproto_key());
 }
+
+function channels_service_update(string $token, string $slug, string $title, string $description): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $cq = orm_table("channels");
+    $cq->where("slug", $slug);
+    $cq->limit(1);
+    $ch = pg_first_row($cq->selectJson());
+    if ($ch["slug"] === "") {
+        return json_error("not_found", "Канал не найден");
+    }
+    if ($ch["owner"] !== "" && $ch["owner"] !== $me) {
+        return json_error("forbidden", "Редактировать канал может только его владелец");
+    }
+    $newTitle = ($title !== "") ? sanitize_text($title) : $ch["title"];
+    $newDesc = sanitize_text($description);
+    $u = orm_table("channels");
+    $u->where("slug", $slug);
+    $u->update([
+        "title" => $newTitle,
+        "description" => $newDesc
+    ]);
+    return json_ok([
+        "slug" => $slug,
+        "title" => $newTitle,
+        "description" => $newDesc,
+        "owner" => $ch["owner"],
+        "subscribers" => $ch["subscribers"]
+    ]);
+}

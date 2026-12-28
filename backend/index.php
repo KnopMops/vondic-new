@@ -131,6 +131,18 @@ function handle(string $method, string $path, string $body): string {
     if (route_is($req, "POST", "/api/chats/messages/react")) {
         return chats_controller_react_message($req);
     }
+    if (route_is($req, "PUT", "/api/chats/update")) {
+        return chats_controller_update($req);
+    }
+    if (route_is($req, "POST", "/api/chats/members/add")) {
+        return chats_controller_add_member($req);
+    }
+    if (route_is($req, "POST", "/api/chats/members/remove")) {
+        return chats_controller_remove_member($req);
+    }
+    if (route_is($req, "DELETE", "/api/chats")) {
+        return chats_controller_delete($req);
+    }
 
     // Channels Module (Telegram-style)
     if (route_is($req, "POST", "/api/channels")) {
@@ -147,6 +159,9 @@ function handle(string $method, string $path, string $body): string {
     }
     if (route_is($req, "GET", "/api/channels/posts")) {
         return channels_controller_posts($req);
+    }
+    if (route_is($req, "PUT", "/api/channels/update")) {
+        return channels_controller_update($req);
     }
 
     // Calls Module (Discord-grade HD Voice/Video)

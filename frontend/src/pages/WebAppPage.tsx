@@ -41,9 +41,13 @@ import {
   Bot as BotIcon,
   ExternalLink,
   AlertTriangle,
+  SlidersHorizontal,
+  Pin,
+  BellOff,
 } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
 import { VondicLogo } from '../components/VondicLogo';
+import { ChatSettingsModal, getWallpaperCss } from '../components/ChatSettingsModal';
 import {
   getAccounts,
   getActiveAccount,
@@ -64,8 +68,15 @@ interface WebAppPageProps {
 interface ChatItem {
   id: string;
   title: string;
+  description?: string;
+  avatar_url?: string;
+  wallpaper?: string;
+  accent_color?: string;
+  pinned?: string;
+  muted?: string;
   is_group: string;
   members?: string;
+  created_by?: string;
 }
 
 interface ChannelItem {
@@ -322,6 +333,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
 
   const [createModal, setCreateModal] = useState<'chat' | 'channel' | 'call' | 'friend' | null>(null);
   const [modalValue, setModalValue] = useState('');
+  const [chatSettingsOpen, setChatSettingsOpen] = useState(false);
   const [vpnBanner, setVpnBanner] = useState(false);
 
   const wsRef = useRef<WebSocket | null>(null);
@@ -485,6 +497,16 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 prev.some((c) => c.id === parsed.data.id) ? prev : [parsed.data, ...prev]
               );
             }
+          }
+          if (parsed.event === 'chat.updated' && parsed.data) {
+            const upd = parsed.data;
+            setChats((prev) => prev.map((c) => (c.id === upd.id ? { ...c, ...upd } : c)));
+            setSelectedChat((cur) => (cur && cur.id === upd.id ? { ...cur, ...upd } : cur));
+          }
+          if (parsed.event === 'chat.deleted' && parsed.data) {
+            const delId = parsed.data.id;
+            setChats((prev) => prev.filter((c) => c.id !== delId));
+            setSelectedChat((cur) => (cur && cur.id === delId ? null : cur));
           }
           if (parsed.event === 'friend.update') {
             fetch(`${API_BASE}/api/friends/list`, {
@@ -1639,9 +1661,12 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 <>
                   <button
                     type="button"
-                    onClick={() =>
-                      setSelectedChat({ id: `saved_${active.username}`, title: 'Избранное', is_group: 'false' })
-                    }
+                    onClick={() => {
+                      const existingSaved = chats.find((c) => c.id === `saved_${active.username}`);
+                      setSelectedChat(
+                        existingSaved || { id: `saved_${active.username}`, title: 'Избранное', is_group: 'false' }
+                      );
+                    }}
                     className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left ${
                       selectedChat?.id === `saved_${active.username}` ? 'bg-[#0077FF]/15' : bgItem
                     }`}
@@ -1696,7 +1721,13 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                         }`}
                       >
                         <div className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-sm font-bold text-white ${isBot ? 'bg-gradient-to-br from-[#0077FF] to-[#06B6D4]' : 'bg-gradient-to-br from-[#0077FF] to-[#7C3AED]'}`}>
-                          {isBot ? <BotIcon className="h-5 w-5" /> : displayTitle[0]?.toUpperCase()}
+                          {c.avatar_url ? (
+                            <img src={resolveMediaUrl(c.avatar_url)} alt={displayTitle} className="h-11 w-11 rounded-full object-cover" />
+                          ) : isBot ? (
+                            <BotIcon className="h-5 w-5" />
+                          ) : (
+                            displayTitle[0]?.toUpperCase()
+                          )}
                           {peer && !isBot && (
                             <span
                               className={`absolute right-0 bottom-0 h-3 w-3 rounded-full border-2 border-[#17191E] ${
@@ -1706,13 +1737,19 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                           )}
                         </div>
                         <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <span className="truncate text-sm font-semibold">{displayTitle}</span>
-                            {isBot && (
-                              <span className="rounded bg-[#0077FF]/20 px-1.5 py-0.5 text-[9px] font-bold text-[#3390EC]">
-                                BOT
-                              </span>
-                            )}
+                          <div className="flex items-center justify-between gap-1.5">
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <span className="truncate text-sm font-semibold">{displayTitle}</span>
+                              {isBot && (
+                                <span className="rounded bg-[#0077FF]/20 px-1.5 py-0.5 text-[9px] font-bold text-[#3390EC]">
+                                  BOT
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1">
+                              {(c.muted === 't' || c.muted === 'true') && <BellOff className="h-3 w-3 text-amber-400" />}
+                              {(c.pinned === 't' || c.pinned === 'true') && <Pin className="h-3 w-3 text-[#4F9EFF]" />}
+                            </div>
                           </div>
                           <div className={`truncate text-xs ${isOnline ? 'text-[#4BB34B]' : muted}`}>
                             {isBot
@@ -2055,70 +2092,105 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
         {!callExpanded && section === 'chats' && selectedChat ? (
           <>
             <header className={`flex h-14 shrink-0 items-center justify-between border-b px-4 ${bgSurface}`}>
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-3 min-w-0">
                 <button type="button" onClick={() => setSelectedChat(null)} className="rounded-lg p-1.5 md:hidden">
                   <ArrowLeft className="h-5 w-5" />
                 </button>
-                <div
-                  style={{ backgroundColor: accentColor }}
-                  className="flex h-9 w-9 items-center justify-center rounded-full text-xs font-bold text-white"
+                <button
+                  type="button"
+                  onClick={() => setChatSettingsOpen(true)}
+                  title="Настройки и персонализация чата"
+                  className="flex min-w-0 items-center gap-3 rounded-xl px-1.5 py-1 text-left transition-colors hover:bg-white/[0.05]"
                 >
-                  {getChatDisplayTitle(selectedChat, active.username)[0]?.toUpperCase()}
-                </div>
-                <div>
-                  <div className="flex items-center gap-1.5 text-sm font-semibold">
-                    <span>{getChatDisplayTitle(selectedChat, active.username)}</span>
-                    {selectedChatIsBot && (
-                      <span className="rounded bg-[#0077FF]/20 px-1.5 py-0.5 text-[9px] font-bold text-[#3390EC]">
-                        BOT
-                      </span>
-                    )}
+                  {selectedChat.avatar_url ? (
+                    <img
+                      src={resolveMediaUrl(selectedChat.avatar_url)}
+                      alt={getChatDisplayTitle(selectedChat, active.username)}
+                      className="h-9 w-9 shrink-0 rounded-full object-cover"
+                    />
+                  ) : (
+                    <div
+                      style={{ backgroundColor: selectedChat.accent_color || accentColor }}
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white"
+                    >
+                      {getChatDisplayTitle(selectedChat, active.username)[0]?.toUpperCase()}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-sm font-semibold">
+                      <span className="truncate">{getChatDisplayTitle(selectedChat, active.username)}</span>
+                      {selectedChatIsBot && (
+                        <span className="rounded bg-[#0077FF]/20 px-1.5 py-0.5 text-[9px] font-bold text-[#3390EC]">
+                          BOT
+                        </span>
+                      )}
+                      {(selectedChat.pinned === 't' || selectedChat.pinned === 'true') && (
+                        <Pin className="h-3 w-3 shrink-0 text-[#4F9EFF]" />
+                      )}
+                      {(selectedChat.muted === 't' || selectedChat.muted === 'true') && (
+                        <BellOff className="h-3 w-3 shrink-0 text-amber-400" />
+                      )}
+                    </div>
+                    <div className={`truncate text-[11px] ${chatStatusOnline ? 'text-[#4BB34B]' : muted}`}>
+                      {selectedChat.description ? `${chatStatusText} · ${selectedChat.description}` : chatStatusText}
+                    </div>
                   </div>
-                  <div className={`text-[11px] ${chatStatusOnline ? 'text-[#4BB34B]' : muted}`}>
-                    {chatStatusText}
-                  </div>
-                </div>
+                </button>
               </div>
-              {!selectedChat.id.startsWith('saved_') && !selectedChatIsBot && (
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    title="Голосовой звонок"
-                    onClick={() => handleStartChatCall({ withVideo: false })}
-                    className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-xl ${muted} ${bgItem} hover:text-[#4BB34B]`}
-                  >
-                    <Phone className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    title="Видеозвонок (веб-камера)"
-                    onClick={() => handleStartChatCall({ withVideo: true })}
-                    className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-xl ${muted} ${bgItem} hover:text-[#0077FF]`}
-                  >
-                    <Video className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    title="Демонстрация экрана"
-                    onClick={() => handleStartChatCall({ withScreen: true })}
-                    className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-xl ${muted} ${bgItem} hover:text-[#0077FF]`}
-                  >
-                    <ScreenShare className="h-4 w-4" />
-                  </button>
-                </div>
-              )}
+              <div className="flex items-center gap-1.5">
+                {!selectedChat.id.startsWith('saved_') && !selectedChatIsBot && (
+                  <>
+                    <button
+                      type="button"
+                      title="Голосовой звонок"
+                      onClick={() => handleStartChatCall({ withVideo: false })}
+                      className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-xl ${muted} ${bgItem} hover:text-[#4BB34B]`}
+                    >
+                      <Phone className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      title="Видеозвонок (веб-камера)"
+                      onClick={() => handleStartChatCall({ withVideo: true })}
+                      className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-xl ${muted} ${bgItem} hover:text-[#0077FF]`}
+                    >
+                      <Video className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      title="Демонстрация экрана"
+                      onClick={() => handleStartChatCall({ withScreen: true })}
+                      className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-xl ${muted} ${bgItem} hover:text-[#0077FF]`}
+                    >
+                      <ScreenShare className="h-4 w-4" />
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  title="Настройки и оформление чата"
+                  onClick={() => setChatSettingsOpen(true)}
+                  className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-xl ${muted} ${bgItem} hover:text-[#0077FF]`}
+                >
+                  <SlidersHorizontal className="h-4 w-4" />
+                </button>
+              </div>
             </header>
 
-            <div className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6 space-y-2.5">
+            <div
+              style={{ background: getWallpaperCss(selectedChat.wallpaper) }}
+              className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6 space-y-2.5 transition-all"
+            >
               {messages.map((m) => {
                 const mine = m.author === active.username;
+                const activeBubbleAccent = selectedChat.accent_color || accentColor;
                 return (
                   <div key={m.id} className={`group flex flex-col ${mine ? 'items-end' : 'items-start'}`}>
                     <div className={`flex items-end gap-1.5 max-w-[82%] ${mine ? 'flex-row-reverse' : 'flex-row'}`}>
                       <div
                         style={{
                           fontSize: `${fontSizePx}px`,
-                          ...(mine ? { backgroundColor: accentColor } : {}),
+                          ...(mine ? { backgroundColor: activeBubbleAccent } : {}),
                         }}
                         className={`overflow-hidden rounded-2xl px-3.5 py-2 shadow-sm ${
                           mine
@@ -2616,6 +2688,31 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             </div>
           </form>
         </div>
+      )}
+
+      {chatSettingsOpen && selectedChat && (
+        <ChatSettingsModal
+          chat={selectedChat}
+          displayTitle={getChatDisplayTitle(selectedChat, active.username)}
+          myUsername={active.username}
+          token={active.token}
+          dark={dark}
+          globalAccent={accentColor}
+          onlineUsers={onlineUsers}
+          onClose={() => setChatSettingsOpen(false)}
+          onUpdated={(upd) => {
+            setSelectedChat(upd);
+            setChats((prev) => prev.map((c) => (c.id === upd.id ? { ...c, ...upd } : c)));
+          }}
+          onDeleted={(delId) => {
+            if (delId.startsWith('saved_')) {
+              setMessages([]);
+            } else {
+              setChats((prev) => prev.filter((c) => c.id !== delId));
+              setSelectedChat(null);
+            }
+          }}
+        />
       )}
 
       {createModal && (

@@ -6,6 +6,7 @@ class OrmQuery {
     public string $whereClause;
     public string $orderClause;
     public int $limitVal;
+    public array $whereParams;
 
     public function __construct(string $table) {
         $this->table = pg_ident($table);
@@ -13,37 +14,34 @@ class OrmQuery {
         $this->whereClause = "";
         $this->orderClause = "";
         $this->limitVal = 0;
+        $this->whereParams = [];
     }
 
     public function select(string $cols): void {
         $this->columns = pg_ident($cols);
     }
 
-    public function where(string $col, string $val): void {
-        $cond = pg_ident($col) . " = '" . pg_escape($val) . "'";
+    public function addWhereParam(string $col, string $op, string $val, string $joiner = "AND"): void {
+        $this->whereParams[] = $val;
+        $idx = count($this->whereParams);
+        $cond = pg_ident($col) . " " . $op . " $" . $idx;
         if ($this->whereClause === "") {
             $this->whereClause = " WHERE " . $cond;
         } else {
-            $this->whereClause .= " AND " . $cond;
+            $this->whereClause .= " " . $joiner . " " . $cond;
         }
+    }
+
+    public function where(string $col, string $val): void {
+        $this->addWhereParam($col, "=", $val, "AND");
     }
 
     public function whereNeq(string $col, string $val): void {
-        $cond = pg_ident($col) . " <> '" . pg_escape($val) . "'";
-        if ($this->whereClause === "") {
-            $this->whereClause = " WHERE " . $cond;
-        } else {
-            $this->whereClause .= " AND " . $cond;
-        }
+        $this->addWhereParam($col, "<>", $val, "AND");
     }
 
     public function orWhere(string $col, string $val): void {
-        $cond = pg_ident($col) . " = '" . pg_escape($val) . "'";
-        if ($this->whereClause === "") {
-            $this->whereClause = " WHERE " . $cond;
-        } else {
-            $this->whereClause .= " OR " . $cond;
-        }
+        $this->addWhereParam($col, "=", $val, "OR");
     }
 
     public function whereGt(string $col, int $val): void {
@@ -56,21 +54,11 @@ class OrmQuery {
     }
 
     public function whereLike(string $col, string $pattern): void {
-        $cond = pg_ident($col) . " ILIKE '%" . pg_escape($pattern) . "%'";
-        if ($this->whereClause === "") {
-            $this->whereClause = " WHERE " . $cond;
-        } else {
-            $this->whereClause .= " AND " . $cond;
-        }
+        $this->addWhereParam($col, "ILIKE", "%" . $pattern . "%", "AND");
     }
 
     public function orWhereLike(string $col, string $pattern): void {
-        $cond = pg_ident($col) . " ILIKE '%" . pg_escape($pattern) . "%'";
-        if ($this->whereClause === "") {
-            $this->whereClause = " WHERE " . $cond;
-        } else {
-            $this->whereClause .= " OR " . $cond;
-        }
+        $this->addWhereParam($col, "ILIKE", "%" . $pattern . "%", "OR");
     }
 
     public function orderBy(string $col, string $dir): void {
@@ -78,15 +66,19 @@ class OrmQuery {
         $this->orderClause = " ORDER BY " . pg_ident($col) . " " . $safeDir;
     }
 
+    public function orderByRaw(string $expr): void {
+        $this->orderClause = " ORDER BY " . pg_ident($expr);
+    }
+
     public function limit(int $n): void {
         $this->limitVal = $n;
     }
 
-    public function runSql(string $sql): string {
+    public function execParams(string $sql, array $params): string {
         if (env_get("LOG_SQL") === "true") {
-            log_debug("SQL: " . $sql);
+            log_debug("SQL[P]: " . $sql);
         }
-        return pg_query_json($sql);
+        return pg_exec_params($sql, $params);
     }
 
     public function selectJson(): string {
@@ -94,27 +86,34 @@ class OrmQuery {
         if ($this->limitVal > 0) {
             $sql .= " LIMIT " . $this->limitVal;
         }
-        return $this->runSql($sql);
+        return $this->execParams($sql, $this->whereParams);
     }
 
     public function insert(array $data): string {
         $cols = "";
-        $vals = "";
-        $first = true;
+        $placeholders = "";
+        $params = [];
+        $idx = 0;
         foreach ($data as $k => $v) {
-            if (!$first) {
+            if ($idx > 0) {
                 $cols .= ", ";
-                $vals .= ", ";
+                $placeholders .= ", ";
             }
-            $first = false;
+            $idx++;
             $cols .= pg_ident($k);
-            $vals .= "'" . pg_escape($v) . "'";
+            $placeholders .= "$" . $idx;
+            $params[] = $v;
         }
-        $sql = "INSERT INTO " . $this->table . " (" . $cols . ") VALUES (" . $vals . ") RETURNING *";
-        return $this->runSql($sql);
+        $sql = "INSERT INTO " . $this->table . " (" . $cols . ") VALUES (" . $placeholders . ") RETURNING *";
+        return $this->execParams($sql, $params);
     }
 
     public function update(array $data): string {
+        // Place WHERE params first so existing $1..$k placeholders in whereClause stay valid!
+        $params = [];
+        foreach ($this->whereParams as $wp) {
+            $params[] = $wp;
+        }
         $sets = "";
         $first = true;
         foreach ($data as $k => $v) {
@@ -122,27 +121,29 @@ class OrmQuery {
                 $sets .= ", ";
             }
             $first = false;
-            $sets .= pg_ident($k) . " = '" . pg_escape($v) . "'";
+            $params[] = $v;
+            $pIdx = count($params);
+            $sets .= pg_ident($k) . " = $" . $pIdx;
         }
         $sql = "UPDATE " . $this->table . " SET " . $sets . $this->whereClause . " RETURNING *";
-        return $this->runSql($sql);
+        return $this->execParams($sql, $params);
     }
 
     public function increment(string $col, int $delta): string {
         $c = pg_ident($col);
         $sql = "UPDATE " . $this->table . " SET " . $c . " = " . $c . " + " . $delta . $this->whereClause;
-        return $this->runSql($sql);
+        return $this->execParams($sql, $this->whereParams);
     }
 
     public function decrement(string $col, int $delta): string {
         $c = pg_ident($col);
         $sql = "UPDATE " . $this->table . " SET " . $c . " = GREATEST(" . $c . " - " . $delta . ", 0)" . $this->whereClause;
-        return $this->runSql($sql);
+        return $this->execParams($sql, $this->whereParams);
     }
 
     public function delete(): string {
         $sql = "DELETE FROM " . $this->table . $this->whereClause;
-        return $this->runSql($sql);
+        return $this->execParams($sql, $this->whereParams);
     }
 }
 

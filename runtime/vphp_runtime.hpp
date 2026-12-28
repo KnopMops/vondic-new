@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <condition_variable>
 #include <csignal>
 #include <cstdint>
 #include <cstdlib>
@@ -13,6 +14,7 @@
 #include <iostream>
 #include <memory>
 #include <mutex>
+#include <queue>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -1063,6 +1065,118 @@ inline void send_all(
     }
 }
 
+// PHP-callable wrapper for PostgreSQL Extended Query ($1, $2, ... binary parameter binding)
+inline std::string pg_exec_params(const std::string& sql, const Array& params) {
+    std::vector<std::string> vec;
+    vec.reserve(params.entries.size());
+    for (const auto& [_, v] : params.entries) vec.push_back(v);
+    return pg_query_params(sql, vec);
+}
+
+// Nested JSON dot-path reader (e.g. json_get_path(raw, "user.profile.name"))
+inline std::string json_get_path(const std::string& json_str, const std::string& dot_path) {
+    Array segs = explode(".", dot_path);
+    std::string cur = json_str;
+    for (const auto& [_, key] : segs.entries) {
+        std::string needle = "\"" + key + "\"";
+        auto pos = cur.find(needle);
+        if (pos == std::string::npos) return "";
+        pos = cur.find(':', pos + needle.size());
+        if (pos == std::string::npos) return "";
+        pos++;
+        while (pos < cur.size() && std::isspace(static_cast<unsigned char>(cur[pos]))) pos++;
+        if (pos >= cur.size()) return "";
+        if (cur[pos] == '{' || cur[pos] == '[') {
+            char open = cur[pos], close = (open == '{') ? '}' : ']';
+            int depth = 0;
+            bool in_str = false;
+            size_t start = pos;
+            for (size_t i = pos; i < cur.size(); ++i) {
+                char c = cur[i];
+                if (c == '"' && (i == 0 || cur[i - 1] != '\\')) in_str = !in_str;
+                else if (!in_str) {
+                    if (c == open) depth++;
+                    else if (c == close && --depth == 0) {
+                        cur = cur.substr(start, i - start + 1);
+                        break;
+                    }
+                }
+            }
+        } else if (cur[pos] == '"') {
+            std::string val;
+            pos++;
+            while (pos < cur.size() && cur[pos] != '"') {
+                if (cur[pos] == '\\' && pos + 1 < cur.size()) {
+                    pos++;
+                    char e = cur[pos++];
+                    if (e == 'n') val.push_back('\n');
+                    else if (e == 'r') val.push_back('\r');
+                    else if (e == 't') val.push_back('\t');
+                    else val.push_back(e);
+                } else {
+                    val.push_back(cur[pos++]);
+                }
+            }
+            cur = val;
+        } else {
+            size_t start = pos;
+            while (pos < cur.size() && cur[pos] != ',' && cur[pos] != '}' && cur[pos] != ']' && !std::isspace(static_cast<unsigned char>(cur[pos]))) pos++;
+            cur = cur.substr(start, pos - start);
+        }
+    }
+    return cur;
+}
+
+// Fixed-size Worker Thread Pool (prevents unbounded thread creation under heavy traffic)
+class HttpThreadPool {
+    std::vector<std::thread> workers;
+    std::queue<std::function<void()>> tasks;
+    std::mutex mtx;
+    std::condition_variable cv;
+    bool stopping = false;
+    static constexpr size_t MAX_QUEUE = 2048;
+
+public:
+    explicit HttpThreadPool(size_t n_threads) {
+        for (size_t i = 0; i < n_threads; ++i) {
+            workers.emplace_back([this]() {
+                while (true) {
+                    std::function<void()> task;
+                    {
+                        std::unique_lock<std::mutex> lk(mtx);
+                        cv.wait(lk, [this]() { return stopping || !tasks.empty(); });
+                        if (stopping && tasks.empty()) return;
+                        task = std::move(tasks.front());
+                        tasks.pop();
+                    }
+                    task();
+                }
+            });
+        }
+    }
+
+    bool submit(std::function<void()> fn) {
+        {
+            std::lock_guard<std::mutex> lk(mtx);
+            if (tasks.size() >= MAX_QUEUE) return false;
+            tasks.push(std::move(fn));
+        }
+        cv.notify_one();
+        return true;
+    }
+
+    ~HttpThreadPool() {
+        {
+            std::lock_guard<std::mutex> lk(mtx);
+            stopping = true;
+        }
+        cv.notify_all();
+        for (auto& w : workers) {
+            if (w.joinable()) w.join();
+        }
+    }
+};
+
 inline void http_serve(int64_t port, HttpHandler handler) {
 #ifdef _WIN32
     WSADATA wsaData;
@@ -1085,7 +1199,9 @@ inline void http_serve(int64_t port, HttpHandler handler) {
     }
     listen(server_fd, 256);
     std::string static_dir = find_static_dir();
-    log_info("Нативный HTTP-сервер запущен на http://127.0.0.1:" + std::to_string(port));
+    size_t n_workers = 16;
+    HttpThreadPool worker_pool(n_workers);
+    log_info("Нативный HTTP-сервер запущен на http://127.0.0.1:" + std::to_string(port) + " (ThreadPool=" + std::to_string(n_workers) + ", Keep-Alive)");
     if (!static_dir.empty()) {
         log_info("Встроенная раздача фронтенда (SPA) активна из: " + static_dir);
     }
@@ -1099,265 +1215,297 @@ inline void http_serve(int64_t port, HttpHandler handler) {
         int client_len = sizeof(client_addr);
         SOCKET client_fd = accept(server_fd, reinterpret_cast<sockaddr*>(&client_addr), &client_len);
         if (client_fd == INVALID_SOCKET) continue;
+        DWORD rcv_timeout = 5000;
+        setsockopt(client_fd, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&rcv_timeout), sizeof(rcv_timeout));
 #else
         socklen_t client_len = sizeof(client_addr);
         int client_fd = accept(server_fd, reinterpret_cast<sockaddr*>(&client_addr), &client_len);
         if (client_fd < 0) continue;
+        timeval tv{};
+        tv.tv_sec = 5;
+        tv.tv_usec = 0;
+        setsockopt(client_fd, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tv), sizeof(tv));
 #endif
         char ip_buf[INET_ADDRSTRLEN] = "unknown";
         inet_ntop(AF_INET, &client_addr.sin_addr, ip_buf, sizeof(ip_buf));
         std::string client_ip(ip_buf);
 
-        std::thread([client_fd, client_ip, port, static_dir, strict_site_api, handler]() {
-            int64_t req_start_ms = steady_ms();
-            if (!rate_limit_allow(client_ip, 300)) {
-                log_security("Rate limit превышен: ip=" + client_ip);
-                std::string body = R"({"error":"rate_limited","message":"Слишком много запросов, попробуйте позже"})";
-                std::string resp =
-                    "HTTP/1.1 429 Too Many Requests\r\n"
-                    "Content-Type: application/json; charset=utf-8\r\n"
+        bool queued = worker_pool.submit([client_fd, client_ip, port, static_dir, strict_site_api, handler]() {
+            char buf[16384];
+            std::string leftover;
+            for (int ka_req = 0; ka_req < 64; ++ka_req) {
+                int64_t req_start_ms = steady_ms();
+                std::string raw = std::move(leftover);
+                leftover.clear();
+
+                if (raw.empty()) {
+                    int n = recv(client_fd, buf, sizeof(buf), 0);
+                    if (n <= 0) break;
+                    raw.assign(buf, static_cast<size_t>(n));
+                }
+
+                if (!rate_limit_allow(client_ip, 300)) {
+                    log_security("Rate limit превышен: ip=" + client_ip);
+                    std::string body = R"({"error":"rate_limited","message":"Слишком много запросов, попробуйте позже"})";
+                    std::string resp =
+                        "HTTP/1.1 429 Too Many Requests\r\n"
+                        "Content-Type: application/json; charset=utf-8\r\n"
+                        "X-Content-Type-Options: nosniff\r\n"
+                        "Connection: close\r\n"
+                        "Content-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
+                    send_all(client_fd, resp.data(), resp.size());
+                    break;
+                }
+
+                if (raw.find("100-continue") != std::string::npos || raw.find("100-Continue") != std::string::npos) {
+                    const char* cont = "HTTP/1.1 100 Continue\r\n\r\n";
+                    send(client_fd, cont, static_cast<int>(std::strlen(cont)), 0);
+                }
+
+                auto sep = raw.find("\r\n\r\n");
+                while (sep == std::string::npos && raw.size() < 16384) {
+                    int more = recv(client_fd, buf, sizeof(buf), 0);
+                    if (more <= 0) break;
+                    raw.append(buf, static_cast<size_t>(more));
+                    sep = raw.find("\r\n\r\n");
+                }
+                if (sep == std::string::npos) break;
+
+                std::istringstream first_iss(raw);
+                std::string method, path, http_ver;
+                first_iss >> method >> path >> http_ver;
+                if (method.empty() || path.empty()) break;
+
+                std::string hdr_block = raw.substr(0, sep);
+                std::string conn_hdr = strtolower(extract_http_header(hdr_block, "connection"));
+                bool keep_alive = (http_ver != "HTTP/1.0") && (conn_hdr != "close") && (ka_req < 63);
+                std::string conn_resp_hdr = keep_alive ? "Connection: keep-alive\r\nKeep-Alive: timeout=5, max=64\r\n" : "Connection: close\r\n";
+
+                constexpr size_t MAX_MEDIA_BYTES = 10 * 1024 * 1024;
+                constexpr size_t MAX_API_BYTES = 64 * 1024;
+                bool is_upload = (method == "POST" && str_starts_with(path, "/api/media/upload"));
+                size_t max_allowed = is_upload ? MAX_MEDIA_BYTES : MAX_API_BYTES;
+
+                size_t content_len = 0;
+                std::string cl_str = extract_http_header(hdr_block, "content-length");
+                if (!cl_str.empty()) {
+                    try { content_len = std::stoul(cl_str); } catch (...) {}
+                }
+
+                std::string clean_p = path_clean(path);
+                std::string req_origin = extract_http_header(hdr_block, "origin");
+                std::string req_referer = extract_http_header(hdr_block, "referer");
+                std::string req_host = extract_http_header(hdr_block, "host");
+                std::string eff_origin = !req_origin.empty() ? req_origin : origin_from_referer(req_referer);
+                bool origin_ok = is_origin_allowed(eff_origin, req_host);
+
+                std::string cors_hdr = origin_ok
+                    ? ("Access-Control-Allow-Origin: " + eff_origin + "\r\nVary: Origin\r\n")
+                    : "";
+                std::string sec_headers =
+                    cors_hdr +
+                    "Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS\r\n"
+                    "Access-Control-Allow-Headers: Content-Type, Authorization, X-Filename, X-Vondic-Client, X-Vondic-Gate\r\n"
                     "X-Content-Type-Options: nosniff\r\n"
-                    "Connection: close\r\n"
-                    "Content-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
-                send_all(client_fd, resp.data(), resp.size());
-            } else {
-                char buf[16384];
-                int n = recv(client_fd, buf, sizeof(buf), 0);
-                if (n > 0) {
-                    std::string raw(buf, static_cast<size_t>(n));
-                    if (raw.find("100-continue") != std::string::npos || raw.find("100-Continue") != std::string::npos) {
-                        const char* cont = "HTTP/1.1 100 Continue\r\n\r\n";
-                        send(client_fd, cont, static_cast<int>(std::strlen(cont)), 0);
-                    }
-                    std::istringstream first_iss(raw);
-                    std::string method, path;
-                    first_iss >> method >> path;
+                    "X-Frame-Options: DENY\r\n"
+                    "Referrer-Policy: strict-origin-when-cross-origin\r\n"
+                    "Permissions-Policy: camera=(self), microphone=(self), display-capture=(self)\r\n"
+                    "X-XSS-Protection: 1; mode=block\r\n";
 
-                    constexpr size_t MAX_MEDIA_BYTES = 10 * 1024 * 1024;
-                    constexpr size_t MAX_API_BYTES = 64 * 1024;
-                    bool is_upload = (method == "POST" && str_starts_with(path, "/api/media/upload"));
-                    size_t max_allowed = is_upload ? MAX_MEDIA_BYTES : MAX_API_BYTES;
+                std::string csp_header =
+                    "Content-Security-Policy: default-src 'self'; script-src 'self'; "
+                    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+                    "font-src 'self' https://fonts.gstatic.com; "
+                    "img-src 'self' data: blob: https:; media-src 'self' blob: https:; "
+                    "connect-src 'self' ws: wss: http://127.0.0.1:8080 http://127.0.0.1:8081 http://localhost:8080 http://localhost:8081 https://*.cloudpub.ru wss://*.cloudpub.ru; "
+                    "frame-ancestors 'none'; base-uri 'self'; form-action 'self'\r\n";
 
-                    size_t content_len = 0;
-                    auto cl_pos = raw.find("Content-Length:");
-                    if (cl_pos == std::string::npos) cl_pos = raw.find("content-length:");
-                    if (cl_pos != std::string::npos) {
-                        auto nl = raw.find("\r\n", cl_pos);
-                        if (nl != std::string::npos) {
-                            try { content_len = std::stoul(trim(raw.substr(cl_pos + 15, nl - (cl_pos + 15)))); } catch (...) {}
-                        }
-                    }
+                if (content_len > max_allowed) {
+                    std::string err = R"json({"error":"file_too_large","message":"Превышен максимальный размер загрузки (максимум 10 МБ)"})json";
+                    std::string resp =
+                        "HTTP/1.1 413 Payload Too Large\r\n"
+                        "Content-Type: application/json; charset=utf-8\r\n" +
+                        sec_headers +
+                        "Connection: close\r\n"
+                        "Content-Length: " + std::to_string(err.size()) + "\r\n\r\n" + err;
+                    send_all(client_fd, resp.data(), resp.size());
+                    log_http(method, clean_p, 413, steady_ms() - req_start_ms, client_ip);
+                    break;
+                }
 
-                    auto sep = raw.find("\r\n\r\n");
-                    while (sep == std::string::npos && raw.size() < 16384) {
+                if (content_len > 0) {
+                    raw.reserve(sep + 4 + content_len);
+                    while ((raw.size() - (sep + 4)) < content_len && raw.size() < sep + 4 + max_allowed) {
                         int more = recv(client_fd, buf, sizeof(buf), 0);
                         if (more <= 0) break;
                         raw.append(buf, static_cast<size_t>(more));
-                        sep = raw.find("\r\n\r\n");
-                    }
-
-                    std::string hdr_block = (sep != std::string::npos) ? raw.substr(0, sep) : raw;
-                    std::string clean_p = path_clean(path);
-                    std::string req_origin = extract_http_header(hdr_block, "origin");
-                    std::string req_referer = extract_http_header(hdr_block, "referer");
-                    std::string req_host = extract_http_header(hdr_block, "host");
-                    std::string eff_origin = !req_origin.empty() ? req_origin : origin_from_referer(req_referer);
-                    bool origin_ok = is_origin_allowed(eff_origin, req_host);
-
-                    std::string cors_hdr = origin_ok
-                        ? ("Access-Control-Allow-Origin: " + eff_origin + "\r\nVary: Origin\r\n")
-                        : "";
-                    std::string sec_headers =
-                        cors_hdr +
-                        "Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS\r\n"
-                        "Access-Control-Allow-Headers: Content-Type, Authorization, X-Filename, X-Vondic-Client, X-Vondic-Gate\r\n"
-                        "X-Content-Type-Options: nosniff\r\n"
-                        "X-Frame-Options: DENY\r\n"
-                        "Referrer-Policy: strict-origin-when-cross-origin\r\n"
-                        "Permissions-Policy: camera=(self), microphone=(self), display-capture=(self)\r\n"
-                        "X-XSS-Protection: 1; mode=block\r\n";
-
-                    std::string csp_header =
-                        "Content-Security-Policy: default-src 'self'; script-src 'self'; "
-                        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-                        "font-src 'self' https://fonts.gstatic.com; "
-                        "img-src 'self' data: blob: https:; media-src 'self' blob: https:; "
-                        "connect-src 'self' ws: wss: http://127.0.0.1:8080 http://127.0.0.1:8081 http://localhost:8080 http://localhost:8081 https://*.cloudpub.ru wss://*.cloudpub.ru; "
-                        "frame-ancestors 'none'; base-uri 'self'; form-action 'self'\r\n";
-
-                    if (content_len > max_allowed) {
-                        std::string err = R"json({"error":"file_too_large","message":"Превышен максимальный размер загрузки (максимум 10 МБ)"})json";
-                        std::string resp =
-                            "HTTP/1.1 413 Payload Too Large\r\n"
-                            "Content-Type: application/json; charset=utf-8\r\n" +
-                            sec_headers +
-                            "Connection: close\r\n"
-                            "Content-Length: " + std::to_string(err.size()) + "\r\n\r\n" + err;
-                        send_all(client_fd, resp.data(), resp.size());
-                        log_http(method, clean_p, 413, steady_ms() - req_start_ms, client_ip);
-                    } else {
-                        if (sep != std::string::npos && content_len > 0) {
-                            raw.reserve(sep + 4 + content_len);
-                            while ((raw.size() - (sep + 4)) < content_len && raw.size() < sep + 4 + max_allowed) {
-                                int more = recv(client_fd, buf, sizeof(buf), 0);
-                                if (more <= 0) break;
-                                raw.append(buf, static_cast<size_t>(more));
-                            }
-                        }
-
-                        std::string body = (sep != std::string::npos) ? raw.substr(sep + 4) : "";
-
-                        // Populate per-request client IP (honoring proxy headers) & User-Agent via RAII guard
-                        std::string real_ip = client_ip;
-                        std::string xff = extract_http_header(hdr_block, "x-forwarded-for");
-                        if (!xff.empty()) {
-                            auto comma = xff.find(',');
-                            real_ip = trim(comma == std::string::npos ? xff : xff.substr(0, comma));
-                        } else {
-                            std::string xri = extract_http_header(hdr_block, "x-real-ip");
-                            if (!xri.empty()) real_ip = xri;
-                        }
-                        ReqContextGuard _req_ctx_guard(
-                            real_ip,
-                            extract_http_header(hdr_block, "user-agent"),
-                            extract_http_header(hdr_block, "authorization")
-                        );
-
-                        if (method == "OPTIONS") {
-                            std::string resp = "HTTP/1.1 204 No Content\r\n" + sec_headers + "Connection: close\r\n\r\n";
-                            send_all(client_fd, resp.data(), resp.size());
-                        } else if (method == "GET" && clean_p == "/api/csrf") {
-                            if (strict_site_api && !origin_ok) {
-                                log_security("Блокировка /api/csrf с недоверенного источника: ip=" + real_ip + " origin=" + eff_origin);
-                                std::string err = R"({"error":"forbidden_origin","message":"Доступ разрешён только с сайта Vondic"})";
-                                std::string resp = "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json; charset=utf-8\r\n" + sec_headers + "Connection: close\r\nContent-Length: " + std::to_string(err.size()) + "\r\n\r\n" + err;
-                                send_all(client_fd, resp.data(), resp.size());
-                                log_http(method, clean_p, 403, steady_ms() - req_start_ms, real_ip);
-                            } else {
-                                std::string gate = site_gate_issue();
-                                std::string ok = "{\"gate\":\"" + gate + "\"}";
-                                std::string resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\n" + sec_headers + "Cache-Control: no-store\r\nConnection: close\r\nContent-Length: " + std::to_string(ok.size()) + "\r\n\r\n" + ok;
-                                send_all(client_fd, resp.data(), resp.size());
-                                log_http(method, clean_p, 200, steady_ms() - req_start_ms, real_ip);
-                            }
-                        } else if (strict_site_api && is_internal_protected_api(clean_p) &&
-                                   !(method == "GET" && clean_p == "/oauth/authorize") &&
-                                   (!origin_ok ||
-                                    extract_http_header(hdr_block, "x-vondic-client") != "vondic-web" ||
-                                    !site_gate_verify(extract_http_header(hdr_block, "x-vondic-gate")))) {
-                            log_security("Прямой доступ к скрытому API заблокирован: " + method + " " + clean_p + " ip=" + real_ip + " origin=" + eff_origin);
-                            std::string err = R"({"error":"forbidden_api_access","message":"Прямой доступ к внутреннему API запрещён. Используйте веб-интерфейс Vondic."})";
-                            std::string resp = "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json; charset=utf-8\r\n" + sec_headers + "Connection: close\r\nContent-Length: " + std::to_string(err.size()) + "\r\n\r\n" + err;
-                            send_all(client_fd, resp.data(), resp.size());
-                            log_http(method, clean_p, 403, steady_ms() - req_start_ms, real_ip);
-                        } else if (is_upload) {
-                            std::string ext = strtolower(query_get(path, "ext"));
-                            std::string kind = "file";
-                            if (ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "webp" || ext == "gif") kind = "image";
-                            else if (ext == "mp4" || ext == "webm" || ext == "mov") kind = "video";
-                            else if (ext == "ogg" || ext == "mp3" || ext == "wav" || ext == "m4a" || ext == "audio_webm") {
-                                kind = "audio";
-                                if (ext == "audio_webm") ext = "webm";
-                            }
-                            if (kind == "file" || body.empty()) {
-                                std::string err = R"({"error":"invalid_media","message":"Неподдерживаемый формат файла или пустой файл"})";
-                                std::string resp = "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json; charset=utf-8\r\n" + sec_headers + "Connection: close\r\nContent-Length: " + std::to_string(err.size()) + "\r\n\r\n" + err;
-                                send_all(client_fd, resp.data(), resp.size());
-                                log_http(method, clean_p, 400, steady_ms() - req_start_ms, real_ip);
-                            } else {
-                                std::filesystem::create_directories("media");
-                                std::string fname = gen_id("m") + "." + ext;
-                                std::ofstream out("media/" + fname, std::ios::binary);
-                                out.write(body.data(), static_cast<std::streamsize>(body.size()));
-                                out.close();
-                                std::string ok = "{\"url\":\"/media/" + fname + "\",\"type\":\"" + kind + "\",\"size\":" + std::to_string(body.size()) + "}";
-                                std::string resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\n" + sec_headers + "Connection: close\r\nContent-Length: " + std::to_string(ok.size()) + "\r\n\r\n" + ok;
-                                send_all(client_fd, resp.data(), resp.size());
-                                log_http(method, clean_p, 200, steady_ms() - req_start_ms, real_ip);
-                            }
-                        } else if (method == "GET" && str_starts_with(clean_p, "/media/")) {
-                            std::string fname = str_after(clean_p, "/media/");
-                            bool safe = !fname.empty() && fname.find("..") == std::string::npos &&
-                                        fname.find('/') == std::string::npos && fname.find('\\') == std::string::npos;
-                            std::ifstream in(safe ? ("media/" + fname) : "", std::ios::binary);
-                            if (!safe || !in) {
-                                std::string nf = R"({"error":"not_found","message":"Файл не найден"})";
-                                std::string resp = "HTTP/1.1 404 Not Found\r\nContent-Type: application/json; charset=utf-8\r\n" + sec_headers + "Connection: close\r\nContent-Length: " + std::to_string(nf.size()) + "\r\n\r\n" + nf;
-                                send_all(client_fd, resp.data(), resp.size());
-                                log_http(method, clean_p, 404, steady_ms() - req_start_ms, real_ip);
-                            } else {
-                                std::string fdata((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-                                std::string mime = mime_for_path(fname);
-                                std::string resp = "HTTP/1.1 200 OK\r\nContent-Type: " + mime + "\r\nContent-Security-Policy: sandbox\r\n" + sec_headers + "Cache-Control: public, max-age=31536000\r\nConnection: close\r\nContent-Length: " + std::to_string(fdata.size()) + "\r\n\r\n";
-                                send_all(client_fd, resp.data(), resp.size());
-                                send_all(client_fd, fdata.data(), fdata.size());
-                                log_http(method, clean_p, 200, steady_ms() - req_start_ms, real_ip);
-                            }
-                        } else if (method == "GET" && !static_dir.empty() && !is_backend_api_path(path, clean_p)) {
-                            bool unsafe = clean_p.find("..") != std::string::npos ||
-                                          clean_p.find('\\') != std::string::npos ||
-                                          clean_p.find('\0') != std::string::npos;
-                            if (unsafe) {
-                                log_security("Попытка Path Traversal заблокирована: " + clean_p + " ip=" + real_ip);
-                                std::string bad = "Forbidden";
-                                std::string resp = "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\n" + sec_headers + "Connection: close\r\nContent-Length: " + std::to_string(bad.size()) + "\r\n\r\n" + bad;
-                                send_all(client_fd, resp.data(), resp.size());
-                                log_http(method, clean_p, 403, steady_ms() - req_start_ms, real_ip);
-                            } else {
-                                std::string rel = (clean_p == "/" || clean_p.empty()) ? "index.html" : clean_p.substr(1);
-                                std::filesystem::path target = std::filesystem::path(static_dir) / rel;
-                                bool is_asset = str_starts_with(clean_p, "/assets/");
-                                if (!std::filesystem::exists(target) || std::filesystem::is_directory(target)) {
-                                    target = std::filesystem::path(static_dir) / "index.html";
-                                    is_asset = false;
-                                }
-                                std::ifstream in(target, std::ios::binary);
-                                if (!in) {
-                                    std::string nf = "Not Found";
-                                    std::string resp = "HTTP/1.1 404 Not Found\r\nContent-Type: text/plain\r\n" + sec_headers + "Connection: close\r\nContent-Length: " + std::to_string(nf.size()) + "\r\n\r\n" + nf;
-                                    send_all(client_fd, resp.data(), resp.size());
-                                    log_http(method, clean_p, 404, steady_ms() - req_start_ms, real_ip);
-                                } else {
-                                    std::string fdata((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-                                    std::string mime = mime_for_path(target.string());
-                                    // Inject fresh HMAC site-gate meta tag into index.html for zero-RTT authenticated SPA API calls
-                                    if (str_ends_with(target.string(), "index.html")) {
-                                        std::string meta = "<meta name=\"vondic-gate\" content=\"" + site_gate_issue() + "\" />";
-                                        auto head_end = fdata.find("</head>");
-                                        if (head_end != std::string::npos) {
-                                            fdata.insert(head_end, meta);
-                                        }
-                                    }
-                                    std::string cc = is_asset ? "public, max-age=31536000, immutable" : "no-cache";
-                                    std::string resp = "HTTP/1.1 200 OK\r\nContent-Type: " + mime + "\r\n" + csp_header + sec_headers + "Cache-Control: " + cc + "\r\nConnection: close\r\nContent-Length: " + std::to_string(fdata.size()) + "\r\n\r\n";
-                                    send_all(client_fd, resp.data(), resp.size());
-                                    send_all(client_fd, fdata.data(), fdata.size());
-                                    if (!is_asset) log_http(method, clean_p, 200, steady_ms() - req_start_ms, real_ip);
-                                }
-                            }
-                        } else {
-                            std::string resp_body = handler(method, path, body);
-                            std::string ctype = (!resp_body.empty() && resp_body[0] == '<')
-                                ? "text/html; charset=utf-8"
-                                : "application/json; charset=utf-8";
-                            std::string resp =
-                                "HTTP/1.1 200 OK\r\n"
-                                "Content-Type: " + ctype + "\r\n" +
-                                sec_headers +
-                                "Connection: close\r\n"
-                                "Content-Length: " + std::to_string(resp_body.size()) + "\r\n\r\n" + resp_body;
-                            send_all(client_fd, resp.data(), resp.size());
-                            log_http(method, clean_p, 200, steady_ms() - req_start_ms, real_ip);
-                        }
                     }
                 }
+
+                size_t total_msg_len = sep + 4 + content_len;
+                std::string body = (content_len > 0 && raw.size() >= sep + 4)
+                    ? raw.substr(sep + 4, std::min(content_len, raw.size() - (sep + 4)))
+                    : "";
+                if (raw.size() > total_msg_len) {
+                    leftover = raw.substr(total_msg_len);
+                }
+
+                std::string real_ip = client_ip;
+                std::string xff = extract_http_header(hdr_block, "x-forwarded-for");
+                if (!xff.empty()) {
+                    auto comma = xff.find(',');
+                    real_ip = trim(comma == std::string::npos ? xff : xff.substr(0, comma));
+                } else {
+                    std::string xri = extract_http_header(hdr_block, "x-real-ip");
+                    if (!xri.empty()) real_ip = xri;
+                }
+                ReqContextGuard _req_ctx_guard(
+                    real_ip,
+                    extract_http_header(hdr_block, "user-agent"),
+                    extract_http_header(hdr_block, "authorization")
+                );
+
+                if (method == "OPTIONS") {
+                    std::string resp = "HTTP/1.1 204 No Content\r\n" + sec_headers + conn_resp_hdr + "Content-Length: 0\r\n\r\n";
+                    send_all(client_fd, resp.data(), resp.size());
+                } else if (method == "GET" && clean_p == "/api/csrf") {
+                    if (strict_site_api && !origin_ok) {
+                        log_security("Блокировка /api/csrf с недоверенного источника: ip=" + real_ip + " origin=" + eff_origin);
+                        std::string err = R"({"error":"forbidden_origin","message":"Доступ разрешён только с сайта Vondic"})";
+                        std::string resp = "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json; charset=utf-8\r\n" + sec_headers + conn_resp_hdr + "Content-Length: " + std::to_string(err.size()) + "\r\n\r\n" + err;
+                        send_all(client_fd, resp.data(), resp.size());
+                        log_http(method, clean_p, 403, steady_ms() - req_start_ms, real_ip);
+                    } else {
+                        std::string gate = site_gate_issue();
+                        std::string ok = "{\"gate\":\"" + gate + "\"}";
+                        std::string resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\n" + sec_headers + "Cache-Control: no-store\r\n" + conn_resp_hdr + "Content-Length: " + std::to_string(ok.size()) + "\r\n\r\n" + ok;
+                        send_all(client_fd, resp.data(), resp.size());
+                        log_http(method, clean_p, 200, steady_ms() - req_start_ms, real_ip);
+                    }
+                } else if (strict_site_api && is_internal_protected_api(clean_p) &&
+                           !(method == "GET" && clean_p == "/oauth/authorize") &&
+                           (!origin_ok ||
+                            extract_http_header(hdr_block, "x-vondic-client") != "vondic-web" ||
+                            !site_gate_verify(extract_http_header(hdr_block, "x-vondic-gate")))) {
+                    log_security("Прямой доступ к скрытому API заблокирован: " + method + " " + clean_p + " ip=" + real_ip + " origin=" + eff_origin);
+                    std::string err = R"({"error":"forbidden_api_access","message":"Прямой доступ к внутреннему API запрещён. Используйте веб-интерфейс Vondic."})";
+                    std::string resp = "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json; charset=utf-8\r\n" + sec_headers + conn_resp_hdr + "Content-Length: " + std::to_string(err.size()) + "\r\n\r\n" + err;
+                    send_all(client_fd, resp.data(), resp.size());
+                    log_http(method, clean_p, 403, steady_ms() - req_start_ms, real_ip);
+                } else if (is_upload) {
+                    std::string ext = strtolower(query_get(path, "ext"));
+                    std::string kind = "file";
+                    if (ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "webp" || ext == "gif") kind = "image";
+                    else if (ext == "mp4" || ext == "webm" || ext == "mov") kind = "video";
+                    else if (ext == "ogg" || ext == "mp3" || ext == "wav" || ext == "m4a" || ext == "audio_webm") {
+                        kind = "audio";
+                        if (ext == "audio_webm") ext = "webm";
+                    }
+                    if (kind == "file" || body.empty()) {
+                        std::string err = R"({"error":"invalid_media","message":"Неподдерживаемый формат файла или пустой файл"})";
+                        std::string resp = "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json; charset=utf-8\r\n" + sec_headers + conn_resp_hdr + "Content-Length: " + std::to_string(err.size()) + "\r\n\r\n" + err;
+                        send_all(client_fd, resp.data(), resp.size());
+                        log_http(method, clean_p, 400, steady_ms() - req_start_ms, real_ip);
+                    } else {
+                        std::filesystem::create_directories("media");
+                        std::string fname = gen_id("m") + "." + ext;
+                        std::ofstream out("media/" + fname, std::ios::binary);
+                        out.write(body.data(), static_cast<std::streamsize>(body.size()));
+                        out.close();
+                        std::string ok = "{\"url\":\"/media/" + fname + "\",\"type\":\"" + kind + "\",\"size\":" + std::to_string(body.size()) + "}";
+                        std::string resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\n" + sec_headers + conn_resp_hdr + "Content-Length: " + std::to_string(ok.size()) + "\r\n\r\n" + ok;
+                        send_all(client_fd, resp.data(), resp.size());
+                        log_http(method, clean_p, 200, steady_ms() - req_start_ms, real_ip);
+                    }
+                } else if (method == "GET" && str_starts_with(clean_p, "/media/")) {
+                    std::string fname = str_after(clean_p, "/media/");
+                    bool safe = !fname.empty() && fname.find("..") == std::string::npos &&
+                                fname.find('/') == std::string::npos && fname.find('\\') == std::string::npos;
+                    std::ifstream in(safe ? ("media/" + fname) : "", std::ios::binary);
+                    if (!safe || !in) {
+                        std::string nf = R"({"error":"not_found","message":"Файл не найден"})";
+                        std::string resp = "HTTP/1.1 404 Not Found\r\nContent-Type: application/json; charset=utf-8\r\n" + sec_headers + conn_resp_hdr + "Content-Length: " + std::to_string(nf.size()) + "\r\n\r\n" + nf;
+                        send_all(client_fd, resp.data(), resp.size());
+                        log_http(method, clean_p, 404, steady_ms() - req_start_ms, real_ip);
+                    } else {
+                        std::string fdata((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                        std::string mime = mime_for_path(fname);
+                        std::string resp = "HTTP/1.1 200 OK\r\nContent-Type: " + mime + "\r\nContent-Security-Policy: sandbox\r\n" + sec_headers + "Cache-Control: public, max-age=31536000\r\n" + conn_resp_hdr + "Content-Length: " + std::to_string(fdata.size()) + "\r\n\r\n";
+                        send_all(client_fd, resp.data(), resp.size());
+                        send_all(client_fd, fdata.data(), fdata.size());
+                        log_http(method, clean_p, 200, steady_ms() - req_start_ms, real_ip);
+                    }
+                } else if (method == "GET" && !static_dir.empty() && !is_backend_api_path(path, clean_p)) {
+                    bool unsafe = clean_p.find("..") != std::string::npos ||
+                                  clean_p.find('\\') != std::string::npos ||
+                                  clean_p.find('\0') != std::string::npos;
+                    if (unsafe) {
+                        log_security("Попытка Path Traversal заблокирована: " + clean_p + " ip=" + real_ip);
+                        std::string bad = "Forbidden";
+                        std::string resp = "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\n" + sec_headers + conn_resp_hdr + "Content-Length: " + std::to_string(bad.size()) + "\r\n\r\n" + bad;
+                        send_all(client_fd, resp.data(), resp.size());
+                        log_http(method, clean_p, 403, steady_ms() - req_start_ms, real_ip);
+                    } else {
+                        std::string rel = (clean_p == "/" || clean_p.empty()) ? "index.html" : clean_p.substr(1);
+                        std::filesystem::path target = std::filesystem::path(static_dir) / rel;
+                        bool is_asset = str_starts_with(clean_p, "/assets/");
+                        if (!std::filesystem::exists(target) || std::filesystem::is_directory(target)) {
+                            target = std::filesystem::path(static_dir) / "index.html";
+                            is_asset = false;
+                        }
+                        std::ifstream in(target, std::ios::binary);
+                        if (!in) {
+                            std::string nf = "Not Found";
+                            std::string resp = "HTTP/1.1 404 Not Found\r\nContent-Type: text/plain\r\n" + sec_headers + conn_resp_hdr + "Content-Length: " + std::to_string(nf.size()) + "\r\n\r\n" + nf;
+                            send_all(client_fd, resp.data(), resp.size());
+                            log_http(method, clean_p, 404, steady_ms() - req_start_ms, real_ip);
+                        } else {
+                            std::string fdata((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                            std::string mime = mime_for_path(target.string());
+                            if (str_ends_with(target.string(), "index.html")) {
+                                std::string meta = "<meta name=\"vondic-gate\" content=\"" + site_gate_issue() + "\" />";
+                                auto head_end = fdata.find("</head>");
+                                if (head_end != std::string::npos) {
+                                    fdata.insert(head_end, meta);
+                                }
+                            }
+                            std::string cc = is_asset ? "public, max-age=31536000, immutable" : "no-cache";
+                            std::string resp = "HTTP/1.1 200 OK\r\nContent-Type: " + mime + "\r\n" + csp_header + sec_headers + "Cache-Control: " + cc + "\r\n" + conn_resp_hdr + "Content-Length: " + std::to_string(fdata.size()) + "\r\n\r\n";
+                            send_all(client_fd, resp.data(), resp.size());
+                            send_all(client_fd, fdata.data(), fdata.size());
+                            if (!is_asset) log_http(method, clean_p, 200, steady_ms() - req_start_ms, real_ip);
+                        }
+                    }
+                } else {
+                    std::string resp_body = handler(method, path, body);
+                    std::string ctype = (!resp_body.empty() && resp_body[0] == '<')
+                        ? "text/html; charset=utf-8"
+                        : "application/json; charset=utf-8";
+                    std::string resp =
+                        "HTTP/1.1 200 OK\r\n"
+                        "Content-Type: " + ctype + "\r\n" +
+                        sec_headers +
+                        conn_resp_hdr +
+                        "Content-Length: " + std::to_string(resp_body.size()) + "\r\n\r\n" + resp_body;
+                    send_all(client_fd, resp.data(), resp.size());
+                    log_http(method, clean_p, 200, steady_ms() - req_start_ms, real_ip);
+                }
+
+                if (!keep_alive) break;
             }
 #ifdef _WIN32
             closesocket(client_fd);
 #else
             close(client_fd);
 #endif
-        }).detach();
+        });
+        if (!queued) {
+#ifdef _WIN32
+            closesocket(client_fd);
+#else
+            close(client_fd);
+#endif
+        }
     }
 }
 

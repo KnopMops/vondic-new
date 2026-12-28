@@ -108,11 +108,210 @@ function chats_service_list(string $token): string {
         return json_error("unauthorized", "Требуется авторизация");
     }
     $q = orm_table("chats");
-    $q->select("id, title, is_group, members, created_by, created_at");
+    $q->select("id, title, description, avatar_url, wallpaper, accent_color, pinned, muted, is_group, members, created_by, created_at");
     $q->whereLike("members", "," . $me . ",");
-    $q->orderBy("created_at", "DESC");
+    $q->orderByRaw("pinned DESC, created_at DESC");
     $q->limit(50);
     return $q->selectJson();
+}
+
+function chats_service_update(
+    string $token,
+    string $chatId,
+    string $title,
+    string $description,
+    string $avatarUrl,
+    string $wallpaper,
+    string $accentColor,
+    string $pinned,
+    string $muted
+): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    if ($chatId === "") {
+        return json_error("validation_error", "Укажите chat_id");
+    }
+    if (!chats_user_can_access($me, $chatId)) {
+        log_security("IDOR: @{$me} попытался изменить чужой чат {$chatId}");
+        return json_error("forbidden", "Нет доступа к этому чату");
+    }
+
+    // Ensure Saved Messages also has a persisted row for personalization!
+    if ($chatId === "saved_" . $me) {
+        $chk = orm_table("chats");
+        $chk->select("id");
+        $chk->where("id", $chatId);
+        $chk->limit(1);
+        $ex = pg_first_row($chk->selectJson());
+        if ($ex["id"] === "") {
+            $ins = orm_table("chats");
+            $ins->insert([
+                "id" => $chatId,
+                "title" => "Избранное",
+                "is_group" => "false",
+                "members" => "," . $me . ",",
+                "created_by" => $me,
+                "created_at" => now_ms()
+            ]);
+        }
+    }
+
+    $q = orm_table("chats");
+    $q->where("id", $chatId);
+    $q->limit(1);
+    $cur = pg_first_row($q->selectJson());
+    if ($cur["id"] === "") {
+        return json_error("not_found", "Чат не найден");
+    }
+
+    $newTitle = ($title !== "") ? sanitize_text($title) : $cur["title"];
+    $newDesc = sanitize_text($description);
+    $newAvatar = ($avatarUrl === "") ? "" : safe_url($avatarUrl);
+    $newWall = ($wallpaper !== "") ? sanitize_text($wallpaper) : ($cur["wallpaper"] ?? "default");
+    $newAccent = sanitize_text($accentColor);
+    $newPinned = ($pinned === "true" || $pinned === "t" || $pinned === "1") ? "true" : "false";
+    $newMuted = ($muted === "true" || $muted === "t" || $muted === "1") ? "true" : "false";
+
+    $u = orm_table("chats");
+    $u->where("id", $chatId);
+    $u->update([
+        "title" => $newTitle,
+        "description" => $newDesc,
+        "avatar_url" => $newAvatar,
+        "wallpaper" => $newWall,
+        "accent_color" => $newAccent,
+        "pinned" => $newPinned,
+        "muted" => $newMuted
+    ]);
+
+    $out = json_ok([
+        "id" => $chatId,
+        "title" => $newTitle,
+        "description" => $newDesc,
+        "avatar_url" => $newAvatar,
+        "wallpaper" => $newWall,
+        "accent_color" => $newAccent,
+        "pinned" => $newPinned,
+        "muted" => $newMuted,
+        "is_group" => $cur["is_group"],
+        "members" => $cur["members"],
+        "created_by" => $cur["created_by"]
+    ]);
+    ws_broadcast("{\"event\":\"chat.updated\",\"data\":" . $out . "}");
+    return $out;
+}
+
+function chats_service_add_member(string $token, string $chatId, string $memberRaw): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $member = pg_ident(str_replace("@", "", trim($memberRaw)));
+    if ($chatId === "" || $member === "") {
+        return json_error("validation_error", "Укажите chat_id и имя участника");
+    }
+    if (!chats_user_can_access($me, $chatId)) {
+        return json_error("forbidden", "Нет доступа к чату");
+    }
+    $uq = orm_table("users");
+    $uq->select("id, username");
+    $uq->where("username", $member);
+    $uq->limit(1);
+    $uRow = pg_first_row($uq->selectJson());
+    if ($uRow["id"] === "") {
+        return json_error("not_found", "Пользователь @{$member} не найден");
+    }
+
+    $cq = orm_table("chats");
+    $cq->where("id", $chatId);
+    $cq->limit(1);
+    $chat = pg_first_row($cq->selectJson());
+    if ($chat["is_group"] !== "t" && $chat["is_group"] !== "true") {
+        return json_error("validation_error", "Участников можно добавлять только в групповые чаты");
+    }
+    $members = $chat["members"];
+    if (str_contains($members, "," . $member . ",")) {
+        return json_ok(["id" => $chatId, "members" => $members, "added" => "false"]);
+    }
+    $nextMembers = $members . $member . ",";
+    $u = orm_table("chats");
+    $u->where("id", $chatId);
+    $u->update(["members" => $nextMembers]);
+
+    $out = json_ok([
+        "id" => $chatId,
+        "title" => $chat["title"],
+        "description" => $chat["description"],
+        "avatar_url" => $chat["avatar_url"],
+        "wallpaper" => $chat["wallpaper"],
+        "accent_color" => $chat["accent_color"],
+        "pinned" => $chat["pinned"],
+        "muted" => $chat["muted"],
+        "is_group" => $chat["is_group"],
+        "members" => $nextMembers,
+        "created_by" => $chat["created_by"]
+    ]);
+    ws_broadcast("{\"event\":\"chat.new\",\"data\":" . $out . "}");
+    ws_broadcast("{\"event\":\"chat.updated\",\"data\":" . $out . "}");
+    return $out;
+}
+
+function chats_service_remove_member(string $token, string $chatId, string $memberRaw): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $member = pg_ident(str_replace("@", "", trim($memberRaw)));
+    if ($chatId === "" || $member === "") {
+        return json_error("validation_error", "Укажите chat_id и участника");
+    }
+    $cq = orm_table("chats");
+    $cq->where("id", $chatId);
+    $cq->limit(1);
+    $chat = pg_first_row($cq->selectJson());
+    if ($chat["id"] === "") {
+        return json_error("not_found", "Чат не найден");
+    }
+    if ($member !== $me && $chat["created_by"] !== $me) {
+        return json_error("forbidden", "Удалять других участников может только создатель группы");
+    }
+    $nextMembers = str_replace("," . $member . ",", ",", $chat["members"]);
+    $u = orm_table("chats");
+    $u->where("id", $chatId);
+    $u->update(["members" => $nextMembers]);
+
+    $out = json_ok([
+        "id" => $chatId,
+        "members" => $nextMembers,
+        "removed" => $member
+    ]);
+    ws_broadcast("{\"event\":\"chat.updated\",\"data\":" . $out . "}");
+    return $out;
+}
+
+function chats_service_delete(string $token, string $chatId): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    if (!chats_user_can_access($me, $chatId)) {
+        return json_error("forbidden", "Нет доступа к чату");
+    }
+    $dm = orm_table("messages");
+    $dm->where("chat_id", $chatId);
+    $dm->delete();
+    cache_del("chat_msgs:" . $chatId);
+
+    if ($chatId !== "saved_" . $me) {
+        $dc = orm_table("chats");
+        $dc->where("id", $chatId);
+        $dc->delete();
+    }
+    $out = json_ok(["id" => $chatId, "deleted" => "true"]);
+    ws_broadcast("{\"event\":\"chat.deleted\",\"data\":" . $out . "}");
+    return $out;
 }
 
 function chats_service_send_message(string $token, string $chatId, string $text): string {

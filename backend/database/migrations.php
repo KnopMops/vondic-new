@@ -1,36 +1,71 @@
 <?php
 
+function db_migration_applied(string $ver): bool {
+    $q = orm_table("schema_migrations");
+    $q->select("version");
+    $q->where("version", $ver);
+    $q->limit(1);
+    $row = pg_first_row($q->selectJson());
+    return $row["version"] === $ver;
+}
+
+function db_migration_mark(string $ver): void {
+    $ins = orm_table("schema_migrations");
+    $ins->insert([
+        "version" => $ver,
+        "applied_at" => now_ms()
+    ]);
+}
+
 function db_migrate(): void {
-    pg_sql("CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, display_name TEXT NOT NULL, password_hash TEXT NOT NULL, bio TEXT NOT NULL DEFAULT '', avatar_url TEXT NOT NULL DEFAULT '', created_at BIGINT NOT NULL)");
-    pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS bio TEXT NOT NULL DEFAULT ''");
-    pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url TEXT NOT NULL DEFAULT ''");
-    pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT NOT NULL DEFAULT ''");
-    pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS theme TEXT NOT NULL DEFAULT 'dark'");
-    pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS accent_color TEXT NOT NULL DEFAULT '#2D81E0'");
-    pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS two_fa_enabled BOOLEAN NOT NULL DEFAULT FALSE");
-    pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS setup_complete BOOLEAN NOT NULL DEFAULT FALSE");
-    pg_sql("CREATE TABLE IF NOT EXISTS oauth_clients (client_id TEXT PRIMARY KEY, client_secret TEXT NOT NULL, name TEXT NOT NULL, redirect_uri TEXT NOT NULL, created_at BIGINT NOT NULL)");
-    pg_sql("CREATE TABLE IF NOT EXISTS friendships (id TEXT PRIMARY KEY, user_name TEXT NOT NULL, friend_name TEXT NOT NULL, status TEXT NOT NULL, created_at BIGINT NOT NULL)");
-    pg_sql("CREATE TABLE IF NOT EXISTS chats (id TEXT PRIMARY KEY, title TEXT NOT NULL, is_group BOOLEAN NOT NULL DEFAULT FALSE, members TEXT NOT NULL DEFAULT '', created_by TEXT NOT NULL, created_at BIGINT NOT NULL)");
-    pg_sql("ALTER TABLE chats ADD COLUMN IF NOT EXISTS members TEXT NOT NULL DEFAULT ''");
-    pg_sql("CREATE TABLE IF NOT EXISTS channels (slug TEXT PRIMARY KEY, title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', owner TEXT NOT NULL DEFAULT '', subscribers INT NOT NULL DEFAULT 0, verified BOOLEAN NOT NULL DEFAULT FALSE, created_at BIGINT NOT NULL)");
-    pg_sql("ALTER TABLE channels ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT ''");
-    pg_sql("ALTER TABLE channels ADD COLUMN IF NOT EXISTS owner TEXT NOT NULL DEFAULT ''");
-    pg_sql("CREATE TABLE IF NOT EXISTS channel_posts (id TEXT PRIMARY KEY, channel_slug TEXT NOT NULL, author TEXT NOT NULL, text TEXT NOT NULL, views INT NOT NULL DEFAULT 1, created_at BIGINT NOT NULL)");
-    pg_sql("CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, author TEXT NOT NULL, text TEXT NOT NULL, reactions TEXT NOT NULL DEFAULT '', ts BIGINT NOT NULL)");
-    pg_sql("ALTER TABLE messages ADD COLUMN IF NOT EXISTS reactions TEXT NOT NULL DEFAULT ''");
-    pg_sql("CREATE TABLE IF NOT EXISTS call_rooms (id TEXT PRIMARY KEY, title TEXT NOT NULL, codec TEXT NOT NULL DEFAULT 'opus-48khz-hd', host TEXT NOT NULL, participants INT NOT NULL DEFAULT 1, created_at BIGINT NOT NULL)");
-    pg_sql("CREATE TABLE IF NOT EXISTS device_prekeys (username TEXT PRIMARY KEY, identity_key TEXT NOT NULL, signed_prekey TEXT NOT NULL, updated_at BIGINT NOT NULL)");
-    pg_sql("CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id TEXT NOT NULL, username TEXT NOT NULL, device TEXT NOT NULL DEFAULT 'Vondic Web', created_at BIGINT NOT NULL)");
-    pg_sql("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS ip TEXT NOT NULL DEFAULT ''");
-    pg_sql("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS country TEXT NOT NULL DEFAULT ''");
-    pg_sql("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS country_code TEXT NOT NULL DEFAULT ''");
-    pg_sql("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS city TEXT NOT NULL DEFAULT ''");
-    pg_sql("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS browser TEXT NOT NULL DEFAULT ''");
-    pg_sql("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS user_agent TEXT NOT NULL DEFAULT ''");
-    pg_sql("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS last_active BIGINT NOT NULL DEFAULT 0");
-    pg_sql("CREATE TABLE IF NOT EXISTS bots (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, display_name TEXT NOT NULL, owner TEXT NOT NULL, token TEXT UNIQUE NOT NULL, webhook_url TEXT NOT NULL DEFAULT '', created_at BIGINT NOT NULL)");
-    pg_sql("CREATE TABLE IF NOT EXISTS bot_updates (update_id BIGINT PRIMARY KEY, bot_username TEXT NOT NULL, kind TEXT NOT NULL, chat_id TEXT NOT NULL, from_user TEXT NOT NULL, payload TEXT NOT NULL, ts BIGINT NOT NULL)");
-    pg_sql("INSERT INTO users (id, username, display_name, password_hash, bio, setup_complete, created_at) VALUES ('sys_botfather', 'BotFather', 'BotFather', 'system_locked', 'Официальный бот для создания и управления ботами Vondic', TRUE, 1) ON CONFLICT (username) DO NOTHING");
-    log_info("Миграции PostgreSQL применены");
+    pg_sql("CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at BIGINT NOT NULL)");
+
+    if (!db_migration_applied("v1_core_schema")) {
+        pg_sql("CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, display_name TEXT NOT NULL, password_hash TEXT NOT NULL, bio TEXT NOT NULL DEFAULT '', avatar_url TEXT NOT NULL DEFAULT '', created_at BIGINT NOT NULL)");
+        pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS bio TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS theme TEXT NOT NULL DEFAULT 'dark'");
+        pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS accent_color TEXT NOT NULL DEFAULT '#2D81E0'");
+        pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS two_fa_enabled BOOLEAN NOT NULL DEFAULT FALSE");
+        pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS setup_complete BOOLEAN NOT NULL DEFAULT FALSE");
+        pg_sql("CREATE TABLE IF NOT EXISTS oauth_clients (client_id TEXT PRIMARY KEY, client_secret TEXT NOT NULL, name TEXT NOT NULL, redirect_uri TEXT NOT NULL, created_at BIGINT NOT NULL)");
+        pg_sql("CREATE TABLE IF NOT EXISTS friendships (id TEXT PRIMARY KEY, user_name TEXT NOT NULL, friend_name TEXT NOT NULL, status TEXT NOT NULL, created_at BIGINT NOT NULL)");
+        pg_sql("CREATE TABLE IF NOT EXISTS chats (id TEXT PRIMARY KEY, title TEXT NOT NULL, is_group BOOLEAN NOT NULL DEFAULT FALSE, members TEXT NOT NULL DEFAULT '', created_by TEXT NOT NULL, created_at BIGINT NOT NULL)");
+        pg_sql("ALTER TABLE chats ADD COLUMN IF NOT EXISTS members TEXT NOT NULL DEFAULT ''");
+        pg_sql("CREATE TABLE IF NOT EXISTS channels (slug TEXT PRIMARY KEY, title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', owner TEXT NOT NULL DEFAULT '', subscribers INT NOT NULL DEFAULT 0, verified BOOLEAN NOT NULL DEFAULT FALSE, created_at BIGINT NOT NULL)");
+        pg_sql("ALTER TABLE channels ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE channels ADD COLUMN IF NOT EXISTS owner TEXT NOT NULL DEFAULT ''");
+        pg_sql("CREATE TABLE IF NOT EXISTS channel_posts (id TEXT PRIMARY KEY, channel_slug TEXT NOT NULL, author TEXT NOT NULL, text TEXT NOT NULL, views INT NOT NULL DEFAULT 1, created_at BIGINT NOT NULL)");
+        pg_sql("CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, author TEXT NOT NULL, text TEXT NOT NULL, reactions TEXT NOT NULL DEFAULT '', ts BIGINT NOT NULL)");
+        pg_sql("ALTER TABLE messages ADD COLUMN IF NOT EXISTS reactions TEXT NOT NULL DEFAULT ''");
+        pg_sql("CREATE TABLE IF NOT EXISTS call_rooms (id TEXT PRIMARY KEY, title TEXT NOT NULL, codec TEXT NOT NULL DEFAULT 'opus-48khz-hd', host TEXT NOT NULL, participants INT NOT NULL DEFAULT 1, created_at BIGINT NOT NULL)");
+        pg_sql("CREATE TABLE IF NOT EXISTS device_prekeys (username TEXT PRIMARY KEY, identity_key TEXT NOT NULL, signed_prekey TEXT NOT NULL, updated_at BIGINT NOT NULL)");
+        pg_sql("CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id TEXT NOT NULL, username TEXT NOT NULL, device TEXT NOT NULL DEFAULT 'Vondic Web', created_at BIGINT NOT NULL)");
+        pg_sql("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS ip TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS country TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS country_code TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS city TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS browser TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS user_agent TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS last_active BIGINT NOT NULL DEFAULT 0");
+        pg_sql("CREATE TABLE IF NOT EXISTS bots (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, display_name TEXT NOT NULL, owner TEXT NOT NULL, token TEXT UNIQUE NOT NULL, webhook_url TEXT NOT NULL DEFAULT '', created_at BIGINT NOT NULL)");
+        pg_sql("CREATE TABLE IF NOT EXISTS bot_updates (update_id BIGINT PRIMARY KEY, bot_username TEXT NOT NULL, kind TEXT NOT NULL, chat_id TEXT NOT NULL, from_user TEXT NOT NULL, payload TEXT NOT NULL, ts BIGINT NOT NULL)");
+        pg_sql("INSERT INTO users (id, username, display_name, password_hash, bio, setup_complete, created_at) VALUES ('sys_botfather', 'BotFather', 'BotFather', 'system_locked', 'Официальный бот для создания и управления ботами Vondic', TRUE, 1) ON CONFLICT (username) DO NOTHING");
+        db_migration_mark("v1_core_schema");
+        log_info("Миграция v1_core_schema применена");
+    }
+
+    if (!db_migration_applied("v2_chat_personalization")) {
+        pg_sql("ALTER TABLE chats ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE chats ADD COLUMN IF NOT EXISTS avatar_url TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE chats ADD COLUMN IF NOT EXISTS wallpaper TEXT NOT NULL DEFAULT 'default'");
+        pg_sql("ALTER TABLE chats ADD COLUMN IF NOT EXISTS accent_color TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE chats ADD COLUMN IF NOT EXISTS pinned BOOLEAN NOT NULL DEFAULT FALSE");
+        pg_sql("ALTER TABLE chats ADD COLUMN IF NOT EXISTS muted BOOLEAN NOT NULL DEFAULT FALSE");
+        db_migration_mark("v2_chat_personalization");
+        log_info("Миграция v2_chat_personalization применена");
+    }
+
+    log_info("Схема PostgreSQL актуальна (versioned migrations)");
 }

@@ -155,3 +155,8 @@ function auth_revoke_token(string $token): void {
 function vproto_key(): string {
     return env_get("VPROTO_MASTER_KEY");
 }
+
+// NestJS-style reusable Auth Guard helper
+function guard_auth(Request $req): string {
+    return auth_get_user($req->token());
+}
