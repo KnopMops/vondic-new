@@ -144,12 +144,5 @@ function auth_revoke_token(string $token): void {
 }
 
 function vproto_key(): string {
-    $k = env_get("VPROTO_MASTER_KEY");
-    if ($k === "") {
-        $k = cfg("vproto_master_key");
-    }
-    if ($k === "") {
-        $k = "vondic_vproto_cloud_master_key_256bit_2026";
-    }
-    return $k;
+    return env_get("VPROTO_MASTER_KEY");
 }

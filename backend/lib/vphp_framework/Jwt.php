@@ -1,7 +1,7 @@
 <?php
 
 function jwt_secret(): string {
-    $s = cfg("jwt_secret");
+    $s = env_get("JWT_SECRET");
     if ($s === "") {
         return "vondic_dev_secret_change_me";
     }

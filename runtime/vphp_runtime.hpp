@@ -581,15 +581,48 @@ inline bool rate_limit_allow(const std::string& ip, int max_per_min = 120) {
     return entry.second <= max_per_min;
 }
 
-// Thread-local HTTP request context (client IP, User-Agent, Device/Browser, GeoIP)
-inline thread_local std::string g_req_ip = "127.0.0.1";
-inline thread_local std::string g_req_ua = "";
+// Per-request HTTP context (mutex-guarded by thread::id — safe with MinGW -static detached threads!)
+struct ReqContext {
+    std::string ip = "127.0.0.1";
+    std::string ua;
+};
 
-inline std::string req_client_ip() { return g_req_ip; }
-inline std::string req_user_agent() { return g_req_ua; }
+inline std::mutex& req_ctx_mutex() {
+    static std::mutex m;
+    return m;
+}
+
+inline std::unordered_map<std::thread::id, ReqContext>& req_ctx_map() {
+    static std::unordered_map<std::thread::id, ReqContext> m;
+    return m;
+}
+
+struct ReqContextGuard {
+    std::thread::id tid;
+    ReqContextGuard(std::string ip, std::string ua) : tid(std::this_thread::get_id()) {
+        std::lock_guard<std::mutex> lk(req_ctx_mutex());
+        req_ctx_map()[tid] = ReqContext{std::move(ip), std::move(ua)};
+    }
+    ~ReqContextGuard() {
+        std::lock_guard<std::mutex> lk(req_ctx_mutex());
+        req_ctx_map().erase(tid);
+    }
+};
+
+inline std::string req_client_ip() {
+    std::lock_guard<std::mutex> lk(req_ctx_mutex());
+    auto it = req_ctx_map().find(std::this_thread::get_id());
+    return it == req_ctx_map().end() ? "127.0.0.1" : it->second.ip;
+}
+
+inline std::string req_user_agent() {
+    std::lock_guard<std::mutex> lk(req_ctx_mutex());
+    auto it = req_ctx_map().find(std::this_thread::get_id());
+    return it == req_ctx_map().end() ? "" : it->second.ua;
+}
 
 inline std::string req_device() {
-    std::string u = strtolower(g_req_ua);
+    std::string u = strtolower(req_user_agent());
     if (u.find("iphone") != std::string::npos) return "iPhone (iOS)";
     if (u.find("ipad") != std::string::npos) return "iPad (iPadOS)";
     if (u.find("android") != std::string::npos) return "Android";
@@ -600,7 +633,7 @@ inline std::string req_device() {
 }
 
 inline std::string req_browser() {
-    std::string u = strtolower(g_req_ua);
+    std::string u = strtolower(req_user_agent());
     if (u.find("yabrowser") != std::string::npos) return "Яндекс Браузер";
     if (u.find("edg/") != std::string::npos || u.find("edge/") != std::string::npos) return "Microsoft Edge";
     if (u.find("opr/") != std::string::npos || u.find("opera") != std::string::npos) return "Opera";
@@ -877,7 +910,7 @@ inline void http_serve(int64_t port, HttpHandler handler) {
                         std::string hdr_block = (sep != std::string::npos) ? raw.substr(0, sep) : raw;
                         std::string clean_p = path_clean(path);
 
-                        // Populate thread-local client IP (honoring proxy headers) & User-Agent
+                        // Populate per-request client IP (honoring proxy headers) & User-Agent via RAII guard
                         std::string real_ip = client_ip;
                         std::string xff = extract_http_header(hdr_block, "x-forwarded-for");
                         if (!xff.empty()) {
@@ -887,8 +920,7 @@ inline void http_serve(int64_t port, HttpHandler handler) {
                             std::string xri = extract_http_header(hdr_block, "x-real-ip");
                             if (!xri.empty()) real_ip = xri;
                         }
-                        g_req_ip = real_ip;
-                        g_req_ua = extract_http_header(hdr_block, "user-agent");
+                        ReqContextGuard _req_ctx_guard(real_ip, extract_http_header(hdr_block, "user-agent"));
 
                         if (method == "OPTIONS") {
                             std::string resp = "HTTP/1.1 204 No Content\r\n" + sec_headers + "Connection: close\r\n\r\n";

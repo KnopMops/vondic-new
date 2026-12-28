@@ -239,6 +239,6 @@ ws_start($wsPort);
 
 $port = env_int("APP_PORT");
 if ($port === 0) {
-    $port = cfg_int("port");
+    $port = 8080;
 }
 vphp_http_serve($port, "handle");

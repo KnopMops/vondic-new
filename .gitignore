@@ -3,6 +3,10 @@
 
 # Secrets & local planning docs
 .env
+.env.*
+!.env.example
+frontend/.env.tunnel
+frontend/.env.local
 
 # Build outputs
 /build/
@@ -35,3 +39,5 @@ media/
 /media/
 
 BOT_SDK_PLAN.md
+
+deploy/
