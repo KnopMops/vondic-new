@@ -55,3 +55,53 @@ function calls_service_list(): string {
     $q->limit(30);
     return $q->selectJson();
 }
+
+function calls_service_invite(string $token, string $peerRaw, string $roomId, string $title, string $withVideo): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $peer = str_replace("@", "", trim($peerRaw));
+    if ($peer === "" || $roomId === "") {
+        return json_error("validation_error", "Укажите собеседника и room_id");
+    }
+    $payload = json_encode([
+        "room_id" => $roomId,
+        "title" => $title,
+        "from" => $me,
+        "to" => $peer,
+        "with_video" => $withVideo,
+        "ts" => now_ms()
+    ]);
+    // Persist invite for 60 seconds so it survives page reloads!
+    cache_set("incoming_call:" . $peer, $payload, 60);
+    ws_broadcast("{\"event\":\"call.invite\",\"data\":" . $payload . "}");
+    return $payload;
+}
+
+function calls_service_incoming(string $token): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $raw = cache_get("incoming_call:" . $me);
+    if ($raw === "") {
+        return json_ok(["active" => "false"]);
+    }
+    return $raw;
+}
+
+function calls_service_decline(string $token, string $roomId, string $peerRaw): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    cache_del("incoming_call:" . $me);
+    $peer = str_replace("@", "", trim($peerRaw));
+    if ($peer !== "") {
+        cache_del("incoming_call:" . $peer);
+    }
+    $out = json_ok(["room_id" => $roomId, "by" => $me, "declined" => "true"]);
+    ws_broadcast("{\"event\":\"call.declined\",\"data\":" . $out . "}");
+    return $out;
+}

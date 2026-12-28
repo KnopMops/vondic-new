@@ -235,30 +235,53 @@ inline void ws_start(int64_t port) {
                     ws_broadcast("{\"event\":\"presence.update\",\"username\":\"" + ws_user + "\",\"online\":true}");
                 }
 
-                // Keep connection alive & relay client text frames (WebRTC signaling / typing)
-                uint8_t fbuf[4096];
+                // Buffered RFC 6455 frame reader (supports large WebRTC SDP offers/answers up to 64KB!)
+                std::vector<uint8_t> rbuf;
+                rbuf.reserve(16384);
+                uint8_t tmp[8192];
                 while (true) {
-                    int rn = recv(client_fd, reinterpret_cast<char*>(fbuf), sizeof(fbuf), 0);
+                    int rn = recv(client_fd, reinterpret_cast<char*>(tmp), sizeof(tmp), 0);
                     if (rn <= 0) break;
-                    uint8_t opcode = fbuf[0] & 0x0F;
-                    if (opcode == 0x8) break;  // Close frame
-                    if (opcode == 0x1 && rn >= 6) {
-                        bool masked = (fbuf[1] & 0x80) != 0;
-                        size_t plen = fbuf[1] & 0x7F;
+                    rbuf.insert(rbuf.end(), tmp, tmp + rn);
+
+                    while (rbuf.size() >= 2) {
+                        uint8_t opcode = rbuf[0] & 0x0F;
+                        bool masked = (rbuf[1] & 0x80) != 0;
+                        uint64_t plen = rbuf[1] & 0x7F;
                         size_t offset = 2;
-                        if (plen == 126 && rn >= 8) {
-                            plen = (size_t(fbuf[2]) << 8) | fbuf[3];
+                        if (plen == 126) {
+                            if (rbuf.size() < 4) break;
+                            plen = (uint64_t(rbuf[2]) << 8) | rbuf[3];
                             offset = 4;
+                        } else if (plen == 127) {
+                            if (rbuf.size() < 10) break;
+                            plen = 0;
+                            for (int b = 0; b < 8; ++b) plen = (plen << 8) | rbuf[2 + b];
+                            offset = 10;
                         }
-                        if (masked && offset + 4 + plen <= static_cast<size_t>(rn)) {
-                            std::string msg(plen, '\0');
-                            for (size_t i = 0; i < plen; ++i) {
-                                msg[i] = static_cast<char>(fbuf[offset + 4 + i] ^ fbuf[offset + (i % 4)]);
+                        if (plen > 65536) { rbuf.clear(); break; }
+                        size_t total_need = offset + (masked ? 4 : 0) + static_cast<size_t>(plen);
+                        if (rbuf.size() < total_need) break;
+
+                        if (opcode == 0x8) {
+                            rbuf.clear();
+                            goto ws_closed;
+                        }
+                        if (opcode == 0x9) {
+                            // Pong reply
+                            std::vector<uint8_t> pong = {0x8A, 0x00};
+                            send(client_fd, reinterpret_cast<const char*>(pong.data()), 2, 0);
+                        } else if (opcode == 0x1 && masked) {
+                            std::string msg(static_cast<size_t>(plen), '\0');
+                            for (size_t i = 0; i < static_cast<size_t>(plen); ++i) {
+                                msg[i] = static_cast<char>(rbuf[offset + 4 + i] ^ rbuf[offset + (i % 4)]);
                             }
                             ws_broadcast(msg);
                         }
+                        rbuf.erase(rbuf.begin(), rbuf.begin() + total_need);
                     }
                 }
+                ws_closed:;
 
                 bool went_offline = false;
                 int64_t offline_ts = 0;

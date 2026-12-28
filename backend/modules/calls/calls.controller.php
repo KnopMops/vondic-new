@@ -17,3 +17,21 @@ function calls_controller_leave(Request $req): string {
 function calls_controller_list(Request $req): string {
     return calls_service_list();
 }
+
+function calls_controller_invite(Request $req): string {
+    return calls_service_invite(
+        $req->param("token"),
+        $req->param("peer_username"),
+        trim($req->param("room_id")),
+        trim($req->param("title")),
+        $req->param("with_video")
+    );
+}
+
+function calls_controller_incoming(Request $req): string {
+    return calls_service_incoming($req->query("token"));
+}
+
+function calls_controller_decline(Request $req): string {
+    return calls_service_decline($req->param("token"), trim($req->param("room_id")), $req->param("peer_username"));
+}

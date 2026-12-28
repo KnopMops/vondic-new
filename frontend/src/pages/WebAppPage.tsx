@@ -33,6 +33,7 @@ import {
   Pencil,
   Trash2,
   Copy,
+  Wifi,
 } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
 import { VondicLogo } from '../components/VondicLogo';
@@ -43,7 +44,7 @@ import {
   removeAccount,
   MAX_ACCOUNTS,
 } from '../lib/accounts';
-import { VondicRtcSession } from '../lib/webrtc';
+import { VondicRtcSession, RtcConnectionStats } from '../lib/webrtc';
 import { API_BASE, WS_URL, resolveMediaUrl } from '../lib/config';
 
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
@@ -193,7 +194,17 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
 
   const [selectedChannel, setSelectedChannel] = useState<ChannelItem | null>(null);
   const [activeCall, setActiveCall] = useState<CallItem | null>(null);
-  const [incomingCall, setIncomingCall] = useState<{ room: CallItem; from: string } | null>(null);
+  const [incomingCall, setIncomingCall] = useState<{ room: CallItem; from: string; withVideo?: boolean } | null>(null);
+  const [showConnInfo, setShowConnInfo] = useState(true);
+  const [rtcStats, setRtcStats] = useState<RtcConnectionStats>({
+    iceState: 'new',
+    connState: 'connecting',
+    rttMs: null,
+    candidateType: '—',
+    audioKbps: 0,
+    videoKbps: 0,
+    packetsLost: 0,
+  });
 
   // Media upload & voice recording state
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -208,7 +219,6 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   const [micMuted, setMicMuted] = useState(false);
   const [camOff, setCamOff] = useState(true);
   const [screenSharing, setScreenSharing] = useState(false);
-  const [iceState, setIceState] = useState('STUN готов');
   const rtcRef = useRef<VondicRtcSession | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
@@ -216,7 +226,8 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   const screenVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
-  const [hasRemoteStream, setHasRemoteStream] = useState(false);
+  const remoteStreamRef = useRef<MediaStream | null>(null);
+  const [hasRemoteVideo, setHasRemoteVideo] = useState(false);
 
   const [messages, setMessages] = useState<MessageItem[]>([]);
   const [channelPosts, setChannelPosts] = useState<{ id: string; author: string; text: string }[]>([]);
@@ -266,7 +277,21 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
         if (d && d.last_seen) setLastSeenMap(d.last_seen);
       })
       .catch(() => {});
-  }, [active?.token]);
+
+    // Restore any active incoming call even after page reload!
+    fetch(`${API_BASE}/api/calls/incoming?token=${encodeURIComponent(active.token)}`)
+      .then((r) => r.json())
+      .then((d) => {
+        if (d && d.room_id && d.from && d.from !== active.username) {
+          setIncomingCall({
+            room: { id: d.room_id, title: d.title || d.from, codec: 'opus-48khz-hd', participants: '1' },
+            from: d.from,
+            withVideo: d.with_video === 'true',
+          });
+        }
+      })
+      .catch(() => {});
+  }, [active?.token, active?.username]);
 
   // Global search
   useEffect(() => {
@@ -347,11 +372,18 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             prev.some((c) => c.id === parsed.data.id) ? prev : [parsed.data, ...prev]
           );
         }
-        if (parsed.event === 'call.invite' && parsed.room && parsed.from !== active.username) {
-          const targetMembers: string = parsed.members || '';
-          if (!targetMembers || targetMembers.includes(`,${active.username},`)) {
-            setIncomingCall({ room: parsed.room, from: parsed.from });
-            toast.info(`Входящий звонок от @${parsed.from}`);
+        if (parsed.event === 'call.invite' && parsed.data && parsed.data.to === active.username) {
+          const d = parsed.data;
+          setIncomingCall({
+            room: { id: d.room_id, title: d.title || d.from, codec: 'opus-48khz-hd', participants: '1' },
+            from: d.from,
+            withVideo: d.with_video === 'true',
+          });
+        }
+        if (parsed.event === 'call.declined' && parsed.data) {
+          setIncomingCall((cur) => (cur?.room.id === parsed.data.room_id ? null : cur));
+          if (parsed.data.by !== active.username) {
+            toast.info(`@${parsed.data.by} отклонил(а) звонок`);
           }
         }
         if (parsed.event?.startsWith('webrtc.') && rtcRef.current) {
@@ -481,8 +513,17 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     screenStreamRef.current = null;
     setCamOff(true);
     setScreenSharing(false);
-    setHasRemoteStream(false);
-    setIceState('отключён');
+    setHasRemoteVideo(false);
+    remoteStreamRef.current = null;
+    setRtcStats({
+      iceState: 'closed',
+      connState: 'closed',
+      rttMs: null,
+      candidateType: '—',
+      audioKbps: 0,
+      videoKbps: 0,
+      packetsLost: 0,
+    });
   }
 
   // Ensure <video> refs reliably attach streams once rendered
@@ -498,36 +539,61 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     }
   }, [screenSharing, activeCall]);
 
+  useEffect(() => {
+    if (hasRemoteVideo && remoteVideoRef.current && remoteStreamRef.current) {
+      remoteVideoRef.current.srcObject = remoteStreamRef.current;
+    }
+  }, [hasRemoteVideo, activeCall]);
+
   async function handleJoinCall(room: CallItem, opts?: { withVideo?: boolean; withScreen?: boolean }) {
     if (!active) return;
     setIncomingCall(null);
+    // Clear pending incoming invite on server
+    fetch(`${API_BASE}/api/calls/decline`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: active.token, room_id: room.id, peer_username: '' }),
+    }).catch(() => {});
+
     await fetch(`${API_BASE}/api/calls/join`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ token: active.token, room_id: room.id }),
     });
     setActiveCall(room);
+
     const rtc = new VondicRtcSession(
       room.id,
       active.username,
       wsRef.current,
-      (st) => setIceState(st),
-      (remoteStream) => {
-        setHasRemoteStream(true);
-        setTimeout(() => {
-          if (remoteAudioRef.current) remoteAudioRef.current.srcObject = remoteStream;
-          if (remoteVideoRef.current) remoteVideoRef.current.srcObject = remoteStream;
-        }, 50);
+      (st) => setRtcStats(st),
+      (remoteStream, hasVid) => {
+        remoteStreamRef.current = remoteStream;
+        setHasRemoteVideo(hasVid);
+        if (remoteAudioRef.current) {
+          remoteAudioRef.current.srcObject = remoteStream;
+          remoteAudioRef.current.play().catch(() => {});
+        }
+        if (hasVid && remoteVideoRef.current) {
+          remoteVideoRef.current.srcObject = remoteStream;
+        }
       }
     );
     rtcRef.current = rtc;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: true,
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
         video: Boolean(opts?.withVideo),
       });
       localStreamRef.current = stream;
-      rtc.addStream(stream);
+      const aTrack = stream.getAudioTracks()[0] || null;
+      const vTrack = stream.getVideoTracks()[0] || null;
+      await rtc.setAudioTrack(aTrack);
+      if (vTrack) await rtc.setVideoTrack(vTrack);
       setMicMuted(false);
       setCamOff(!opts?.withVideo);
     } catch {
@@ -535,15 +601,18 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       setMicMuted(true);
       setCamOff(true);
     }
-    if (opts?.withScreen) {
+    if (opts?.withScreen && navigator.mediaDevices?.getDisplayMedia) {
       try {
         const s = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
         screenStreamRef.current = s;
         setScreenSharing(true);
         const vt = s.getVideoTracks()[0];
         if (vt) {
-          vt.onended = () => setScreenSharing(false);
-          await rtc.replaceOrAddTrack(vt, s);
+          vt.onended = () => {
+            setScreenSharing(false);
+            rtc.setVideoTrack(null);
+          };
+          await rtc.setVideoTrack(vt);
         }
       } catch {
         // cancelled
@@ -552,8 +621,23 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     rtc.sendJoin();
   }
 
+  async function handleDeclineIncoming() {
+    if (!active || !incomingCall) return;
+    await fetch(`${API_BASE}/api/calls/decline`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        token: active.token,
+        room_id: incomingCall.room.id,
+        peer_username: incomingCall.from,
+      }),
+    }).catch(() => {});
+    setIncomingCall(null);
+  }
+
   async function handleStartChatCall(opts?: { withVideo?: boolean; withScreen?: boolean }) {
     if (!active || !selectedChat) return;
+    const peer = getDmPeer(selectedChat, active.username) || '';
     const roomTitle = getChatDisplayTitle(selectedChat, active.username);
     const room: CallItem = {
       id: `call_${selectedChat.id}`,
@@ -561,15 +645,18 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       codec: 'opus-48khz-hd',
       participants: '1',
     };
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(
-        JSON.stringify({
-          event: 'call.invite',
-          from: active.username,
-          members: selectedChat.members || '',
-          room,
-        })
-      );
+    if (peer) {
+      await fetch(`${API_BASE}/api/calls/invite`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          token: active.token,
+          peer_username: peer,
+          room_id: room.id,
+          title: active.username,
+          with_video: opts?.withVideo ? 'true' : 'false',
+        }),
+      }).catch(() => {});
     }
     await handleJoinCall(room, opts);
   }
@@ -577,9 +664,12 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   async function handleToggleMic() {
     if (!localStreamRef.current) {
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          video: false,
+        });
         localStreamRef.current = stream;
-        rtcRef.current?.addStream(stream);
+        await rtcRef.current?.setAudioTrack(stream.getAudioTracks()[0] || null);
         setMicMuted(false);
         return;
       } catch {
@@ -606,18 +696,20 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
           });
           if (vTrack) localStreamRef.current.addTrack(vTrack);
         }
-        if (vTrack && rtcRef.current && localStreamRef.current) {
-          await rtcRef.current.replaceOrAddTrack(vTrack, localStreamRef.current);
+        if (vTrack && rtcRef.current) {
+          await rtcRef.current.setVideoTrack(vTrack);
         }
+        setScreenSharing(false);
         setCamOff(false);
       } catch {
-        toast.error('Нет доступа к веб-камере (проверьте HTTPS / разрешения)');
+        toast.error('Нет доступа к веб-камере');
       }
     } else {
       localStreamRef.current?.getVideoTracks().forEach((t) => {
         t.stop();
         localStreamRef.current?.removeTrack(t);
       });
+      await rtcRef.current?.setVideoTrack(null);
       setCamOff(true);
     }
   }
@@ -626,23 +718,26 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     if (screenSharing) {
       screenStreamRef.current?.getTracks().forEach((t) => t.stop());
       screenStreamRef.current = null;
+      await rtcRef.current?.setVideoTrack(null);
       setScreenSharing(false);
       return;
     }
     if (!navigator.mediaDevices?.getDisplayMedia) {
-      toast.error('Демонстрация экрана не поддерживается в этом браузере');
+      toast.error('Демонстрация экрана не поддерживается на этом устройстве');
       return;
     }
     try {
       const s = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
       screenStreamRef.current = s;
+      setCamOff(true);
       setScreenSharing(true);
       const vt = s.getVideoTracks()[0];
       if (vt) {
-        vt.onended = () => setScreenSharing(false);
-        if (rtcRef.current) {
-          await rtcRef.current.replaceOrAddTrack(vt, s);
-        }
+        vt.onended = () => {
+          setScreenSharing(false);
+          rtcRef.current?.setVideoTrack(null);
+        };
+        await rtcRef.current?.setVideoTrack(vt);
       }
     } catch {
       // cancelled
@@ -1335,33 +1430,9 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
 
       {/* 3. Main Content Area (strict min-h-0 flex-1 so chat never overflows screen!) */}
       <main className={`${hasDetailOpen ? 'flex' : 'hidden md:flex'} min-h-0 min-w-0 flex-1 flex-col`}>
-        {incomingCall && !activeCall && (
-          <div className="flex shrink-0 items-center justify-between border-b border-[#4BB34B]/30 bg-[#4BB34B]/15 px-4 py-2.5 text-xs">
-            <div className="flex items-center gap-2 font-medium text-white">
-              <Phone className="h-4 w-4 animate-pulse text-[#4BB34B]" />
-              <span>Входящий звонок от @{incomingCall.from} ({incomingCall.room.title})</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => handleJoinCall(incomingCall.room)}
-                className="btn-tactile rounded-lg bg-[#4BB34B] px-3 py-1.5 font-semibold text-white hover:bg-[#52C452]"
-              >
-                Принять
-              </button>
-              <button
-                type="button"
-                onClick={() => setIncomingCall(null)}
-                className="btn-tactile rounded-lg bg-red-500/80 px-3 py-1.5 font-medium text-white hover:bg-red-500"
-              >
-                Отклонить
-              </button>
-            </div>
-          </div>
-        )}
         {activeCall ? (
           <div className="flex min-h-0 flex-1 flex-col justify-between p-6">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 <button type="button" onClick={() => setActiveCall(null)} className="rounded-lg p-1.5 md:hidden">
                   <ArrowLeft className="h-5 w-5" />
@@ -1369,17 +1440,57 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 <div>
                   <h3 className="text-base font-bold">{activeCall.title}</h3>
                   <div className="flex items-center gap-1.5 text-xs text-[#4BB34B]">
-                    <span className="h-2 w-2 rounded-full bg-[#4BB34B]" />
-                    <span>HD · 48 kHz Opus · WebRTC ({iceState})</span>
+                    <span className={`h-2 w-2 rounded-full ${rtcStats.iceState === 'connected' || rtcStats.iceState === 'completed' ? 'bg-[#4BB34B]' : 'bg-amber-400 animate-pulse'}`} />
+                    <span>
+                      {rtcStats.iceState === 'connected' || rtcStats.iceState === 'completed'
+                        ? `Соединение установлено · ${rtcStats.rttMs ?? '—'} мс`
+                        : `Подключение (${rtcStats.iceState})...`}
+                    </span>
                   </div>
                 </div>
               </div>
+
+              <button
+                type="button"
+                onClick={() => setShowConnInfo((v) => !v)}
+                className={`btn-tactile inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-medium ${bgSurface}`}
+              >
+                <Wifi className={`h-3.5 w-3.5 ${rtcStats.iceState === 'connected' || rtcStats.iceState === 'completed' ? 'text-[#4BB34B]' : 'text-amber-400'}`} />
+                <span>Инфо о соединении</span>
+              </button>
             </div>
 
+            {showConnInfo && (
+              <div className={`mt-3 grid grid-cols-2 gap-2 rounded-2xl border p-3 text-xs sm:grid-cols-5 ${bgSurface}`}>
+                <div>
+                  <div className={`text-[10px] ${muted}`}>ICE / DTLS</div>
+                  <div className="font-semibold">{rtcStats.iceState}</div>
+                </div>
+                <div>
+                  <div className={`text-[10px] ${muted}`}>Маршрут</div>
+                  <div className="font-semibold">{rtcStats.candidateType}</div>
+                </div>
+                <div>
+                  <div className={`text-[10px] ${muted}`}>Пинг (RTT)</div>
+                  <div className="font-semibold text-[#4BB34B]">{rtcStats.rttMs !== null ? `${rtcStats.rttMs} мс` : '—'}</div>
+                </div>
+                <div>
+                  <div className={`text-[10px] ${muted}`}>Битрейт (Аудио / Видео)</div>
+                  <div className="font-semibold">{rtcStats.audioKbps} / {rtcStats.videoKbps} kbps</div>
+                </div>
+                <div>
+                  <div className={`text-[10px] ${muted}`}>Потери пакетов</div>
+                  <div className="font-semibold">{rtcStats.packetsLost}</div>
+                </div>
+              </div>
+            )}
+
             <div className="my-auto mx-auto grid w-full max-w-3xl gap-4 md:grid-cols-2">
-              <div className={`relative flex min-h-[220px] flex-col items-center justify-center overflow-hidden rounded-2xl border p-6 ${bgSurface}`}>
-                {!camOff ? (
-                  <video ref={localVideoRef} autoPlay muted playsInline className="h-full w-full rounded-xl object-cover" />
+              <div className={`relative flex min-h-[240px] flex-col items-center justify-center overflow-hidden rounded-2xl border p-4 ${bgSurface}`}>
+                {screenSharing ? (
+                  <video ref={screenVideoRef} autoPlay muted playsInline className="max-h-72 w-full rounded-xl object-contain" />
+                ) : !camOff ? (
+                  <video ref={localVideoRef} autoPlay muted playsInline className="max-h-72 w-full rounded-xl object-cover" />
                 ) : (
                   <>
                     <div className="flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-br from-[#0077FF] to-[#7C3AED] text-xl font-bold text-white ring-4 ring-[#4BB34B]/40">
@@ -1391,16 +1502,19 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 )}
               </div>
 
-              <div className={`relative flex min-h-[220px] flex-col items-center justify-center overflow-hidden rounded-2xl border p-6 ${bgSurface}`}>
+              <div className={`relative flex min-h-[240px] flex-col items-center justify-center overflow-hidden rounded-2xl border p-4 ${bgSurface}`}>
+                {/* Dedicated audio element (video element below is strictly muted to prevent echo!) */}
                 <audio ref={remoteAudioRef} autoPlay />
-                {screenSharing ? (
-                  <video ref={screenVideoRef} autoPlay muted playsInline className="h-full w-full rounded-xl object-contain" />
-                ) : hasRemoteStream ? (
-                  <video ref={remoteVideoRef} autoPlay playsInline className="h-full w-full rounded-xl object-cover" />
+                {hasRemoteVideo ? (
+                  <video ref={remoteVideoRef} autoPlay muted playsInline className="max-h-72 w-full rounded-xl object-contain bg-black" />
                 ) : (
                   <>
-                    <Headphones className={`h-8 w-8 ${muted}`} />
-                    <div className={`mt-2 text-xs ${muted}`}>Ожидание собеседника по WebRTC...</div>
+                    <Headphones className={`h-8 w-8 ${rtcStats.iceState === 'connected' ? 'text-[#4BB34B]' : muted}`} />
+                    <div className={`mt-2 text-xs ${muted}`}>
+                      {rtcStats.iceState === 'connected' || rtcStats.iceState === 'completed'
+                        ? 'Собеседник на связи (аудио)'
+                        : 'Ожидание собеседника...'}
+                    </div>
                   </>
                 )}
               </div>
@@ -1731,6 +1845,39 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
           </div>
         )}
       </main>
+
+      {/* Persistent Incoming Call Modal (survives page reload!) */}
+      {incomingCall && !activeCall && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+          <div className={`w-full max-w-sm rounded-3xl border p-7 text-center shadow-2xl ${bgSurface}`}>
+            <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-gradient-to-br from-[#0077FF] to-[#4BB34B] text-2xl font-bold text-white ring-8 ring-[#4BB34B]/20 animate-pulse">
+              {incomingCall.from[0]?.toUpperCase()}
+            </div>
+            <h3 className="mt-4 text-lg font-bold">@{incomingCall.from}</h3>
+            <p className={`mt-1 text-xs ${muted}`}>
+              {incomingCall.withVideo ? 'Входящий видеозвонок Vondic HD...' : 'Входящий голосовой звонок Vondic HD...'}
+            </p>
+            <div className="mt-7 grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={handleDeclineIncoming}
+                className="btn-tactile flex items-center justify-center gap-2 rounded-2xl bg-red-500 py-3 text-sm font-semibold text-white hover:bg-red-600"
+              >
+                <PhoneOff className="h-4 w-4" />
+                <span>Отклонить</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleJoinCall(incomingCall.room, { withVideo: incomingCall.withVideo })}
+                className="btn-tactile flex items-center justify-center gap-2 rounded-2xl bg-[#4BB34B] py-3 text-sm font-semibold text-white hover:bg-[#52C452]"
+              >
+                <Phone className="h-4 w-4" />
+                <span>Принять</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {createModal && (
         <div
