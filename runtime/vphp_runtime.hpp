@@ -21,7 +21,17 @@
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <windows.h>
 #pragma comment(lib, "ws2_32.lib")
+namespace vphp {
+struct Utf8ConsoleInit {
+    Utf8ConsoleInit() {
+        SetConsoleOutputCP(CP_UTF8);
+        SetConsoleCP(CP_UTF8);
+    }
+};
+inline Utf8ConsoleInit _vphp_utf8_console_init;
+}
 #else
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -167,46 +177,46 @@ inline int64_t env_int(const std::string& key) {
     try { return std::stoll(v); } catch (...) { return 0; }
 }
 
-// Email dispatcher (logs locally for dev + supports SMTP_HOST from .env)
+// Email dispatcher (supports real SSL/TLS SMTP like smtp.mail.ru:465 via system curl)
 inline bool mail_send(const std::string& to, const std::string& subject, const std::string& body) {
     std::cout << "[vphp-mail] -> " << to << " | " << subject << " | " << body << "\n" << std::flush;
     std::string smtp_host = env_get("SMTP_HOST");
-    if (smtp_host.empty()) {
+    std::string smtp_user = env_get("SMTP_USER");
+    std::string smtp_pass = env_get("SMTP_PASS");
+    if (smtp_host.empty() || smtp_user.empty() || smtp_pass.empty()) {
         return true;
     }
     int64_t smtp_port = env_int("SMTP_PORT");
-    if (smtp_port == 0) smtp_port = 25;
-#ifdef _WIN32
-    SOCKET fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (fd == INVALID_SOCKET) return false;
-#else
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) return false;
-#endif
-    sockaddr_in addr{};
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons(static_cast<uint16_t>(smtp_port));
-    inet_pton(AF_INET, smtp_host.c_str(), &addr.sin_addr);
-    if (connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0) {
-        std::string from = env_get("SMTP_FROM");
-        if (from.empty()) from = "noreply@vondic.app";
-        std::string msg =
-            "EHLO vondic.local\r\n"
-            "MAIL FROM:<" + from + ">\r\n"
-            "RCPT TO:<" + to + ">\r\n"
-            "DATA\r\n"
-            "From: Vondic <" + from + ">\r\n"
-            "To: <" + to + ">\r\n"
-            "Subject: " + subject + "\r\n\r\n" +
-            body + "\r\n.\r\nQUIT\r\n";
-        send(fd, msg.data(), static_cast<int>(msg.size()), 0);
+    if (smtp_port == 0) smtp_port = 465;
+    std::string from = env_get("SMTP_FROM");
+    if (from.empty()) from = smtp_user;
+    std::string proto = (smtp_port == 465 || env_get("SMTP_SECURE") == "ssl") ? "smtps" : "smtp";
+
+    std::string tmp_path = "vphp_mail_" + std::to_string(now_ms()) + ".eml";
+    {
+        std::ofstream f(tmp_path, std::ios::binary);
+        f << "From: Vondic <" << from << ">\r\n"
+          << "To: <" << to << ">\r\n"
+          << "Subject: " << subject << "\r\n"
+          << "MIME-Version: 1.0\r\n"
+          << "Content-Type: text/plain; charset=UTF-8\r\n\r\n"
+          << body << "\r\n";
     }
-#ifdef _WIN32
-    closesocket(fd);
-#else
-    close(fd);
-#endif
-    return true;
+
+    std::string cmd =
+        "curl -s --ssl-reqd --url \"" + proto + "://" + smtp_host + ":" + std::to_string(smtp_port) + "\" "
+        "--mail-from \"" + from + "\" "
+        "--mail-rcpt \"" + to + "\" "
+        "--user \"" + smtp_user + ":" + smtp_pass + "\" "
+        "--upload-file \"" + tmp_path + "\"";
+    int rc = std::system(cmd.c_str());
+    std::remove(tmp_path.c_str());
+    if (rc == 0) {
+        std::cout << "[vphp-mail] Письмо успешно доставлено на " << to << "\n" << std::flush;
+        return true;
+    }
+    std::cerr << "[vphp-mail] Ошибка SMTP (код " << rc << ") — проверьте SMTP_USER / SMTP_PASS в .env\n" << std::flush;
+    return false;
 }
 
 inline std::string gen_code_6() {

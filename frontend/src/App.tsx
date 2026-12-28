@@ -7,12 +7,12 @@ import {
   Headphones,
   MessageSquare,
   ShieldCheck,
-  ArrowRight,
-  Check,
+  ArrowUpRight,
   ChevronDown,
   LogOut,
   Plus,
 } from 'lucide-react';
+import { Toaster, toast } from 'sonner';
 import { VondicLogo } from './components/VondicLogo';
 import { LoginPage } from './pages/LoginPage';
 import { RegisterPage } from './pages/RegisterPage';
@@ -43,26 +43,26 @@ export default function App() {
     window.scrollTo(0, 0);
   }
 
-  if (pathname === '/login') {
-    return <LoginPage onNavigate={navigate} />;
+  function handleDownload(platform: string) {
+    toast.info(`Сборка Vondic для ${platform} готовится к релизу`, {
+      description: 'Пока можно пользоваться Web-версией прямо в браузере.',
+    });
   }
-  if (pathname === '/register') {
-    return <RegisterPage onNavigate={navigate} />;
-  }
-  if (pathname === '/oauth/authorize') {
-    return <OAuthAuthorizePage onNavigate={navigate} />;
-  }
-  if (pathname === '/setup') {
-    return <SetupPage onNavigate={navigate} />;
-  }
+
+  if (pathname === '/login') return <LoginPage onNavigate={navigate} />;
+  if (pathname === '/register') return <RegisterPage onNavigate={navigate} />;
+  if (pathname === '/oauth/authorize') return <OAuthAuthorizePage onNavigate={navigate} />;
+  if (pathname === '/setup') return <SetupPage onNavigate={navigate} />;
 
   const accounts = getAccounts();
   const activeAccount = getActiveAccount();
 
   return (
-    <div className="min-h-screen bg-[#141414] text-[#F2F3F5]">
-      {/* Sticky Top Navbar */}
-      <header className="sticky top-0 z-40 border-b border-white/[0.07] bg-[#141414]/85 backdrop-blur-md">
+    <div className="min-h-screen bg-[#0A0C10] text-[#F3F5F8]">
+      <Toaster theme="dark" position="bottom-right" />
+
+      {/* Minimal Floating Header */}
+      <header className="sticky top-0 z-40 border-b border-white/[0.06] bg-[#0A0C10]/80 backdrop-blur-md">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-5">
           <a
             href="/"
@@ -73,34 +73,25 @@ export default function App() {
             className="flex items-center gap-2.5"
           >
             <VondicLogo size={32} />
-            <span className="text-lg font-semibold tracking-tight text-white">Vondic</span>
+            <span className="text-base font-semibold tracking-tight text-white">Vondic</span>
           </a>
 
-          <nav className="hidden items-center gap-7 text-sm text-[#8E9299] md:flex">
-            <a href="#features" className="transition-colors hover:text-white">
-              Возможности
-            </a>
-            <a href="#download" className="transition-colors hover:text-white">
-              Скачать
-            </a>
-          </nav>
-
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
             {activeAccount ? (
               <div className="relative">
                 <button
                   type="button"
                   onClick={() => setMenuOpen((v) => !v)}
-                  className="btn-tactile inline-flex items-center gap-2 rounded-xl border border-white/[0.08] bg-[#1E1F22] px-3 py-1.5 text-xs font-medium text-white hover:bg-white/[0.08]"
+                  className="btn-tactile inline-flex items-center gap-2 rounded-xl border border-white/[0.08] bg-[#13161D] px-3 py-1.5 text-xs font-medium text-white hover:bg-white/[0.08]"
                 >
-                  <span className="h-2 w-2 rounded-full bg-[#4BB34B]" />
+                  <span className="h-2 w-2 rounded-full bg-[#34D399]" />
                   <span>@{activeAccount.username}</span>
-                  <ChevronDown className="h-3.5 w-3.5 text-[#8E9299]" />
+                  <ChevronDown className="h-3.5 w-3.5 text-[#8A94A6]" />
                 </button>
 
                 {menuOpen && (
-                  <div className="absolute right-0 mt-2 w-56 rounded-2xl border border-white/[0.08] bg-[#1E1F22] p-2 shadow-2xl">
-                    <div className="px-2.5 py-1.5 text-[11px] font-medium text-[#8E9299]">
+                  <div className="absolute right-0 mt-2 w-56 rounded-2xl border border-white/[0.08] bg-[#13161D] p-2 shadow-2xl">
+                    <div className="px-2.5 py-1.5 text-[11px] font-medium text-[#8A94A6]">
                       Аккаунты ({accounts.length}/{MAX_ACCOUNTS})
                     </div>
                     {accounts.map((acc) => (
@@ -119,7 +110,7 @@ export default function App() {
                         >
                           <span
                             className={`h-2 w-2 rounded-full ${
-                              acc.username === activeAccount.username ? 'bg-[#4BB34B]' : 'bg-white/20'
+                              acc.username === activeAccount.username ? 'bg-[#34D399]' : 'bg-white/20'
                             }`}
                           />
                           <span>@{acc.username}</span>
@@ -131,7 +122,7 @@ export default function App() {
                             removeAccount(acc.username);
                             setTick((t) => t + 1);
                           }}
-                          className="rounded-lg p-1 text-[#8E9299] hover:text-red-400"
+                          className="rounded-lg p-1 text-[#8A94A6] hover:text-red-400"
                         >
                           <LogOut className="h-3.5 w-3.5" />
                         </button>
@@ -144,7 +135,7 @@ export default function App() {
                           setMenuOpen(false);
                           navigate('/login');
                         }}
-                        className="mt-1 flex w-full items-center gap-2 rounded-xl border-t border-white/[0.06] px-2.5 py-2 text-xs font-medium text-[#3390EC] hover:bg-white/[0.05]"
+                        className="mt-1 flex w-full items-center gap-2 rounded-xl border-t border-white/[0.06] px-2.5 py-2 text-xs font-medium text-[#4F9EFF] hover:bg-white/[0.05]"
                       >
                         <Plus className="h-3.5 w-3.5" />
                         <span>Добавить аккаунт</span>
@@ -158,14 +149,14 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => navigate('/login')}
-                  className="btn-tactile rounded-xl px-3.5 py-2 text-sm font-medium text-[#B5BAC1] hover:bg-white/[0.06] hover:text-white"
+                  className="btn-tactile rounded-xl px-3.5 py-2 text-sm font-medium text-[#A3ACBC] hover:text-white"
                 >
                   Войти
                 </button>
                 <button
                   type="button"
                   onClick={() => navigate('/register')}
-                  className="btn-tactile hidden rounded-xl border border-white/[0.1] bg-[#1E1F22] px-3.5 py-2 text-sm font-medium text-white hover:bg-white/[0.08] sm:inline-flex"
+                  className="btn-tactile hidden rounded-xl border border-white/[0.09] bg-[#13161D] px-3.5 py-2 text-sm font-medium text-white hover:bg-white/[0.07] sm:inline-flex"
                 >
                   Регистрация
                 </button>
@@ -174,204 +165,155 @@ export default function App() {
             <button
               type="button"
               onClick={() => navigate('/login')}
-              className="btn-tactile inline-flex items-center gap-1.5 rounded-xl bg-[#2D81E0] px-4 py-2 text-sm font-medium text-white hover:bg-[#3390EC]"
+              className="btn-tactile inline-flex items-center gap-1.5 rounded-xl bg-[#2D81E0] px-4 py-2 text-sm font-medium text-white hover:bg-[#3A8EEB]"
             >
               <Globe className="h-4 w-4" />
-              <span>Web-версия</span>
+              <span>Открыть Web</span>
             </button>
           </div>
         </div>
       </header>
 
-      <main>
-        {/* Clean Hero Section (no demo preview) */}
-        <section className="relative overflow-hidden py-24 md:py-32">
-          <div className="pointer-events-none absolute inset-x-0 top-0 h-[420px] bg-[radial-gradient(ellipse_at_top,rgba(45,129,224,0.16),transparent_70%)]" />
+      <main className="bg-editorial-grid">
+        {/* Asymmetric Editorial Hero */}
+        <section className="relative mx-auto max-w-6xl px-5 pt-20 pb-16 md:pt-28 md:pb-24">
+          <div className="pointer-events-none absolute -top-20 left-1/2 h-[360px] w-[680px] -translate-x-1/2 rounded-full bg-[#2D81E0]/12 blur-[110px]" />
 
-          <div className="relative mx-auto max-w-4xl px-5 text-center">
-            <div className="mb-7 flex justify-center">
-              <VondicLogo size={64} />
-            </div>
-
-            <h1 className="mx-auto max-w-3xl text-4xl font-bold tracking-tight text-white sm:text-5xl md:text-6xl md:leading-[1.08]">
-              Быстрый мессенджер для чатов, каналов и звонков
-            </h1>
-
-            <p className="mx-auto mt-5 max-w-2xl text-base leading-relaxed text-[#8E9299] sm:text-lg">
-              Личные и групповые переписки, тематические каналы с комментариями и чистый звук в
-              голосовых комнатах — всё в одном лёгком приложении.
-            </p>
-
-            <div className="mt-9 flex flex-wrap items-center justify-center gap-3">
-              <button
-                type="button"
-                onClick={() => navigate('/login')}
-                className="btn-tactile inline-flex items-center gap-2 rounded-xl bg-[#2D81E0] px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-[#2D81E0]/20 hover:bg-[#3390EC]"
-              >
-                <Globe className="h-4 w-4" />
-                <span>Открыть Web-версию</span>
-                <ArrowRight className="h-4 w-4" />
-              </button>
-
-              <a
-                href="#download"
-                className="btn-tactile inline-flex items-center gap-2 rounded-xl border border-white/[0.1] bg-[#1E1F22] px-6 py-3 text-sm font-semibold text-white hover:bg-white/[0.08]"
-              >
-                <Download className="h-4 w-4" />
-                <span>Скачать приложение</span>
-              </a>
-            </div>
-
-            <div className="mt-6 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs text-[#8E9299]">
-              <a href="#download" className="hover:text-white">Windows</a>
-              <span className="text-white/15">•</span>
-              <a href="#download" className="hover:text-white">macOS</a>
-              <span className="text-white/15">•</span>
-              <a href="#download" className="hover:text-white">Linux</a>
-              <span className="text-white/15">•</span>
-              <a href="#download" className="hover:text-white">iOS</a>
-              <span className="text-white/15">•</span>
-              <a href="#download" className="hover:text-white">Android</a>
-            </div>
-          </div>
-        </section>
-
-        {/* Features */}
-        <section id="features" className="border-t border-white/[0.07] py-20">
-          <div className="mx-auto max-w-6xl px-5">
-            <div className="grid gap-5 md:grid-cols-3">
-              <div className="rounded-2xl border border-white/[0.07] bg-[#1E1F22] p-6">
-                <div className="mb-4 flex h-10 w-10 items-center justify-center rounded-xl bg-[#2D81E0]/15 text-[#3390EC]">
-                  <MessageSquare className="h-5 w-5" />
-                </div>
-                <h3 className="text-base font-semibold text-white">Чаты и каналы</h3>
-                <p className="mt-2 text-sm leading-relaxed text-[#8E9299]">
-                  Удобные папки, быстрый поиск по сообщениям, каналы с комментариями и реакциями в
-                  спокойном, чистом интерфейсе.
-                </p>
+          <div className="relative grid items-end gap-12 lg:grid-cols-[1.25fr_0.75fr]">
+            <div>
+              <div className="stagger-1 mb-6 inline-flex items-center gap-2.5 rounded-full border border-white/[0.08] bg-[#13161D] px-3 py-1 text-xs text-[#A3ACBC]">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#34D399]" />
+                <span>Vondic 1.0 · Web, Desktop и Mobile</span>
               </div>
 
-              <div className="rounded-2xl border border-white/[0.07] bg-[#1E1F22] p-6">
-                <div className="mb-4 flex h-10 w-10 items-center justify-center rounded-xl bg-[#4BB34B]/15 text-[#4BB34B]">
-                  <Headphones className="h-5 w-5" />
-                </div>
-                <h3 className="text-base font-semibold text-white">Кристальные звонки</h3>
-                <p className="mt-2 text-sm leading-relaxed text-[#8E9299]">
-                  Звук 48 kHz, интеллектуальное шумоподавление, плавная демонстрация экрана и
-                  встроенный чат во время созвона.
-                </p>
-              </div>
+              <h1 className="stagger-2 text-4xl font-bold tracking-[-0.03em] text-white sm:text-5xl md:text-6xl md:leading-[1.04]">
+                Общение без шума.
+                <br />
+                <span className="text-[#8A94A6]">Звук без задержек.</span>
+              </h1>
 
-              <div className="rounded-2xl border border-white/[0.07] bg-[#1E1F22] p-6">
-                <div className="mb-4 flex h-10 w-10 items-center justify-center rounded-xl bg-white/[0.07] text-white">
-                  <ShieldCheck className="h-5 w-5" />
-                </div>
-                <h3 className="text-base font-semibold text-white">Скорость и защита</h3>
-                <p className="mt-2 text-sm leading-relaxed text-[#8E9299]">
-                  Мгновенная синхронизация в реальном времени, надёжное шифрование и единый
-                  безопасный вход Vondic ID.
-                </p>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Download Section */}
-        <section id="download" className="border-t border-white/[0.07] py-20">
-          <div className="mx-auto max-w-5xl px-5">
-            <div className="mb-10 text-center">
-              <h2 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">
-                Скачать Vondic
-              </h2>
-              <p className="mt-2 text-sm text-[#8E9299]">
-                Работает на компьютере, смартфоне и прямо в браузере.
+              <p className="stagger-3 mt-6 max-w-xl text-base leading-relaxed text-[#8A94A6] sm:text-lg">
+                Личные и групповые чаты, каналы с комментариями и голосовые комнаты студийного
+                качества — всё в одном быстром приложении.
               </p>
             </div>
 
-            <div className="grid gap-6 md:grid-cols-2">
-              <div className="rounded-2xl border border-white/[0.08] bg-[#1E1F22] p-7">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#2D81E0]/15 text-[#3390EC]">
-                    <Monitor className="h-5 w-5" />
-                  </div>
-                  <div>
-                    <h3 className="text-lg font-semibold text-white">Vondic Desktop</h3>
-                    <p className="text-xs text-[#8E9299]">Нативное приложение для компьютера</p>
-                  </div>
-                </div>
-
-                <ul className="mt-5 space-y-2 text-sm text-[#B5BAC1]">
-                  <li className="flex items-center gap-2">
-                    <Check className="h-4 w-4 text-[#4BB34B]" />
-                    <span>Низкое потребление памяти и мгновенный запуск</span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <Check className="h-4 w-4 text-[#4BB34B]" />
-                    <span>Горячие клавиши и демонстрация экрана в 60 FPS</span>
-                  </li>
-                </ul>
-
-                <div className="mt-6 grid grid-cols-3 gap-2.5">
-                  <a
-                    href="#download-windows"
-                    className="btn-tactile flex items-center justify-center gap-1.5 rounded-xl bg-[#2D81E0] px-3 py-2.5 text-xs font-semibold text-white hover:bg-[#3390EC]"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    Windows
-                  </a>
-                  <a
-                    href="#download-macos"
-                    className="btn-tactile flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.1] bg-[#141414] px-3 py-2.5 text-xs font-medium text-white hover:bg-white/[0.06]"
-                  >
-                    macOS
-                  </a>
-                  <a
-                    href="#download-linux"
-                    className="btn-tactile flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.1] bg-[#141414] px-3 py-2.5 text-xs font-medium text-white hover:bg-white/[0.06]"
-                  >
-                    Linux
-                  </a>
-                </div>
+            {/* Right-side Tactile Quick Launch & Download Dock */}
+            <div className="stagger-3 rounded-2xl border border-white/[0.08] bg-[#13161D]/90 p-5 backdrop-blur-md">
+              <div className="mb-4 flex items-center justify-between">
+                <span className="text-xs font-medium text-[#8A94A6]">Быстрый старт</span>
+                <VondicLogo size={26} />
               </div>
 
-              <div className="rounded-2xl border border-white/[0.08] bg-[#1E1F22] p-7">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#4BB34B]/15 text-[#4BB34B]">
-                    <Smartphone className="h-5 w-5" />
-                  </div>
-                  <div>
-                    <h3 className="text-lg font-semibold text-white">Vondic Mobile</h3>
-                    <p className="text-xs text-[#8E9299]">Приложения для iOS и Android</p>
-                  </div>
-                </div>
+              <button
+                type="button"
+                onClick={() => navigate('/login')}
+                className="btn-tactile flex w-full items-center justify-between rounded-xl bg-[#2D81E0] px-4 py-3 text-sm font-semibold text-white hover:bg-[#3A8EEB]"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Globe className="h-4 w-4" />
+                  Открыть Web-версию
+                </span>
+                <ArrowUpRight className="h-4 w-4" />
+              </button>
 
-                <ul className="mt-5 space-y-2 text-sm text-[#B5BAC1]">
-                  <li className="flex items-center gap-2">
-                    <Check className="h-4 w-4 text-[#4BB34B]" />
-                    <span>Плавные жесты и мгновенные уведомления</span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <Check className="h-4 w-4 text-[#4BB34B]" />
-                    <span>Стабильные HD-звонки в мобильных сетях</span>
-                  </li>
-                </ul>
+              <button
+                type="button"
+                onClick={() => handleDownload('Windows')}
+                className="btn-tactile mt-2.5 flex w-full items-center justify-between rounded-xl border border-white/[0.09] bg-[#0A0C10] px-4 py-3 text-sm font-medium text-white hover:bg-white/[0.05]"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Download className="h-4 w-4 text-[#4F9EFF]" />
+                  Скачать для Windows
+                </span>
+                <span className="text-[11px] text-[#8A94A6]">.exe</span>
+              </button>
 
-                <div className="mt-6 grid grid-cols-2 gap-2.5">
-                  <a
-                    href="#download-ios"
-                    className="btn-tactile flex items-center justify-center gap-1.5 rounded-xl bg-white px-4 py-2.5 text-xs font-semibold text-[#141414] hover:bg-white/90"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    App Store (iOS)
-                  </a>
-                  <a
-                    href="#download-android"
-                    className="btn-tactile flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.1] bg-[#141414] px-4 py-2.5 text-xs font-medium text-white hover:bg-white/[0.06]"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    Android / APK
-                  </a>
+              <div className="mt-4 flex items-center justify-between border-t border-white/[0.06] pt-3 text-xs text-[#8A94A6]">
+                <button type="button" onClick={() => handleDownload('macOS')} className="hover:text-white">macOS</button>
+                <button type="button" onClick={() => handleDownload('Linux')} className="hover:text-white">Linux</button>
+                <button type="button" onClick={() => handleDownload('iOS')} className="hover:text-white">iOS</button>
+                <button type="button" onClick={() => handleDownload('Android')} className="hover:text-white">Android</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Asymmetric Bento Grid */}
+        <section className="mx-auto max-w-6xl px-5 pb-24">
+          <div className="grid gap-4 md:grid-cols-3">
+            {/* Wide Card (2 cols) */}
+            <div className="bento-card flex flex-col justify-between rounded-2xl border border-white/[0.07] bg-[#13161D] p-7 md:col-span-2">
+              <div className="flex items-center gap-2.5 text-xs font-medium text-[#4F9EFF]">
+                <MessageSquare className="h-4 w-4" />
+                <span>Чаты и каналы</span>
+              </div>
+              <div className="mt-8">
+                <h2 className="text-2xl font-semibold tracking-tight text-white">
+                  Спокойная структура вместо хаоса
+                </h2>
+                <p className="mt-2.5 max-w-lg text-sm leading-relaxed text-[#8A94A6]">
+                  Папки для личных и рабочих переписок, каналы с живыми комментариями, мгновенный
+                  поиск и до 5 аккаунтов с переключением в один клик.
+                </p>
+              </div>
+            </div>
+
+            {/* Tall Acoustic Card (1 col) */}
+            <div className="bento-card flex flex-col justify-between rounded-2xl border border-white/[0.07] bg-[#13161D] p-7">
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-2 text-xs font-medium text-[#34D399]">
+                  <Headphones className="h-4 w-4" />
+                  <span>48 kHz Opus</span>
+                </span>
+                <div className="flex h-4 items-end gap-1">
+                  <span className="eq-bar h-full w-1 rounded-full bg-[#34D399]" style={{ animationDelay: '0ms' }} />
+                  <span className="eq-bar h-full w-1 rounded-full bg-[#34D399]" style={{ animationDelay: '180ms' }} />
+                  <span className="eq-bar h-full w-1 rounded-full bg-[#34D399]" style={{ animationDelay: '340ms' }} />
                 </div>
+              </div>
+              <div className="mt-8">
+                <h2 className="text-xl font-semibold tracking-tight text-white">
+                  Кристальные звонки
+                </h2>
+                <p className="mt-2 text-sm leading-relaxed text-[#8A94A6]">
+                  Шумоподавление, демонстрация экрана в 60 FPS и встроенный чат созвона.
+                </p>
+              </div>
+            </div>
+
+            {/* Bottom Security & Platforms Strip (3 cols) */}
+            <div className="bento-card grid gap-6 rounded-2xl border border-white/[0.07] bg-[#13161D] p-7 md:col-span-3 md:grid-cols-2 md:items-center">
+              <div>
+                <div className="inline-flex items-center gap-2 text-xs font-medium text-[#A3ACBC]">
+                  <ShieldCheck className="h-4 w-4 text-[#4F9EFF]" />
+                  <span>Приватность и единый Vondic ID</span>
+                </div>
+                <h2 className="mt-3 text-xl font-semibold tracking-tight text-white">
+                  Шифрование сообщений, 2FA и постоянные сессии
+                </h2>
+                <p className="mt-2 text-sm text-[#8A94A6]">
+                  Синхронизация между Desktop, Mobile и Web без повторных входов.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap gap-2.5 md:justify-end">
+                <button
+                  type="button"
+                  onClick={() => handleDownload('Desktop')}
+                  className="btn-tactile inline-flex items-center gap-2 rounded-xl border border-white/[0.09] bg-[#0A0C10] px-4 py-2.5 text-xs font-medium text-white hover:bg-white/[0.06]"
+                >
+                  <Monitor className="h-4 w-4 text-[#4F9EFF]" />
+                  <span>Desktop (Win / Mac / Linux)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDownload('Mobile')}
+                  className="btn-tactile inline-flex items-center gap-2 rounded-xl border border-white/[0.09] bg-[#0A0C10] px-4 py-2.5 text-xs font-medium text-white hover:bg-white/[0.06]"
+                >
+                  <Smartphone className="h-4 w-4 text-[#34D399]" />
+                  <span>Mobile (iOS / Android)</span>
+                </button>
               </div>
             </div>
           </div>
@@ -379,10 +321,10 @@ export default function App() {
       </main>
 
       {/* Footer */}
-      <footer className="border-t border-white/[0.07] py-8">
-        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-5 text-xs text-[#8E9299] sm:flex-row">
+      <footer className="border-t border-white/[0.06] py-7">
+        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-5 text-xs text-[#8A94A6] sm:flex-row">
           <div className="flex items-center gap-2">
-            <VondicLogo size={24} />
+            <VondicLogo size={22} />
             <span>Vondic © 2026</span>
           </div>
           <div className="flex items-center gap-5">
@@ -392,9 +334,6 @@ export default function App() {
             <button type="button" onClick={() => navigate('/register')} className="hover:text-white">
               Регистрация
             </button>
-            <a href="#download" className="hover:text-white">
-              Скачать
-            </a>
           </div>
         </div>
       </footer>

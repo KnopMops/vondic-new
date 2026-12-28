@@ -2,13 +2,21 @@
 
 :root {
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
 }
 
 html {
   font-family: 'Golos Text', -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif;
   scroll-behavior: smooth;
-  background-color: #141414;
-  color: #F2F3F5;
+  background-color: #0A0C10;
+  color: #F3F5F8;
+}
+
+.bg-editorial-grid {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+  background-size: 64px 64px;
 }
 
 .btn-tactile {
@@ -18,26 +26,60 @@ html {
   transform: scale(0.97);
 }
 
-@keyframes modalEnter {
+@media (hover: hover) and (pointer: fine) {
+  .bento-card {
+    transition: border-color 200ms ease, transform 220ms var(--ease-out);
+  }
+  .bento-card:hover {
+    border-color: rgba(255, 255, 255, 0.14);
+    transform: translateY(-2px);
+  }
+}
+
+@keyframes enterUp {
   from {
     opacity: 0;
-    transform: scale(0.95);
+    transform: translateY(10px);
   }
   to {
     opacity: 1;
-    transform: scale(1);
+    transform: translateY(0);
   }
 }
 
-.modal-enter {
-  animation: modalEnter 200ms var(--ease-out) forwards;
+.stagger-1 {
+  opacity: 0;
+  animation: enterUp 280ms var(--ease-out) 0ms forwards;
+}
+.stagger-2 {
+  opacity: 0;
+  animation: enterUp 280ms var(--ease-out) 50ms forwards;
+}
+.stagger-3 {
+  opacity: 0;
+  animation: enterUp 280ms var(--ease-out) 95ms forwards;
+}
+
+@keyframes eqPulse {
+  0%, 100% { transform: scaleY(0.35); }
+  50% { transform: scaleY(1); }
+}
+
+.eq-bar {
+  transform-origin: bottom;
+  animation: eqPulse 1.1s var(--ease-in-out) infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .modal-enter {
+  .stagger-1, .stagger-2, .stagger-3 {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+  .eq-bar {
     animation: none;
   }
-  .btn-tactile {
+  .btn-tactile, .bento-card {
     transition: none;
   }
 }
