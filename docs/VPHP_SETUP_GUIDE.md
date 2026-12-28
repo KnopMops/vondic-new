@@ -1,29 +1,29 @@
-# Гайд по установке и настройке VPHP Compiler (v0.5.0)
+# Гайд по установке и настройке VPHP Compiler v1.0.0
 
 **Официальный релиз компилятора:** [github.com/KnopMops/vondic-new/releases/tag/vphpc](https://github.com/KnopMops/vondic-new/releases/tag/vphpc)
 
-Этот гайд описывает установку базовой сборки **VPHP** (компилятор `vphpc` + модульный C++20-рантайм `runtime/`), создание первого проекта и сборку под Windows и Rocky Linux 9.
+**VPHP v1.0.0** — полностью самодостаточный нативный компилятор PHP → C++20 (написан на Rust).
+Начиная с **v1.0.0**, **папка `runtime/` больше не нужна**: компилятор сам анализирует AST вашего PHP-кода и **автоматически генерирует** ровно те модули рантайма, которые реально используются (`core`, `log`, `crypto_cache_pg`, `store_net`, `ws`, `http`).
 
 ---
 
-## 1. Состав базовой сборки VPHP
+## 1. Состав starter-архива VPHP v1.0.0
 
-После распаковки архива релиза `vphpc` вы получите готовую структуру:
+После распаковки архива `vphp-v1.0.0-windows-x64.zip` (или `vphp-v1.0.0-linux-x64.tar.gz`) вы получаете чистый проект **без внешней папки `runtime/`**:
 
 ```text
 my-vphp-app/
-├── vphpc.exe (или vphpc на Linux)   # Компилятор PHP -> C++20
-├── runtime/                         # Модульный C++20-рантайм (без внешних DLL)
-│   ├── vphp_runtime.hpp             # Единая точка подключения
-│   ├── vphp_core.hpp                # Типы, Array, строки, JSON, .env, XSS-санитайзеры
-│   ├── vphp_http.hpp                # HTTP/1.1 ThreadPool, Keep-Alive, SPA, Site Gate
-│   ├── vphp_ws.hpp                  # WebSocket RFC 6455
-│   ├── vphp_crypto_cache_pg.hpp     # SHA-256, JWT, Argon2id, VProto AEAD, LRU, PG Pool
-│   ├── vphp_log.hpp                 # Цветной логгер (консоль + файл)
-│   └── vphp_store_net.hpp           # KV-хранилище, SMTP, HTTP-клиент, GeoIP
-├── vphp.cfg                         # Конфигурация компилятора
+├── vphpc.exe (или vphpc на Linux)   # Единый самодостаточный компилятор VPHP v1.0.0
+├── vphp.cfg                         # Конфигурация сборки
 ├── .env.example                     # Шаблон переменных окружения
-└── index.php                        # Стартовый HTTP-сервер
+├── index.php                        # Стартовый HTTP-сервер
+└── SETUP_GUIDE.md                   # Этот гайд
+```
+
+Также можно скачать **только один файл** `vphpc.exe` (или `vphpc`) и создать проект в любой папке командой:
+
+```bash
+./vphpc init
 ```
 
 ---
@@ -31,12 +31,16 @@ my-vphp-app/
 ## 2. Установка зависимостей
 
 ### Windows 10 / 11
-1. Установите **MinGW-w64 GCC 13/14+** (поддержка C++20) и добавьте `bin/` в `PATH`.
-   Проверьте в PowerShell:
+1. Установите **MinGW-w64 GCC 13/14+** (поддержка C++20) и добавьте `bin/` в `PATH`:
    ```powershell
    g++ --version
    ```
-2. Скачайте сборку из [релиза `vphpc`](https://github.com/KnopMops/vondic-new/releases/tag/vphpc) и распакуйте в папку проекта.
+2. Скачайте `vphp-v1.0.0-windows-x64.zip` (или один файл `vphpc-v1.0.0-windows-x64.exe`) из [релиза `vphpc`](https://github.com/KnopMops/vondic-new/releases/tag/vphpc).
+3. Проверьте версию:
+   ```powershell
+   .\vphpc.exe --version
+   # vphpc 1.0.0 (Rust -> C++20 Native PHP, Auto-Generated Zero-Dependency Runtime)
+   ```
 
 ### Rocky Linux 9 / Linux
 1. Установите `g++` и `curl`:
@@ -47,11 +51,29 @@ my-vphp-app/
 2. Скачайте Linux-архив из [релиза `vphpc`](https://github.com/KnopMops/vondic-new/releases/tag/vphpc), распакуйте и выдайте права:
    ```bash
    chmod +x ./vphpc
+   ./vphpc --version
    ```
 
 ---
 
-## 3. Настройка `vphp.cfg` и `.env`
+## 3. Автогенерация рантайма (AST Tree-Shaking)
+
+Во время `vphpc build` или `vphpc emit` компилятор сканирует AST и подключает только нужные подсистемы:
+
+| Что использует ваш PHP-код | Автоматически генерируемые модули |
+|---|---|
+| `echo`, классы, массивы, JSON, `.env`/`.cfg` | `core` |
+| `log_info`, `log_error`, `log_security`, ... | `+ log` |
+| `pg_*`, `jwt_*`, `argon2_*`, `vproto_*`, `cache_*`, `sha256_hex` | `+ crypto_cache_pg` |
+| `kv_*`, `mail_send`, `http_get`, `http_post_json`, `req_*`, `geoip_lookup` | `+ store_net` |
+| `ws_start`, `ws_broadcast`, `ws_online_users` | `+ ws` |
+| `vphp_http_serve` | `+ http` (ThreadPool, Keep-Alive, SPA, Site Gate) |
+
+Обычный CLI-скрипт компилируется с одним модулем `core` за доли секунды, а полноценный сервер получает HTTP/WS/PG/Crypto автоматически.
+
+---
+
+## 4. Настройка `vphp.cfg` и `.env`
 
 ### `vphp.cfg` (параметры компиляции)
 ```ini
@@ -63,7 +85,7 @@ keep_cpp = false
 opt = -O3
 
 [app]
-title = My VPHP App
+title = My VPHP v1.0 App
 ```
 
 ### `.env` (секреты, БД и логирование — не коммитится в Git!)
@@ -86,45 +108,28 @@ PG_DB=mydb
 
 ---
 
-## 4. Минимальный сервер на VPHP (`index.php`)
+## 5. Команды CLI и запуск
 
-```php
-<?php
-
-function handle(string $method, string $path, string $body): string {
-    $clean = path_clean($path);
-    if ($method === "GET" && $clean === "/health") {
-        return json_encode(["status" => "ok", "app" => cfg("title")]);
-    }
-    return json_encode(["message" => "Hello from native VPHP!", "path" => $clean]);
-}
-
-env_load(".env");
-$port = env_int("APP_PORT");
-if ($port === 0) {
-    $port = 8080;
-}
-log_info("Запуск сервера на порту {$port}");
-vphp_http_serve($port, "handle");
-```
-
-### Сборка и запуск
 ```bash
-# Windows:
-.\vphpc.exe build --prod
-.\build\app-server.exe
+# Создать стартовый проект в текущей папке
+./vphpc init
 
-# Rocky Linux:
-./vphpc build --prod --target linux
-./build/app-server
+# Собрать нативный бинарник (Windows -> build/app-server.exe, Linux -> build/app-server)
+./vphpc build --prod
+
+# Собрать и сразу запустить
+./vphpc run
+
+# Вывести полностью автономный C++20 файл (компилируется без -Iruntime!)
+./vphpc emit index.php -o build/standalone.cpp
 ```
 
 ---
 
-## 5. Vondic Public API v1 (по API-ключу `X-API-Key`)
+## 6. Vondic Public API v1 (по API-ключу `X-API-Key`)
 
 Внутренние маршруты `/api/*` защищены от прямых запросов и доступны только с сайта Vondic.
-Для сторонних сайтов, бэкендов и ботов открыт **Public API v1** по заголовку `X-API-Key: vkey_...` (ключ выдаётся при создании OAuth-приложения в **Настройки → OAuth и Public API**).
+Для сторонних сайтов, бэкендов и ботов открыт **Public API v1** по заголовку `X-API-Key: vkey_...` (ваш личный ключ и ключи OAuth-приложений доступны в **Настройки → OAuth и Public API**).
 
 ### Проверка авторизации пользователя (`POST /public/v1/auth/me`)
 ```bash

@@ -6,17 +6,16 @@
 
 ---
 
-## VPHP Compiler (`vphpc`)
+## VPHP Compiler v1.0.0 (`vphpc`)
 
 **Релиз компилятора:** [github.com/KnopMops/vondic-new/releases/tag/vphpc](https://github.com/KnopMops/vondic-new/releases/tag/vphpc)
-**Подробный гайд по установке VPHP и Public API:** [docs/VPHP_SETUP_GUIDE.md](docs/VPHP_SETUP_GUIDE.md)
+**Подробный гайд по установке VPHP v1.0.0 и Public API:** [docs/VPHP_SETUP_GUIDE.md](docs/VPHP_SETUP_GUIDE.md)
 
-**VPHP** — нативный компилятор PHP → C++20 (написан на Rust). Превращает модульный PHP-бэкенд (вместе с `require_once` и встроенным `.cfg`) в автономный исполняемый файл без интерпретатора PHP, PHP-FPM и лишних зависимостей.
+**VPHP v1.0.0** — полностью самодостаточный компилятор PHP → C++20 (написан на Rust). Превращает модульный PHP-бэкенд (вместе с `require_once` и встроенным `.cfg`) в автономный нативный бинарник **без интерпретатора PHP и без внешней папки `runtime/`**: компилятор сам анализирует AST и автоматически генерирует ровно те модули рантайма, которые используются в коде.
 
 ### Требования
 - **Компилятор C++20:** GCC 11+ (`g++` в `PATH` — MinGW-w64 на Windows или `gcc-c++` на Rocky Linux 9)
-- **Бинарник `vphpc`** — скачайте из [релиза `vphpc`](https://github.com/KnopMops/vondic-new/releases/tag/vphpc) и положите в корень проекта (`vphpc.exe` на Windows / `vphpc` на Linux)
-- **Папка `runtime/`** рядом с проектом (модульный C++20-рантайм)
+- **Один бинарник `vphpc`** — скачайте из [релиза `vphpc`](https://github.com/KnopMops/vondic-new/releases/tag/vphpc) и положите в корень проекта (`vphpc.exe` на Windows / `vphpc` на Linux). Внешняя папка `runtime/` больше не нужна!
 
 ### Конфигурация `vphp.cfg`
 Компилятор автоматически читает `vphp.cfg` в корне проекта (секреты и параметры БД хранятся отдельно в `.env`):
@@ -33,9 +32,15 @@ opt = -O3
 title = Vondic
 ```
 
-### Команды CLI `vphpc`
+### Команды CLI `vphpc` v1.0.0
 
 ```bash
+# Создать новый стартовый проект (vphp.cfg, .env.example, index.php)
+./vphpc init
+
+# Проверить версию
+./vphpc --version
+
 # Сборка проекта по vphp.cfg (Windows -> build/vondic-server.exe, Linux -> build/vondic-server)
 ./vphpc build
 
@@ -60,18 +65,19 @@ title = Vondic
 
 > На Rocky Linux / Linux можно указать конкретный C++-компилятор через переменную `VPHP_CXX` (например, `VPHP_CXX=g++-13 ./vphpc build --prod`).
 
-### Поддерживаемые возможности PHP в VPHP v0.5.0
+### Поддерживаемые возможности PHP в VPHP v1.0.0
+- **Zero-External-Runtime & AST Tree-Shaking:** отсутствие внешней папки `runtime/` — компилятор сам анализирует вызовы функций в AST и автоматически генерирует только нужные подсистемы (`core`, `log`, `crypto_cache_pg`, `store_net`, `ws`, `http`).
 - **Типы и ООП:** классы (`class`), наследование (`extends`), `const`, `static`-методы и свойства (`Class::method()`, `Class::CONST`), конструкторы, свойства, параметры по умолчанию (`string $x = ""`).
 - **Конструкции управления:** `if / elseif / else`, `switch / case / default` (для `int` и `string`), `while`, `for`, `foreach`, `break`, `continue`, `try / catch / throw new Exception(...)`.
 - **Операторы:** тернарный (`$a ? $b : $c`), null-coalescing (`$a ?? $b`), интерполяция `"{$var}"`, строгие сравнения (`===`, `!==`), конкатенация (`.`, `.=`).
 - **Модульность:** рекурсивный `require_once` с трассировкой ошибок (точное имя PHP-файла, строка и колонка).
-- **Встроенный модульный рантайм (`runtime/`):**
-  - `vphp_core.hpp` — `Array`, строки/массивы (`explode`, `implode`, `substr`, `strpos`, `trim`, `json_encode/decode`, `json_get_path`), `.env`/`.cfg`, XSS-санитайзеры (`sanitize_text`, `safe_url`, `htmlspecialchars`).
-  - `vphp_http.hpp` — нативный HTTP/1.1 сервер с **Worker Thread Pool (16 воркеров)**, **Keep-Alive**, встроенной раздачей SPA (`frontend/dist`), загрузкой медиа до 10 МБ, **Site-Only API Gate (HMAC)**, строгим CSP и rate-limit.
-  - `vphp_ws.hpp` — нативный WebSocket-сервер RFC 6455 (сигнализация WebRTC, live-сообщения, онлайн-статусы).
-  - `vphp_crypto_cache_pg.hpp` — SHA-256, HMAC-SHA256, HS256 JWT, Argon2id KDF, VProto AEAD, 16-шардовый LRU-кэш, 4-слотовый пул PostgreSQL Wire Protocol v3 с **Extended Query (`$1, $2`)**.
-  - `vphp_log.hpp` — цветное структурированное логирование в консоль и файл (`LOG_LEVEL`, `LOG_HTTP`, `LOG_SQL`, `LOG_COLOR`, `LOG_FILE`).
-  - `vphp_store_net.hpp` — KV-хранилище, SMTP-почта, HTTP-клиент, трекер IP/GeoIP/устройств.
+- **Автогенерируемые подсистемы рантайма:**
+  - `core` — `Array`, строки/массивы (`explode`, `implode`, `substr`, `strpos`, `trim`, `json_encode/decode`, `json_get_path`), `.env`/`.cfg`, XSS-санитайзеры (`sanitize_text`, `safe_url`, `htmlspecialchars`).
+  - `http` — нативный HTTP/1.1 сервер с **Worker Thread Pool (16 воркеров)**, **Keep-Alive**, встроенной раздачей SPA (`frontend/dist`), загрузкой медиа до 10 МБ, **Site-Only API Gate (HMAC)**, Public API CORS, строгим CSP и rate-limit.
+  - `ws` — нативный WebSocket-сервер RFC 6455 (сигнализация WebRTC, live-сообщения, онлайн-статусы).
+  - `crypto_cache_pg` — SHA-256, HMAC-SHA256, HS256 JWT, Argon2id KDF, VProto AEAD, 16-шардовый LRU-кэш, 4-слотовый пул PostgreSQL Wire Protocol v3 с **Extended Query (`$1, $2`)**.
+  - `log` — цветное структурированное логирование в консоль и файл (`LOG_LEVEL`, `LOG_HTTP`, `LOG_SQL`, `LOG_COLOR`, `LOG_FILE`).
+  - `store_net` — KV-хранилище, SMTP-почта, HTTP-клиент, трекер IP/GeoIP/устройств.
 
 ---
 
@@ -127,7 +133,6 @@ chmod +x deploy/build-rocky.sh
 │       ├── auth/  oauth/  users/  friends/  chats/
 │       ├── channels/  calls/  keys/  bots/  search/  tracker/
 ├── frontend/                  # React 19 + TypeScript + Tailwind CSS v4 + WebRTC
-├── runtime/                   # Модульный C++20-рантайм VPHP
 ├── sdk/
 │   ├── python/vondic_bot/     # aiogram-style Python Bot SDK (inline/bottom keyboards, modals)
 │   └── php/vondic_bot.php     # Компилируемый VPHP Bot SDK
