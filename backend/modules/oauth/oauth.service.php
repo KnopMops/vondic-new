@@ -1,24 +1,97 @@
 <?php
 
-function oauth_service_register_client(string $name, string $redirectUri): string {
-    if ($name === "" || $redirectUri === "") {
-        return json_error("validation_error", "Укажите название приложения (name) и redirect_uri");
+function oauth_service_register_client(string $name, string $redirectUri, string $owner = ""): string {
+    $safeName = sanitize_text($name);
+    $safeUri = safe_url($redirectUri);
+    if ($safeName === "" || $safeUri === "") {
+        return json_error("validation_error", "Укажите название приложения и корректный redirect_uri (https:// или http://)");
     }
 
     $clientId = gen_id("vapp");
-    $clientSecret = hash_str($clientId . "_" . now_ms() . "_secret");
+    $clientSecret = "sec_" . hash_str($clientId . "_" . now_ms() . "_secret");
+    $apiKey = "vkey_" . sha256_hex($clientId . "_" . $clientSecret . "_" . now_ms());
 
     $ins = orm_table("oauth_clients");
     $ins->insert([
         "client_id" => $clientId,
         "client_secret" => $clientSecret,
-        "name" => $name,
-        "redirect_uri" => $redirectUri,
+        "api_key" => $apiKey,
+        "owner" => $owner,
+        "name" => $safeName,
+        "redirect_uri" => $safeUri,
         "created_at" => now_ms()
     ]);
 
-    $model = new OAuthClientModel($clientId, $clientSecret, $name, $redirectUri);
-    return $model->toJson();
+    return json_created([
+        "client_id" => $clientId,
+        "client_secret" => $clientSecret,
+        "api_key" => $apiKey,
+        "owner" => $owner,
+        "name" => $safeName,
+        "redirect_uri" => $safeUri
+    ]);
+}
+
+function oauth_service_create_app(string $token, string $name, string $redirectUri): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    return oauth_service_register_client($name, $redirectUri, $me);
+}
+
+function oauth_service_list_apps(string $token): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $q = orm_table("oauth_clients");
+    $q->select("client_id, client_secret, api_key, name, redirect_uri, owner, created_at");
+    $q->where("owner", $me);
+    $q->orderBy("created_at", "DESC");
+    $q->limit(30);
+    return $q->selectJson();
+}
+
+function oauth_service_delete_app(string $token, string $clientId): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $q = orm_table("oauth_clients");
+    $q->select("api_key");
+    $q->where("client_id", $clientId);
+    $q->where("owner", $me);
+    $q->limit(1);
+    $row = pg_first_row($q->selectJson());
+    if ($row["api_key"] !== "") {
+        cache_del("apikey:" . sha256_hex($row["api_key"]));
+    }
+    $d = orm_table("oauth_clients");
+    $d->where("client_id", $clientId);
+    $d->where("owner", $me);
+    $d->delete();
+    return json_ok(["deleted" => "true", "client_id" => $clientId]);
+}
+
+function oauth_verify_api_key(string $apiKey): bool {
+    if ($apiKey === "") {
+        return false;
+    }
+    $ck = "apikey:" . sha256_hex($apiKey);
+    if (cache_get($ck) === "1") {
+        return true;
+    }
+    $q = orm_table("oauth_clients");
+    $q->select("client_id");
+    $q->where("api_key", $apiKey);
+    $q->limit(1);
+    $row = pg_first_row($q->selectJson());
+    if ($row["client_id"] !== "") {
+        cache_set($ck, "1", 60);
+        return true;
+    }
+    return false;
 }
 
 function oauth_service_authorize(string $clientId, string $token): string {
@@ -94,8 +167,10 @@ function oauth_service_userinfo(string $token): string {
         return json_ok(["username" => $username]);
     }
     return json_ok([
+        "authenticated" => "true",
         "id" => $u["id"],
         "username" => $u["username"],
-        "display_name" => $u["display_name"]
+        "display_name" => $u["display_name"],
+        "avatar_url" => $u["avatar_url"]
     ]);
 }

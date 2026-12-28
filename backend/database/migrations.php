@@ -67,5 +67,12 @@ function db_migrate(): void {
         log_info("Миграция v2_chat_personalization применена");
     }
 
+    if (!db_migration_applied("v3_public_api_keys")) {
+        pg_sql("ALTER TABLE oauth_clients ADD COLUMN IF NOT EXISTS owner TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE oauth_clients ADD COLUMN IF NOT EXISTS api_key TEXT NOT NULL DEFAULT ''");
+        db_migration_mark("v3_public_api_keys");
+        log_info("Миграция v3_public_api_keys применена");
+    }
+
     log_info("Схема PostgreSQL актуальна (versioned migrations)");
 }

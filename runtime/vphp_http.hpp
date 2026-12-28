@@ -129,6 +129,7 @@ inline std::string mime_for_path(const std::string& p) {
 inline bool is_backend_api_path(const std::string& full_path, const std::string& clean_path) {
     (void)full_path;
     if (str_starts_with(clean_path, "/api/") || clean_path == "/api") return true;
+    if (str_starts_with(clean_path, "/public/")) return true;
     if (str_starts_with(clean_path, "/bot/") || clean_path == "/graphql") return true;
     if (str_starts_with(clean_path, "/media/")) return true;
     if (str_starts_with(clean_path, "/oauth/")) {
@@ -326,13 +327,14 @@ inline void http_serve(int64_t port, HttpHandler handler) {
                 std::string eff_origin = !req_origin.empty() ? req_origin : origin_from_referer(req_referer);
                 bool origin_ok = is_origin_allowed(eff_origin, req_host);
 
-                std::string cors_hdr = origin_ok
-                    ? ("Access-Control-Allow-Origin: " + eff_origin + "\r\nVary: Origin\r\n")
-                    : "";
+                bool is_public_api = str_starts_with(clean_p, "/public/");
+                std::string cors_hdr = is_public_api
+                    ? "Access-Control-Allow-Origin: *\r\n"
+                    : (origin_ok ? ("Access-Control-Allow-Origin: " + eff_origin + "\r\nVary: Origin\r\n") : "");
                 std::string sec_headers =
                     cors_hdr +
                     "Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS\r\n"
-                    "Access-Control-Allow-Headers: Content-Type, Authorization, X-Filename, X-Vondic-Client, X-Vondic-Gate\r\n"
+                    "Access-Control-Allow-Headers: Content-Type, Authorization, X-API-Key, X-Filename, X-Vondic-Client, X-Vondic-Gate\r\n"
                     "X-Content-Type-Options: nosniff\r\n"
                     "X-Frame-Options: DENY\r\n"
                     "Referrer-Policy: strict-origin-when-cross-origin\r\n"
@@ -386,7 +388,8 @@ inline void http_serve(int64_t port, HttpHandler handler) {
                 ReqContextGuard _req_ctx_guard(
                     real_ip,
                     extract_http_header(hdr_block, "user-agent"),
-                    extract_http_header(hdr_block, "authorization")
+                    extract_http_header(hdr_block, "authorization"),
+                    extract_http_header(hdr_block, "x-api-key")
                 );
 
                 if (method == "OPTIONS") {

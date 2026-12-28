@@ -90,9 +90,18 @@ function chats_service_direct(string $token, string $peerRaw): string {
     if ($me === "") {
         return json_error("unauthorized", "Требуется авторизация");
     }
-    $peer = str_replace("@", "", trim($peerRaw));
+    $peer = pg_ident(str_replace("@", "", trim($peerRaw)));
     if ($peer === "" || $peer === $me) {
         return json_error("validation_error", "Укажите собеседника");
+    }
+    // Verify target user exists (works for BOTH contacts and non-contacts!)
+    $uq = orm_table("users");
+    $uq->select("id, username");
+    $uq->where("username", $peer);
+    $uq->limit(1);
+    $uRow = pg_first_row($uq->selectJson());
+    if ($uRow["id"] === "") {
+        return json_error("not_found", "Пользователь @{$peer} не найден");
     }
 
     $a = $me;

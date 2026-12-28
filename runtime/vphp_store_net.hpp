@@ -196,6 +196,7 @@ struct ReqContext {
     std::string ip = "127.0.0.1";
     std::string ua;
     std::string auth;
+    std::string api_key;
 };
 
 inline std::mutex& req_ctx_mutex() { static std::mutex m; return m; }
@@ -203,9 +204,9 @@ inline std::unordered_map<std::thread::id, ReqContext>& req_ctx_map() { static s
 
 struct ReqContextGuard {
     std::thread::id tid;
-    ReqContextGuard(std::string ip, std::string ua, std::string auth) : tid(std::this_thread::get_id()) {
+    ReqContextGuard(std::string ip, std::string ua, std::string auth, std::string api_key = "") : tid(std::this_thread::get_id()) {
         std::lock_guard<std::mutex> lk(req_ctx_mutex());
-        req_ctx_map()[tid] = ReqContext{std::move(ip), std::move(ua), std::move(auth)};
+        req_ctx_map()[tid] = ReqContext{std::move(ip), std::move(ua), std::move(auth), std::move(api_key)};
     }
     ~ReqContextGuard() {
         std::lock_guard<std::mutex> lk(req_ctx_mutex());
@@ -223,6 +224,12 @@ inline std::string req_user_agent() {
     std::lock_guard<std::mutex> lk(req_ctx_mutex());
     auto it = req_ctx_map().find(std::this_thread::get_id());
     return it == req_ctx_map().end() ? "" : it->second.ua;
+}
+
+inline std::string req_api_key() {
+    std::lock_guard<std::mutex> lk(req_ctx_mutex());
+    auto it = req_ctx_map().find(std::this_thread::get_id());
+    return it == req_ctx_map().end() ? "" : trim(it->second.api_key);
 }
 
 inline std::string req_auth_token() {

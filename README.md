@@ -9,6 +9,7 @@
 ## VPHP Compiler (`vphpc`)
 
 **Релиз компилятора:** [github.com/KnopMops/vondic-new/releases/tag/vphpc](https://github.com/KnopMops/vondic-new/releases/tag/vphpc)
+**Подробный гайд по установке VPHP и Public API:** [docs/VPHP_SETUP_GUIDE.md](docs/VPHP_SETUP_GUIDE.md)
 
 **VPHP** — нативный компилятор PHP → C++20 (написан на Rust). Превращает модульный PHP-бэкенд (вместе с `require_once` и встроенным `.cfg`) в автономный исполняемый файл без интерпретатора PHP, PHP-FPM и лишних зависимостей.
 

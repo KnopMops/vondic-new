@@ -1613,7 +1613,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                       onClick={() => handleOpenDirectChat(u.username)}
                       className="rounded-lg bg-[#0077FF]/15 px-2.5 py-1 text-[11px] font-medium text-[#0077FF]"
                     >
-                      {isBot ? 'Открыть' : 'Чат'}
+                      {isBot ? 'Открыть' : 'Написать'}
                     </button>
                     {!isBot && (
                       <button
@@ -1811,6 +1811,53 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                       </button>
                     );
                   })}
+
+                  {/* Accepted contacts always appear in the chat list even before the first message */}
+                  {folder !== 'groups' &&
+                    friends
+                      .filter((f) => f.status === 'accepted')
+                      .map((f) => (f.user_name === active.username ? f.friend_name : f.user_name))
+                      .filter((contactName, idx, arr) => arr.indexOf(contactName) === idx)
+                      .filter((contactName) => {
+                        if (searchQ && !contactName.toLowerCase().includes(searchQ.replace('@', '').toLowerCase())) {
+                          return false;
+                        }
+                        // Skip if already rendered in filteredChats
+                        return !filteredChats.some((c) => getDmPeer(c, active.username) === contactName);
+                      })
+                      .map((contactName) => {
+                        const isOnline = onlineUsers.includes(contactName);
+                        return (
+                          <button
+                            key={`contact_${contactName}`}
+                            type="button"
+                            onClick={() => handleOpenDirectChat(contactName)}
+                            className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left ${bgItem}`}
+                          >
+                            <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#0077FF] to-[#4BB34B] text-sm font-bold text-white">
+                              {contactName[0]?.toUpperCase()}
+                              <span
+                                className={`absolute right-0 bottom-0 h-3 w-3 rounded-full border-2 border-[#17191E] ${
+                                  isOnline ? 'bg-[#4BB34B]' : 'bg-[#6B7685]'
+                                }`}
+                              />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center justify-between gap-1.5">
+                                <span className="truncate text-sm font-semibold">{contactName}</span>
+                                <span className={`text-[10px] ${muted}`}>контакт</span>
+                              </div>
+                              <div className={`truncate text-xs ${isOnline ? 'text-[#4BB34B]' : muted}`}>
+                                {isOnline
+                                  ? 'Онлайн'
+                                  : lastSeenMap[contactName]
+                                    ? `был(а) в ${fmtTime(lastSeenMap[contactName])}`
+                                    : 'Нажмите, чтобы написать'}
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
                 </>
               )}
 

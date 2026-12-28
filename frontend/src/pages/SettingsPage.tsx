@@ -5,7 +5,8 @@ import {
   Palette,
   ShieldCheck,
   Users,
-  Headphones,
+  KeyRound,
+  Copy,
   Check,
   Mail,
   LogOut,
@@ -38,6 +39,15 @@ interface TrackedSession {
   last_active: string;
 }
 
+interface OAuthAppItem {
+  client_id: string;
+  client_secret: string;
+  api_key: string;
+  name: string;
+  redirect_uri: string;
+  created_at?: string;
+}
+
 interface SettingsPageProps {
   onNavigate: (path: string) => void;
 }
@@ -49,7 +59,7 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
   const accounts = getAccounts();
   const active = getActiveAccount();
 
-  const [tab, setTab] = useState<'profile' | 'appearance' | 'security' | 'accounts' | 'webrtc'>('profile');
+  const [tab, setTab] = useState<'profile' | 'appearance' | 'security' | 'accounts' | 'oauth'>('profile');
   const [displayName, setDisplayName] = useState(active?.username || '');
   const [bio, setBio] = useState('');
   const [avatarUrl, setAvatarUrl] = useState('');
@@ -64,10 +74,10 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
   const [sessions, setSessions] = useState<TrackedSession[]>([]);
   const [currentSessionHash, setCurrentSessionHash] = useState('');
 
-  const [stunUrl, setStunUrl] = useState(
-    () => localStorage.getItem('vondic_stun_url') || 'stun:stun.l.google.com:19302'
-  );
-  const [noiseSuppression, setNoiseSuppression] = useState(true);
+  const [oauthApps, setOauthApps] = useState<OAuthAppItem[]>([]);
+  const [newAppName, setNewAppName] = useState('');
+  const [newAppRedirect, setNewAppRedirect] = useState('');
+  const [creatingApp, setCreatingApp] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -105,6 +115,17 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
         } else if (Array.isArray(d)) {
           setSessions(d);
         }
+      })
+      .catch(() => {});
+
+    fetch(`${API_BASE}/api/oauth/apps/list`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: active.token }),
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        if (Array.isArray(d)) setOauthApps(d);
       })
       .catch(() => {});
   }, [active?.token]);
@@ -192,7 +213,7 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
                 ['appearance', Palette, 'Оформление'],
                 ['security', ShieldCheck, 'Приватность и 2FA'],
                 ['accounts', Users, `Аккаунты (${accounts.length}/${MAX_ACCOUNTS})`],
-                ['webrtc', Headphones, 'Звонки и WebRTC'],
+                ['oauth', KeyRound, 'OAuth и Public API'],
               ] as const
             ).map(([k, Icon, label]) => (
               <button
@@ -320,9 +341,6 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
             {tab === 'security' && (
               <div className="space-y-4">
                 <h2 className="text-lg font-semibold">Приватность и 2FA</h2>
-                <div className="rounded-xl border border-[#10B981]/30 bg-[#10B981]/10 p-4 text-xs text-[#34D399]">
-                  Шифрование сообщений VProto AEAD (SHA-256 CTR + HMAC-SHA256) активно для всех чатов.
-                </div>
                 <div className="flex gap-2">
                   <input
                     type="email"
@@ -479,37 +497,147 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
               </div>
             )}
 
-            {tab === 'webrtc' && (
-              <div className="space-y-4">
-                <h2 className="text-lg font-semibold">Звонки и WebRTC (STUN)</h2>
+            {tab === 'oauth' && (
+              <div className="space-y-5">
                 <div>
-                  <label className="mb-1.5 block text-xs text-[#8A94A6]">STUN-сервер (для NAT traversal)</label>
-                  <input
-                    type="text"
-                    value={stunUrl}
-                    onChange={(e) => setStunUrl(e.target.value)}
-                    className="w-full rounded-xl border border-white/10 bg-[#0D1017] px-3.5 py-2.5 text-sm text-white"
-                  />
+                  <h2 className="text-lg font-semibold">OAuth-приложения и Public API</h2>
+                  <p className="mt-1 text-xs text-[#8A94A6]">
+                    Создайте OAuth-приложение для авторизации «Войти через Vondic» на других сайтах и получения API-ключа для Public API (`/public/v1/auth/me`, `/public/v1/oauth/*`, `/public/v1/bot/*`).
+                  </p>
                 </div>
-                <label className="flex items-center gap-3 text-sm text-[#D1D5DB]">
-                  <input
-                    type="checkbox"
-                    checked={noiseSuppression}
-                    onChange={(e) => setNoiseSuppression(e.target.checked)}
-                    className="h-4 w-4 accent-[#0077FF]"
-                  />
-                  <span>Шумоподавление (Opus 48 kHz)</span>
-                </label>
-                <button
-                  type="button"
-                  onClick={() => {
-                    localStorage.setItem('vondic_stun_url', stunUrl);
-                    toast.success('Настройки WebRTC и STUN сохранены');
-                  }}
-                  className="btn-tactile rounded-xl bg-[#0077FF] px-5 py-2.5 text-sm font-medium text-white"
-                >
-                  Сохранить WebRTC
-                </button>
+
+                <div className="rounded-2xl border border-white/[0.08] bg-[#0D1017] p-4 space-y-3">
+                  <div className="text-xs font-semibold text-white">Новое OAuth-приложение</div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <input
+                      type="text"
+                      value={newAppName}
+                      onChange={(e) => setNewAppName(e.target.value)}
+                      placeholder="Название сайта / приложения"
+                      className="rounded-xl border border-white/10 bg-[#151821] px-3.5 py-2.5 text-xs text-white placeholder-[#6D7686] focus:border-[#0077FF] focus:outline-none"
+                    />
+                    <input
+                      type="url"
+                      value={newAppRedirect}
+                      onChange={(e) => setNewAppRedirect(e.target.value)}
+                      placeholder="https://mysite.ru/auth/vondic/callback"
+                      className="rounded-xl border border-white/10 bg-[#151821] px-3.5 py-2.5 text-xs text-white placeholder-[#6D7686] focus:border-[#0077FF] focus:outline-none"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={creatingApp}
+                    onClick={async () => {
+                      if (!newAppName.trim() || !newAppRedirect.trim()) {
+                        toast.error('Укажите название и Redirect URI');
+                        return;
+                      }
+                      setCreatingApp(true);
+                      try {
+                        const res = await fetch(`${API_BASE}/api/oauth/apps/create`, {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({
+                            token: active.token,
+                            name: newAppName.trim(),
+                            redirect_uri: newAppRedirect.trim(),
+                          }),
+                        });
+                        const data = await res.json();
+                        if (data.error) {
+                          toast.error(data.message || 'Ошибка создания');
+                        } else if (data.client_id) {
+                          setOauthApps((prev) => [data, ...prev]);
+                          setNewAppName('');
+                          setNewAppRedirect('');
+                          toast.success(`OAuth-приложение «${data.name}» создано`);
+                        }
+                      } catch {
+                        toast.error('Не удалось создать приложение');
+                      } finally {
+                        setCreatingApp(false);
+                      }
+                    }}
+                    style={{ backgroundColor: accent }}
+                    className="btn-tactile inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white"
+                  >
+                    {creatingApp ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+                    <span>Создать OAuth-приложение</span>
+                  </button>
+                </div>
+
+                <div className="space-y-3">
+                  <div className="text-xs font-semibold text-[#8A94A6]">
+                    Ваши приложения ({oauthApps.length})
+                  </div>
+                  {oauthApps.length === 0 ? (
+                    <div className="rounded-xl border border-white/[0.06] bg-[#0D1017] p-4 text-xs text-[#8A94A6]">
+                      У вас пока нет OAuth-приложений. Создайте первое выше, чтобы получить `client_id`, `client_secret` и `X-API-Key`.
+                    </div>
+                  ) : (
+                    oauthApps.map((app) => {
+                      const authLink = `${window.location.origin}/oauth/authorize?client_id=${encodeURIComponent(app.client_id)}&app_name=${encodeURIComponent(app.name)}`;
+                      return (
+                        <div
+                          key={app.client_id}
+                          className="rounded-2xl border border-white/[0.08] bg-[#0D1017] p-4 space-y-2.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div>
+                              <div className="text-sm font-semibold text-white">{app.name}</div>
+                              <div className="text-[11px] text-[#8A94A6]">{app.redirect_uri}</div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await fetch(`${API_BASE}/api/oauth/apps`, {
+                                  method: 'DELETE',
+                                  headers: { 'Content-Type': 'application/json' },
+                                  body: JSON.stringify({ token: active.token, client_id: app.client_id }),
+                                }).catch(() => {});
+                                setOauthApps((prev) => prev.filter((x) => x.client_id !== app.client_id));
+                                toast.success('OAuth-приложение удалено');
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg bg-red-500/15 px-2.5 py-1.5 text-[11px] font-medium text-red-400 hover:bg-red-500/25"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              Удалить
+                            </button>
+                          </div>
+
+                          <div className="grid gap-1.5 text-[11px]">
+                            {[
+                              ['Client ID', app.client_id],
+                              ['Client Secret', app.client_secret],
+                              ['Public API Key (X-API-Key)', app.api_key],
+                              ['Ссылка входа OAuth', authLink],
+                            ].map(([label, val]) => (
+                              <div
+                                key={label}
+                                className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-[#151821] px-3 py-1.5"
+                              >
+                                <div className="min-w-0">
+                                  <span className="text-[#8A94A6]">{label}: </span>
+                                  <code className="break-all text-white">{val}</code>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    navigator.clipboard?.writeText(val);
+                                    toast.success(`${label} скопирован`);
+                                  }}
+                                  className="shrink-0 rounded-md p-1 text-[#8A94A6] hover:text-white"
+                                >
+                                  <Copy className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
               </div>
             )}
           </section>

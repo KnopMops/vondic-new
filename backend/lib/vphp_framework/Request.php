@@ -50,6 +50,14 @@ class Request {
         return "";
     }
 
+    public function apiKey(): string {
+        $k = trim(req_api_key());
+        if ($k !== "") {
+            return $k;
+        }
+        return trim($this->param("api_key"));
+    }
+
     public function query(string $key): string {
         return query_get($this->rawPath, $key);
     }

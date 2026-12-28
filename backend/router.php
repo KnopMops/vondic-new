@@ -12,6 +12,7 @@ require_once "modules/keys/keys.routes.php";
 require_once "modules/bots/bots.routes.php";
 require_once "modules/search/search.routes.php";
 require_once "modules/tracker/tracker.routes.php";
+require_once "modules/public_api/public_api.routes.php";
 
 function handle(string $method, string $path, string $body): string {
     $req = new Request($method, $path, $body);
@@ -51,6 +52,9 @@ function handle(string $method, string $path, string $body): string {
     if ($res !== "") { return $res; }
 
     $res = tracker_routes($req);
+    if ($res !== "") { return $res; }
+
+    $res = public_api_routes($req);
     if ($res !== "") { return $res; }
 
     // Live Online Presence

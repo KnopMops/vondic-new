@@ -9,6 +9,22 @@ function oauth_controller_register_client(Request $req): string {
     );
 }
 
+function oauth_controller_create_app(Request $req): string {
+    return oauth_service_create_app(
+        $req->token(),
+        trim($req->param("name")),
+        trim($req->param("redirect_uri"))
+    );
+}
+
+function oauth_controller_list_apps(Request $req): string {
+    return oauth_service_list_apps($req->token());
+}
+
+function oauth_controller_delete_app(Request $req): string {
+    return oauth_service_delete_app($req->token(), trim($req->param("client_id")));
+}
+
 function oauth_controller_authorize(Request $req): string {
     $cid = trim($req->param("client_id"));
     if ($cid === "") {
