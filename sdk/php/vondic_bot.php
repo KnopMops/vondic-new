@@ -36,6 +36,20 @@ class VondicBot {
         return $this->sendMessage($chatId, $full);
     }
 
+    public function sendWithBottomKeyboard(string $chatId, string $text, string $keyboardJson, bool $replaceInput): string {
+        $rep = "false";
+        if ($replaceInput) {
+            $rep = "true";
+        }
+        $full = $text . "\n[bot_ui:{\"keyboard\":" . $keyboardJson . ",\"keyboard_replace_input\":" . $rep . "}]";
+        return $this->sendMessage($chatId, $full);
+    }
+
+    public function removeKeyboard(string $chatId, string $text): string {
+        $full = $text . "\n[bot_ui:{\"keyboard_remove\":true}]";
+        return $this->sendMessage($chatId, $full);
+    }
+
     public function openModal(string $chatId, string $text, string $modalJson): string {
         $full = $text . "\n[bot_ui:{\"modal\":" . $modalJson . "}]";
         return $this->sendMessage($chatId, $full);

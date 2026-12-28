@@ -30,6 +30,8 @@ function calls_service_join(string $token, string $roomId): string {
     if ($me === "") {
         return json_error("unauthorized", "Требуется авторизация");
     }
+    // Clear pending incoming call invite quietly on accept (do NOT broadcast call.declined!)
+    cache_del("incoming_call:" . $me);
     $q = orm_table("call_rooms");
     $q->where("id", $roomId);
     $q->increment("participants", 1);

@@ -117,8 +117,24 @@ interface BotModalDef {
 
 interface BotUiPayload {
   inline?: BotInlineBtn[][];
-  keyboard?: string[][];
+  keyboard?: (string | BotInlineBtn)[][];
+  keyboard_replace_input?: boolean;
+  keyboard_remove?: boolean;
   modal?: BotModalDef;
+}
+
+interface BotKeyboardState {
+  rows: BotInlineBtn[][];
+  replaceInput: boolean;
+  botUsername: string;
+}
+
+function normalizeBotKeyboard(raw: (string | BotInlineBtn)[][]): BotInlineBtn[][] {
+  return raw.map((row) =>
+    row.map((cell) =>
+      typeof cell === 'string' ? { text: cell, style: 'secondary' as const } : cell
+    )
+  );
 }
 
 function parseBotMessage(raw: string): { text: string; ui: BotUiPayload | null } {
@@ -240,12 +256,20 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
 
   const [selectedChannel, setSelectedChannel] = useState<ChannelItem | null>(null);
   const [activeCall, setActiveCall] = useState<CallItem | null>(null);
+  const activeCallRef = useRef<CallItem | null>(null);
+  useEffect(() => {
+    activeCallRef.current = activeCall;
+  }, [activeCall]);
   const [callExpanded, setCallExpanded] = useState(false);
   const [callCollapsed, setCallCollapsed] = useState(false);
   const [dspEnabled, setDspEnabled] = useState(true);
   const [dataSaver, setDataSaver] = useState(false);
   const dspRef = useRef<AudioDspProcessor | null>(null);
   const [incomingCall, setIncomingCall] = useState<{ room: CallItem; from: string; withVideo?: boolean } | null>(null);
+  const incomingCallRef = useRef<{ room: CallItem; from: string; withVideo?: boolean } | null>(null);
+  useEffect(() => {
+    incomingCallRef.current = incomingCall;
+  }, [incomingCall]);
   const [showConnInfo, setShowConnInfo] = useState(false);
   const [rtcStats, setRtcStats] = useState<RtcConnectionStats>({
     iceState: 'new',
@@ -285,7 +309,8 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   const [inputText, setInputText] = useState('');
   const [replyTo, setReplyTo] = useState<MessageItem | null>(null);
   const [editingMsg, setEditingMsg] = useState<MessageItem | null>(null);
-  const [botKeyboard, setBotKeyboard] = useState<string[][] | null>(null);
+  const [botKeyboard, setBotKeyboard] = useState<BotKeyboardState | null>(null);
+  const [showInputOverride, setShowInputOverride] = useState(false);
   const [activeBotModal, setActiveBotModal] = useState<{
     botUsername: string;
     chatId: string;
@@ -446,7 +471,17 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 prev.some((m) => m.id === parsed.data.id) ? prev : [...prev, parsed.data]
               );
               const { ui } = parseBotMessage(parsed.data.text || '');
-              if (ui?.keyboard) setBotKeyboard(ui.keyboard);
+              if (ui?.keyboard_remove) {
+                setBotKeyboard(null);
+                setShowInputOverride(false);
+              } else if (ui?.keyboard) {
+                setBotKeyboard({
+                  rows: normalizeBotKeyboard(ui.keyboard),
+                  replaceInput: Boolean(ui.keyboard_replace_input),
+                  botUsername: parsed.data.author,
+                });
+                if (ui.keyboard_replace_input) setShowInputOverride(false);
+              }
               if (ui?.modal && parsed.data.author !== active.username) {
                 setBotModalValues({});
                 setActiveBotModal({
@@ -484,9 +519,15 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             });
           }
           if (parsed.event === 'call.declined' && parsed.data) {
-            setIncomingCall((cur) => (cur?.room.id === parsed.data.room_id ? null : cur));
-            if (parsed.data.by !== active.username) {
-              toast.info(`@${parsed.data.by} отклонил(а) звонок`);
+            const roomId = parsed.data.room_id;
+            const byUser = parsed.data.by;
+            const matchesIncoming = incomingCallRef.current?.room.id === roomId;
+            const matchesActive = activeCallRef.current?.id === roomId;
+            if (matchesIncoming) {
+              setIncomingCall(null);
+            }
+            if ((matchesIncoming || matchesActive) && byUser && byUser !== active.username) {
+              toast.info(`@${byUser} отклонил(а) звонок`);
             }
           }
           if (parsed.event?.startsWith('webrtc.') && rtcRef.current) {
@@ -534,16 +575,25 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     if (!selectedChat) return;
     setMessages([]);
     setBotKeyboard(null);
+    setShowInputOverride(false);
     fetch(`${API_BASE}/api/chats/messages?chat_id=${encodeURIComponent(selectedChat.id)}`)
       .then((r) => r.json())
       .then((d) => {
         if (Array.isArray(d)) {
           setMessages(d);
-          // Restore latest reply keyboard if present
+          // Restore latest reply keyboard if present (unless later removed)
           for (let i = d.length - 1; i >= 0; i--) {
             const { ui } = parseBotMessage(d[i].text || '');
+            if (ui?.keyboard_remove) {
+              setBotKeyboard(null);
+              break;
+            }
             if (ui?.keyboard) {
-              setBotKeyboard(ui.keyboard);
+              setBotKeyboard({
+                rows: normalizeBotKeyboard(ui.keyboard),
+                replaceInput: Boolean(ui.keyboard_replace_input),
+                botUsername: d[i].author,
+              });
               break;
             }
           }
@@ -695,12 +745,6 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   async function handleJoinCall(room: CallItem, opts?: { withVideo?: boolean; withScreen?: boolean }) {
     if (!active) return;
     setIncomingCall(null);
-    // Clear pending incoming invite on server
-    fetch(`${API_BASE}/api/calls/decline`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token: active.token, room_id: room.id, peer_username: '' }),
-    }).catch(() => {});
 
     await fetch(`${API_BASE}/api/calls/join`, {
       method: 'POST',
@@ -713,7 +757,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     const rtc = new VondicRtcSession(
       room.id,
       active.username,
-      wsRef.current,
+      () => wsRef.current,
       (st) => setRtcStats(st),
       (remoteStream, hasVid) => {
         remoteStreamRef.current = remoteStream;
@@ -2201,82 +2245,147 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               </div>
             )}
 
-            <form onSubmit={handleSend} className={`flex shrink-0 items-center gap-2 border-t p-3 ${bgSurface}`}>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*,video/*"
-                onChange={handleFileSelected}
-                className="hidden"
-              />
-              <button
-                type="button"
-                disabled={uploading}
-                onClick={() => fileInputRef.current?.click()}
-                title="Прикрепить фото или видео (до 10 МБ)"
-                className={`btn-tactile flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${muted} ${bgItem}`}
-              >
-                {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Paperclip className="h-4 w-4" />}
-              </button>
-
-              {recording ? (
-                <div className="flex flex-1 items-center gap-2 rounded-full bg-red-500/15 px-4 py-2.5 text-xs font-medium text-red-400">
-                  <span className="h-2 w-2 animate-pulse rounded-full bg-red-500" />
-                  <span>Запись голосового... 0:{String(recordSec).padStart(2, '0')}</span>
-                </div>
-              ) : (
+            {!(botKeyboard && botKeyboard.replaceInput && !showInputOverride) && (
+              <form onSubmit={handleSend} className={`flex shrink-0 items-center gap-2 border-t p-3 ${bgSurface}`}>
                 <input
-                  type="text"
-                  value={inputText}
-                  onChange={(e) => setInputText(e.target.value)}
-                  placeholder="Сообщение..."
-                  className={`flex-1 rounded-full px-4 py-2.5 text-sm focus:outline-none ${bgInput}`}
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*,video/*"
+                  onChange={handleFileSelected}
+                  className="hidden"
                 />
-              )}
-
-              {inputText.trim() ? (
-                <button
-                  type="submit"
-                  style={{ backgroundColor: accentColor }}
-                  className="btn-tactile flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white"
-                >
-                  <Send className="h-4 w-4" />
-                </button>
-              ) : (
                 <button
                   type="button"
-                  onClick={handleToggleVoiceRecord}
-                  title={recording ? 'Остановить и отправить' : 'Записать голосовое'}
-                  className={`btn-tactile flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white ${
-                    recording ? 'bg-red-500' : 'bg-[#0077FF]'
-                  }`}
+                  disabled={uploading}
+                  onClick={() => fileInputRef.current?.click()}
+                  title="Прикрепить фото или видео (до 10 МБ)"
+                  className={`btn-tactile flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${muted} ${bgItem}`}
                 >
-                  {recording ? <Square className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+                  {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Paperclip className="h-4 w-4" />}
                 </button>
-              )}
-            </form>
 
-            {/* Bot Reply Keyboard (Telegram-style bottom quick-reply panel) */}
-            {botKeyboard && botKeyboard.length > 0 && (
-              <div className={`shrink-0 border-t p-2.5 space-y-1.5 ${bgSurface}`}>
-                <div className="flex items-center justify-between px-1">
-                  <span className={`text-[10px] font-medium ${muted}`}>Клавиатура бота</span>
-                  <button type="button" onClick={() => setBotKeyboard(null)} className={`text-[10px] ${muted} hover:text-white`}>
-                    Скрыть
+                {recording ? (
+                  <div className="flex flex-1 items-center gap-2 rounded-full bg-red-500/15 px-4 py-2.5 text-xs font-medium text-red-400">
+                    <span className="h-2 w-2 animate-pulse rounded-full bg-red-500" />
+                    <span>Запись голосового... 0:{String(recordSec).padStart(2, '0')}</span>
+                  </div>
+                ) : (
+                  <input
+                    type="text"
+                    value={inputText}
+                    onChange={(e) => setInputText(e.target.value)}
+                    placeholder="Сообщение..."
+                    className={`flex-1 rounded-full px-4 py-2.5 text-sm focus:outline-none ${bgInput}`}
+                  />
+                )}
+
+                {botKeyboard && botKeyboard.replaceInput && showInputOverride && (
+                  <button
+                    type="button"
+                    onClick={() => setShowInputOverride(false)}
+                    title="Вернуться к кнопкам бота"
+                    className={`btn-tactile rounded-full px-3 py-2 text-xs font-medium ${bgInput}`}
+                  >
+                    Кнопки
                   </button>
-                </div>
-                {botKeyboard.map((row, rIdx) => (
-                  <div key={rIdx} className="flex gap-1.5">
-                    {row.map((label, bIdx) => (
+                )}
+
+                {inputText.trim() ? (
+                  <button
+                    type="submit"
+                    style={{ backgroundColor: accentColor }}
+                    className="btn-tactile flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white"
+                  >
+                    <Send className="h-4 w-4" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleToggleVoiceRecord}
+                    title={recording ? 'Остановить и отправить' : 'Записать голосовое'}
+                    className={`btn-tactile flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white ${
+                      recording ? 'bg-red-500' : 'bg-[#0077FF]'
+                    }`}
+                  >
+                    {recording ? <Square className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+                  </button>
+                )}
+              </form>
+            )}
+
+            {/* Bot Bottom Keyboard (supports inline-style buttons & replacing message input!) */}
+            {botKeyboard && botKeyboard.rows.length > 0 && !(botKeyboard.replaceInput && showInputOverride) && (
+              <div className={`shrink-0 border-t p-3 space-y-2 ${bgSurface}`}>
+                <div className="flex items-center justify-between px-0.5">
+                  <span className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${muted}`}>
+                    <BotIcon className="h-3.5 w-3.5 text-[#0077FF]" />
+                    <span>{botKeyboard.replaceInput ? 'Меню бота' : 'Клавиатура бота'}</span>
+                  </span>
+                  <div className="flex items-center gap-2">
+                    {botKeyboard.replaceInput && (
                       <button
-                        key={bIdx}
                         type="button"
-                        onClick={() => sendChatText(label)}
-                        className={`btn-tactile flex-1 rounded-xl border border-white/[0.08] py-2 text-xs font-medium ${bgInput}`}
+                        onClick={() => setShowInputOverride(true)}
+                        className={`text-[11px] ${muted} hover:text-white`}
                       >
-                        {label}
+                        Ввести текст
                       </button>
-                    ))}
+                    )}
+                    {!botKeyboard.replaceInput && (
+                      <button
+                        type="button"
+                        onClick={() => setBotKeyboard(null)}
+                        className={`text-[11px] ${muted} hover:text-white`}
+                      >
+                        Скрыть
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {botKeyboard.rows.map((row, rIdx) => (
+                  <div key={rIdx} className="flex gap-2">
+                    {row.map((btn, bIdx) => {
+                      const cls =
+                        btn.style === 'danger'
+                          ? 'bg-red-500/90 text-white hover:bg-red-500'
+                          : btn.style === 'success'
+                            ? 'bg-[#4BB34B] text-white hover:bg-[#57C257]'
+                            : btn.style === 'primary'
+                              ? 'bg-[#0077FF] text-white hover:bg-[#1985FF]'
+                              : dark
+                                ? 'bg-white/[0.09] text-white hover:bg-white/[0.15] border border-white/[0.08]'
+                                : 'bg-[#EAEDF2] text-[#111317] hover:bg-[#DCE1E8]';
+                      if (btn.url) {
+                        return (
+                          <a
+                            key={bIdx}
+                            href={btn.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className={`btn-tactile inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 text-xs font-semibold ${cls}`}
+                          >
+                            <span>{btn.text}</span>
+                            <ExternalLink className="h-3.5 w-3.5" />
+                          </a>
+                        );
+                      }
+                      return (
+                        <button
+                          key={bIdx}
+                          type="button"
+                          onClick={() => {
+                            if (btn.callback_data) {
+                              handleBotCallback(botKeyboard.botUsername, btn.callback_data);
+                            } else {
+                              sendChatText(btn.text);
+                            }
+                          }}
+                          className={`btn-tactile flex-1 rounded-xl px-3 py-2.5 text-xs font-semibold ${cls}`}
+                        >
+                          {btn.text}
+                        </button>
+                      );
+                    })}
                   </div>
                 ))}
               </div>

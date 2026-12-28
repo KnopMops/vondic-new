@@ -13,6 +13,7 @@ from .types import (
     ModalDialog,
     ModalSubmission,
     ReplyKeyboardMarkup,
+    ReplyKeyboardRemove,
 )
 
 HandlerFn = Callable[[Any], Coroutine[Any, Any, Any]]
@@ -45,7 +46,7 @@ class Bot:
         self,
         chat_id: str,
         text: str,
-        reply_markup: Optional[InlineKeyboardMarkup | ReplyKeyboardMarkup] = None,
+        reply_markup: Optional[InlineKeyboardMarkup | ReplyKeyboardMarkup | ReplyKeyboardRemove] = None,
         modal: Optional[ModalDialog] = None,
     ) -> Dict[str, Any]:
         ui: Dict[str, Any] = {}

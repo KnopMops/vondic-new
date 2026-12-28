@@ -75,7 +75,7 @@ export class AudioDspProcessor {
 
 export class VondicRtcSession {
   public pc: RTCPeerConnection;
-  private ws: WebSocket | null;
+  private getWs: () => WebSocket | null;
   private roomId: string;
   private username: string;
   private audioTransceiver: RTCRtpTransceiver;
@@ -91,13 +91,13 @@ export class VondicRtcSession {
   constructor(
     roomId: string,
     username: string,
-    ws: WebSocket | null,
+    getWs: () => WebSocket | null,
     onStats: (stats: RtcConnectionStats) => void,
     onRemoteStream: (stream: MediaStream, hasVideo: boolean) => void
   ) {
     this.roomId = roomId;
     this.username = username;
-    this.ws = ws;
+    this.getWs = getWs;
     this.remoteStream = new MediaStream();
 
     const customStun = localStorage.getItem('vondic_stun_url');
@@ -111,15 +111,13 @@ export class VondicRtcSession {
     this.videoTransceiver = this.pc.addTransceiver('video', { direction: 'sendrecv' });
 
     this.pc.onicecandidate = (ev) => {
-      if (ev.candidate && this.ws?.readyState === WebSocket.OPEN) {
-        this.ws.send(
-          JSON.stringify({
-            event: 'webrtc.ice',
-            room_id: this.roomId,
-            from: this.username,
-            candidate: ev.candidate,
-          })
-        );
+      if (ev.candidate) {
+        this.sendSignal({
+          event: 'webrtc.ice',
+          room_id: this.roomId,
+          from: this.username,
+          candidate: ev.candidate,
+        });
       }
     };
 
@@ -269,32 +267,35 @@ export class VondicRtcSession {
     }
   }
 
-  sendJoin() {
-    if (this.ws?.readyState === WebSocket.OPEN) {
-      this.ws.send(
-        JSON.stringify({
-          event: 'webrtc.join',
-          room_id: this.roomId,
-          from: this.username,
-        })
-      );
+  private sendSignal(payload: Record<string, unknown>, retries = 4) {
+    const ws = this.getWs();
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(payload));
+      return;
     }
+    if (retries > 0 && this.pc.connectionState !== 'closed') {
+      window.setTimeout(() => this.sendSignal(payload, retries - 1), 300);
+    }
+  }
+
+  sendJoin() {
+    this.sendSignal({
+      event: 'webrtc.join',
+      room_id: this.roomId,
+      from: this.username,
+    });
   }
 
   async createOffer() {
     const offer = await this.pc.createOffer();
     if (offer.sdp) offer.sdp = tuneOpusSdp(offer.sdp, this.dataSaver);
     await this.pc.setLocalDescription(offer);
-    if (this.ws?.readyState === WebSocket.OPEN) {
-      this.ws.send(
-        JSON.stringify({
-          event: 'webrtc.offer',
-          room_id: this.roomId,
-          from: this.username,
-          sdp: offer,
-        })
-      );
-    }
+    this.sendSignal({
+      event: 'webrtc.offer',
+      room_id: this.roomId,
+      from: this.username,
+      sdp: offer,
+    });
   }
 
   async handleSignal(msg: {
@@ -321,16 +322,12 @@ export class VondicRtcSession {
       const answer = await this.pc.createAnswer();
       if (answer.sdp) answer.sdp = tuneOpusSdp(answer.sdp, this.dataSaver);
       await this.pc.setLocalDescription(answer);
-      if (this.ws?.readyState === WebSocket.OPEN) {
-        this.ws.send(
-          JSON.stringify({
-            event: 'webrtc.answer',
-            room_id: this.roomId,
-            from: this.username,
-            sdp: answer,
-          })
-        );
-      }
+      this.sendSignal({
+        event: 'webrtc.answer',
+        room_id: this.roomId,
+        from: this.username,
+        sdp: answer,
+      });
     } else if (msg.event === 'webrtc.answer' && msg.sdp) {
       if (this.pc.signalingState === 'have-local-offer') {
         await this.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));

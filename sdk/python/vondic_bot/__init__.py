@@ -13,6 +13,7 @@ from .types import (
     ModalSubmission,
     ReplyKeyboardBuilder,
     ReplyKeyboardMarkup,
+    ReplyKeyboardRemove,
 )
 
 __all__ = [
@@ -29,6 +30,7 @@ __all__ = [
     "InlineKeyboardBuilder",
     "KeyboardButton",
     "ReplyKeyboardMarkup",
+    "ReplyKeyboardRemove",
     "ReplyKeyboardBuilder",
     "ModalField",
     "ModalDialog",

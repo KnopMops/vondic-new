@@ -11,11 +11,13 @@ from vondic_bot import (
     F,
     InlineKeyboardBuilder,
     InlineKeyboardButton,
+    KeyboardButton,
     Message,
     CallbackQuery,
     ModalBuilder,
     ModalSubmission,
     ReplyKeyboardBuilder,
+    ReplyKeyboardRemove,
 )
 
 BOT_TOKEN = os.environ.get("VONDIC_BOT_TOKEN", "PASTE_YOUR_VBOT_TOKEN_HERE")
@@ -44,13 +46,25 @@ async def cmd_start(message: Message):
 
 @dp.message(Command("keyboard"))
 async def cmd_keyboard(message: Message):
+    # Клавиатура снизу ВМЕСТО поля ввода сообщения с цветными inline-кнопками
     rkb = (
-        ReplyKeyboardBuilder()
-        .row("Открыть анкету", "Мой статус")
-        .row("/start")
+        ReplyKeyboardBuilder(replace_input=True)
+        .row(
+            KeyboardButton("Открыть анкету", callback_data="open_modal", style="primary"),
+            KeyboardButton("Проверить статус", callback_data="status", style="success"),
+        )
+        .row(
+            KeyboardButton("Документация", url="https://vondic.app", style="secondary"),
+            KeyboardButton("Вернуть ввод текста", callback_data="close_keyboard", style="danger"),
+        )
         .as_markup()
     )
-    await message.answer("Вот клавиатура быстрых ответов снизу:", reply_markup=rkb)
+    await message.answer("Клавиатура бота открыта снизу вместо поля ввода:", reply_markup=rkb)
+
+
+@dp.callback_query(F.data == "close_keyboard")
+async def on_close_keyboard(callback: CallbackQuery):
+    await callback.answer("Поле ввода возвращено!", reply_markup=ReplyKeyboardRemove())
 
 
 @dp.callback_query(F.data == "open_modal")
