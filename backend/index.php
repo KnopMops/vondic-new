@@ -148,6 +148,18 @@ function handle(string $method, string $path, string $body): string {
         return search_controller_global($req);
     }
 
+    // Lightweight GraphQL endpoint (channels / calls / users)
+    if (route_is($req, "POST", "/graphql")) {
+        $q = $req->param("query");
+        if (str_contains($q, "channels")) {
+            return "{\"data\":{\"channels\":" . channels_service_list() . "}}";
+        }
+        if (str_contains($q, "calls")) {
+            return "{\"data\":{\"calls\":" . calls_service_list() . "}}";
+        }
+        return json_ok(["data" => "ok"]);
+    }
+
     return json_not_found($method, $path);
 }
 

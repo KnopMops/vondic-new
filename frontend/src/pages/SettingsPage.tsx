@@ -1,0 +1,395 @@
+import { useEffect, useState } from 'react';
+import {
+  ArrowLeft,
+  User,
+  Palette,
+  ShieldCheck,
+  Users,
+  Headphones,
+  Check,
+  Mail,
+  LogOut,
+  Plus,
+  Loader2,
+} from 'lucide-react';
+import { Toaster, toast } from 'sonner';
+import {
+  getAccounts,
+  getActiveAccount,
+  switchAccount,
+  removeAccount,
+  MAX_ACCOUNTS,
+} from '../lib/accounts';
+import { trpc } from '../lib/apiClient';
+
+interface SettingsPageProps {
+  onNavigate: (path: string) => void;
+}
+
+const ACCENTS = ['#0077FF', '#7C3AED', '#EC4899', '#10B981', '#F59E0B', '#06B6D4'];
+
+export function SettingsPage({ onNavigate }: SettingsPageProps) {
+  const [, setTick] = useState(0);
+  const accounts = getAccounts();
+  const active = getActiveAccount();
+
+  const [tab, setTab] = useState<'profile' | 'appearance' | 'security' | 'accounts' | 'webrtc'>('profile');
+  const [displayName, setDisplayName] = useState(active?.username || '');
+  const [bio, setBio] = useState('');
+  const [avatarUrl, setAvatarUrl] = useState('');
+
+  const [theme, setTheme] = useState(() => localStorage.getItem('vondic_theme') || 'dark');
+  const [accent, setAccent] = useState(() => localStorage.getItem('vondic_accent') || '#0077FF');
+  const [fontSize, setFontSize] = useState(() => localStorage.getItem('vondic_font_size') || '14');
+
+  const [email, setEmail] = useState('');
+  const [code, setCode] = useState('');
+  const [codeSent, setCodeSent] = useState(false);
+
+  const [stunUrl, setStunUrl] = useState(
+    () => localStorage.getItem('vondic_stun_url') || 'stun:stun.l.google.com:19302'
+  );
+  const [noiseSuppression, setNoiseSuppression] = useState(true);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!active) return;
+    trpc.users.me
+      .query(active.token)
+      .then((u) => {
+        if (u && !u.error) {
+          if (u.display_name) setDisplayName(u.display_name);
+          if (u.bio) setBio(u.bio);
+          if (u.avatar_url) setAvatarUrl(u.avatar_url);
+        }
+      })
+      .catch(() => {});
+  }, [active?.token]);
+
+  if (!active) {
+    onNavigate('/login');
+    return null;
+  }
+
+  async function handleSaveProfile() {
+    setSaving(true);
+    try {
+      const res = await trpc.users.setup.mutate({
+        token: active!.token,
+        display_name: displayName || active!.username,
+        bio,
+        avatar_url: avatarUrl,
+        theme,
+        accent_color: accent,
+      });
+      if (res.error) toast.error(res.message);
+      else {
+        localStorage.setItem('vondic_theme', theme);
+        localStorage.setItem('vondic_accent', accent);
+        localStorage.setItem('vondic_font_size', fontSize);
+        toast.success('Настройки сохранены');
+      }
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleSend2fa() {
+    const res = await trpc.auth.send2fa.mutate({ token: active!.token, email });
+    if (res.error) toast.error(res.message);
+    else {
+      setCodeSent(true);
+      toast.success('6-значный код отправлен на почту');
+    }
+  }
+
+  async function handleVerify2fa() {
+    const res = await trpc.auth.verify2fa.mutate({ token: active!.token, code });
+    if (res.error) toast.error(res.message);
+    else toast.success('2FA успешно включена!');
+  }
+
+  return (
+    <div className="min-h-screen bg-[#0D1017] text-[#F3F5F8]">
+      <Toaster theme="dark" position="bottom-right" />
+
+      <div className="mx-auto max-w-5xl px-4 py-8">
+        <div className="mb-6 flex items-center justify-between">
+          <button
+            type="button"
+            onClick={() => onNavigate('/web')}
+            className="btn-tactile inline-flex items-center gap-2 rounded-xl border border-white/10 bg-[#171A23] px-3.5 py-2 text-xs font-medium text-white hover:bg-white/10"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            <span>Вернуться в чаты</span>
+          </button>
+          <span className="text-xs text-[#8A94A6]">Настройки Vondic · @{active.username}</span>
+        </div>
+
+        <div className="grid gap-5 md:grid-cols-[240px_1fr]">
+          {/* Sidebar */}
+          <aside className="space-y-1 rounded-2xl border border-white/[0.08] bg-[#151821] p-2.5 h-fit">
+            {(
+              [
+                ['profile', User, 'Профиль'],
+                ['appearance', Palette, 'Оформление'],
+                ['security', ShieldCheck, 'Приватность и 2FA'],
+                ['accounts', Users, `Аккаунты (${accounts.length}/${MAX_ACCOUNTS})`],
+                ['webrtc', Headphones, 'Звонки и WebRTC'],
+              ] as const
+            ).map(([k, Icon, label]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setTab(k)}
+                className={`flex w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-left text-xs font-medium transition-colors ${
+                  tab === k
+                    ? 'bg-gradient-to-r from-[#0077FF] to-[#4F7CFF] text-white'
+                    : 'text-[#A3ACBC] hover:bg-white/[0.05] hover:text-white'
+                }`}
+              >
+                <Icon className="h-4 w-4" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </aside>
+
+          {/* Content */}
+          <section className="rounded-2xl border border-white/[0.08] bg-[#151821] p-6">
+            {tab === 'profile' && (
+              <div className="space-y-4">
+                <h2 className="text-lg font-semibold">Профиль</h2>
+                <div>
+                  <label className="mb-1.5 block text-xs text-[#8A94A6]">Отображаемое имя</label>
+                  <input
+                    type="text"
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    className="w-full rounded-xl border border-white/10 bg-[#0D1017] px-3.5 py-2.5 text-sm text-white focus:border-[#0077FF] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs text-[#8A94A6]">О себе (Bio)</label>
+                  <textarea
+                    rows={3}
+                    value={bio}
+                    onChange={(e) => setBio(e.target.value)}
+                    className="w-full rounded-xl border border-white/10 bg-[#0D1017] px-3.5 py-2.5 text-sm text-white focus:border-[#0077FF] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs text-[#8A94A6]">URL аватарки</label>
+                  <input
+                    type="url"
+                    value={avatarUrl}
+                    onChange={(e) => setAvatarUrl(e.target.value)}
+                    placeholder="https://..."
+                    className="w-full rounded-xl border border-white/10 bg-[#0D1017] px-3.5 py-2.5 text-sm text-white focus:border-[#0077FF] focus:outline-none"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={handleSaveProfile}
+                  className="btn-tactile inline-flex items-center gap-2 rounded-xl bg-[#0077FF] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#1985FF]"
+                >
+                  {saving && <Loader2 className="h-4 w-4 animate-spin" />}
+                  Сохранить профиль
+                </button>
+              </div>
+            )}
+
+            {tab === 'appearance' && (
+              <div className="space-y-5">
+                <h2 className="text-lg font-semibold">Оформление и цвета</h2>
+                <div className="grid grid-cols-3 gap-3">
+                  {[
+                    ['dark', 'Тёмная'],
+                    ['midnight', 'Полночь'],
+                    ['light', 'Светлая'],
+                  ].map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setTheme(id)}
+                      className={`rounded-xl border p-3 text-xs font-medium ${
+                        theme === id ? 'border-[#0077FF] bg-[#0077FF]/15 text-white' : 'border-white/10 bg-[#0D1017] text-[#8A94A6]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <div>
+                  <div className="mb-2 text-xs text-[#8A94A6]">Акцентный цвет</div>
+                  <div className="flex gap-2.5">
+                    {ACCENTS.map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => setAccent(c)}
+                        className="flex h-9 w-9 items-center justify-center rounded-full border-2"
+                        style={{ backgroundColor: c, borderColor: accent === c ? '#fff' : 'transparent' }}
+                      >
+                        {accent === c && <Check className="h-4 w-4 text-white" />}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <div className="mb-2 text-xs text-[#8A94A6]">Размер шрифта сообщений ({fontSize}px)</div>
+                  <input
+                    type="range"
+                    min="12"
+                    max="18"
+                    value={fontSize}
+                    onChange={(e) => setFontSize(e.target.value)}
+                    className="w-full accent-[#0077FF]"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={handleSaveProfile}
+                  className="btn-tactile rounded-xl bg-[#0077FF] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#1985FF]"
+                >
+                  Применить оформление
+                </button>
+              </div>
+            )}
+
+            {tab === 'security' && (
+              <div className="space-y-4">
+                <h2 className="text-lg font-semibold">Приватность и 2FA</h2>
+                <div className="rounded-xl border border-[#10B981]/30 bg-[#10B981]/10 p-4 text-xs text-[#34D399]">
+                  Шифрование сообщений VProto AEAD (SHA-256 CTR + HMAC-SHA256) активно для всех чатов.
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="Почта для 2FA (mail.ru / yandex.ru)"
+                    className="flex-1 rounded-xl border border-white/10 bg-[#0D1017] px-3.5 py-2.5 text-sm text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSend2fa}
+                    className="btn-tactile inline-flex items-center gap-1.5 rounded-xl bg-[#0077FF] px-4 py-2.5 text-xs font-medium text-white"
+                  >
+                    <Mail className="h-4 w-4" />
+                    Отправить код
+                  </button>
+                </div>
+                {codeSent && (
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={code}
+                      onChange={(e) => setCode(e.target.value)}
+                      placeholder="6-значный код"
+                      className="flex-1 rounded-xl border border-white/10 bg-[#0D1017] px-3.5 py-2.5 text-sm text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleVerify2fa}
+                      className="btn-tactile rounded-xl bg-[#10B981] px-4 py-2.5 text-xs font-semibold text-white"
+                    >
+                      Подтвердить
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {tab === 'accounts' && (
+              <div className="space-y-3">
+                <h2 className="text-lg font-semibold">Аккаунты и постоянные сессии</h2>
+                {accounts.map((acc) => (
+                  <div
+                    key={acc.username}
+                    className="flex items-center justify-between rounded-xl border border-white/[0.07] bg-[#0D1017] px-4 py-3"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        switchAccount(acc.username);
+                        setTick((t) => t + 1);
+                        toast.success(`Выбран @${acc.username}`);
+                      }}
+                      className="flex items-center gap-3 text-left"
+                    >
+                      <div className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-[#0077FF] to-[#7C3AED] text-xs font-bold text-white">
+                        {acc.username[0]?.toUpperCase()}
+                      </div>
+                      <div>
+                        <div className="text-sm font-semibold">@{acc.username}</div>
+                        <div className="text-[11px] text-[#34D399]">
+                          {acc.username === active.username ? 'Активная сессия' : 'Нажмите для переключения'}
+                        </div>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        trpc.auth.logout.mutate({ token: acc.token }).catch(() => {});
+                        removeAccount(acc.username);
+                        setTick((t) => t + 1);
+                      }}
+                      className="rounded-lg p-2 text-[#8A94A6] hover:text-red-400"
+                    >
+                      <LogOut className="h-4 w-4" />
+                    </button>
+                  </div>
+                ))}
+                {accounts.length < MAX_ACCOUNTS && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('/login')}
+                    className="btn-tactile inline-flex items-center gap-2 rounded-xl border border-dashed border-white/15 px-4 py-2.5 text-xs font-medium text-[#4F9EFF]"
+                  >
+                    <Plus className="h-4 w-4" />
+                    Добавить аккаунт ({accounts.length}/{MAX_ACCOUNTS})
+                  </button>
+                )}
+              </div>
+            )}
+
+            {tab === 'webrtc' && (
+              <div className="space-y-4">
+                <h2 className="text-lg font-semibold">Звонки и WebRTC (STUN)</h2>
+                <div>
+                  <label className="mb-1.5 block text-xs text-[#8A94A6]">STUN-сервер (для NAT traversal)</label>
+                  <input
+                    type="text"
+                    value={stunUrl}
+                    onChange={(e) => setStunUrl(e.target.value)}
+                    className="w-full rounded-xl border border-white/10 bg-[#0D1017] px-3.5 py-2.5 text-sm text-white"
+                  />
+                </div>
+                <label className="flex items-center gap-3 text-sm text-[#D1D5DB]">
+                  <input
+                    type="checkbox"
+                    checked={noiseSuppression}
+                    onChange={(e) => setNoiseSuppression(e.target.checked)}
+                    className="h-4 w-4 accent-[#0077FF]"
+                  />
+                  <span>Шумоподавление (Opus 48 kHz)</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    localStorage.setItem('vondic_stun_url', stunUrl);
+                    toast.success('Настройки WebRTC и STUN сохранены');
+                  }}
+                  className="btn-tactile rounded-xl bg-[#0077FF] px-5 py-2.5 text-sm font-medium text-white"
+                >
+                  Сохранить WebRTC
+                </button>
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}

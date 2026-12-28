@@ -3,6 +3,7 @@ import { LoginPage } from './pages/LoginPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { OAuthAuthorizePage } from './pages/OAuthAuthorizePage';
 import { SetupPage } from './pages/SetupPage';
+import { SettingsPage } from './pages/SettingsPage';
 import { WebAppPage } from './pages/WebAppPage';
 
 export default function App() {
@@ -38,6 +39,7 @@ export default function App() {
   if (pathname === '/register') return <RegisterPage onNavigate={navigate} />;
   if (pathname === '/oauth/authorize') return <OAuthAuthorizePage onNavigate={navigate} />;
   if (pathname === '/setup') return <SetupPage onNavigate={navigate} />;
+  if (pathname === '/settings') return <SettingsPage onNavigate={navigate} />;
 
   return <WebAppPage onNavigate={navigate} />;
 

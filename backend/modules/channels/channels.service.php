@@ -53,6 +53,16 @@ function channels_service_publish(string $token, string $slug, string $text): st
     if ($slug === "" || $text === "") {
         return json_error("validation_error", "Укажите slug канала и текст поста");
     }
+    $cq = orm_table("channels");
+    $cq->where("slug", $slug);
+    $cq->limit(1);
+    $ch = pg_first_row($cq->selectJson());
+    if ($ch["slug"] === "") {
+        return json_error("not_found", "Канал не найден");
+    }
+    if ($ch["owner"] !== "" && $ch["owner"] !== $me) {
+        return json_error("forbidden", "Публиковать посты может только владелец канала");
+    }
     $pid = gen_id("post");
     $ins = orm_table("channel_posts");
     $ins->insert([

@@ -36,6 +36,7 @@ import {
   removeAccount,
   MAX_ACCOUNTS,
 } from '../lib/accounts';
+import { VondicRtcSession } from '../lib/webrtc';
 
 const API_BASE = 'http://127.0.0.1:8080';
 const WS_URL = 'ws://127.0.0.1:8081/';
@@ -53,6 +54,7 @@ interface ChatItem {
 interface ChannelItem {
   slug: string;
   title: string;
+  owner?: string;
   subscribers: string;
 }
 
@@ -114,6 +116,8 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   const [micMuted, setMicMuted] = useState(false);
   const [camOff, setCamOff] = useState(true);
   const [screenSharing, setScreenSharing] = useState(false);
+  const [iceState, setIceState] = useState('STUN готов');
+  const rtcRef = useRef<VondicRtcSession | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -197,6 +201,9 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             prev.some((c) => c.id === parsed.data.id) ? prev : [parsed.data, ...prev]
           );
         }
+        if (parsed.event?.startsWith('webrtc.') && rtcRef.current) {
+          rtcRef.current.handleSignal(parsed);
+        }
       } catch {
         // ignore
       }
@@ -225,12 +232,15 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   }, [selectedChannel?.slug]);
 
   function stopAllMedia() {
+    rtcRef.current?.close();
+    rtcRef.current = null;
     localStreamRef.current?.getTracks().forEach((t) => t.stop());
     localStreamRef.current = null;
     screenStreamRef.current?.getTracks().forEach((t) => t.stop());
     screenStreamRef.current = null;
     setCamOff(true);
     setScreenSharing(false);
+    setIceState('отключён');
   }
 
   async function handleJoinCall(room: CallItem) {
@@ -241,12 +251,22 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       body: JSON.stringify({ token: active.token, room_id: room.id }),
     });
     setActiveCall(room);
+    const rtc = new VondicRtcSession(
+      room.id,
+      active.username,
+      wsRef.current,
+      (st) => setIceState(st),
+      () => {}
+    );
+    rtcRef.current = rtc;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
       localStreamRef.current = stream;
+      rtc.addStream(stream);
+      await rtc.createOffer();
       setMicMuted(false);
     } catch {
-      toast.info('Микрофон недоступен — вы подключены в режиме слушателя');
+      toast.info('Микрофон недоступен — подключено в режиме слушателя (STUN)');
       setMicMuted(true);
     }
   }
@@ -540,7 +560,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
           </button>
           <button
             type="button"
-            onClick={() => onNavigate('/setup')}
+            onClick={() => onNavigate('/settings')}
             title="Настройки"
             className={`btn-tactile flex h-10 w-10 items-center justify-center rounded-xl ${muted} ${bgItem}`}
           >
@@ -869,7 +889,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                   <h3 className="text-base font-bold">{activeCall.title}</h3>
                   <div className="flex items-center gap-1.5 text-xs text-[#4BB34B]">
                     <span className="h-2 w-2 rounded-full bg-[#4BB34B]" />
-                    <span>HD · 48 kHz Opus · WebRTC</span>
+                    <span>HD · 48 kHz Opus · WebRTC STUN ({iceState})</span>
                   </div>
                 </div>
               </div>
@@ -956,21 +976,19 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 return (
                   <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
                     <div
-                      className={`max-w-md rounded-2xl px-3.5 py-2 text-sm shadow-sm ${
+                      className={`max-w-[75%] overflow-hidden rounded-2xl px-3.5 py-2 text-sm shadow-sm ${
                         mine
-                          ? 'bg-[#0077FF] text-white rounded-br-md'
+                          ? 'bg-gradient-to-br from-[#0077FF] to-[#4F7CFF] text-white rounded-br-md'
                           : dark
                             ? 'bg-[#17191E] border border-[#262932] rounded-bl-md'
                             : 'bg-white border border-[#DCE1E6] rounded-bl-md'
                       }`}
                     >
                       {!mine && <div className="mb-0.5 text-[11px] font-semibold text-[#3390EC]">@{m.author}</div>}
-                      <div className="flex items-end gap-2">
-                        <span className="break-words">{m.text}</span>
-                        <span className={`inline-flex shrink-0 items-center gap-0.5 text-[10px] ${mine ? 'text-white/75' : muted}`}>
-                          {fmtTime(m.ts)}
-                          {mine && <CheckCheck className="h-3 w-3" />}
-                        </span>
+                      <div className="whitespace-pre-wrap break-all leading-relaxed">{m.text}</div>
+                      <div className={`mt-1 flex justify-end items-center gap-1 text-[10px] ${mine ? 'text-white/75' : muted}`}>
+                        <span>{fmtTime(m.ts)}</span>
+                        {mine && <CheckCheck className="h-3 w-3" />}
                       </div>
                     </div>
                   </div>
@@ -1026,21 +1044,27 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               ))}
             </div>
 
-            <form onSubmit={handleSend} className={`flex items-center gap-2 border-t p-3 ${bgSurface}`}>
-              <input
-                type="text"
-                value={inputText}
-                onChange={(e) => setInputText(e.target.value)}
-                placeholder="Опубликовать пост..."
-                className={`flex-1 rounded-full px-4 py-2.5 text-sm focus:outline-none ${bgInput}`}
-              />
-              <button
-                type="submit"
-                className="btn-tactile flex h-10 w-10 items-center justify-center rounded-full bg-[#0077FF] text-white hover:bg-[#1985FF]"
-              >
-                <Send className="h-4 w-4" />
-              </button>
-            </form>
+            {!selectedChannel.owner || selectedChannel.owner === active.username ? (
+              <form onSubmit={handleSend} className={`flex items-center gap-2 border-t p-3 ${bgSurface}`}>
+                <input
+                  type="text"
+                  value={inputText}
+                  onChange={(e) => setInputText(e.target.value)}
+                  placeholder="Опубликовать пост..."
+                  className={`flex-1 rounded-full px-4 py-2.5 text-sm focus:outline-none ${bgInput}`}
+                />
+                <button
+                  type="submit"
+                  className="btn-tactile flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-r from-[#0077FF] to-[#4F7CFF] text-white"
+                >
+                  <Send className="h-4 w-4" />
+                </button>
+              </form>
+            ) : (
+              <div className={`border-t py-3 text-center text-xs ${bgSurface} ${muted}`}>
+                Публиковать посты в этот канал может только владелец (@{selectedChannel.owner})
+              </div>
+            )}
           </>
         ) : (
           <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
