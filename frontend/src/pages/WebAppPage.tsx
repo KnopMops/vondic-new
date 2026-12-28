@@ -390,97 +390,119 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     return () => clearTimeout(timer);
   }, [searchQ]);
 
-  // Real-time WebSocket (strictly filters messages by active chat_id!)
+  // Real-time WebSocket with auto-reconnect (StrictMode & Firefox IPv4 safe)
   useEffect(() => {
     if (!active) return;
-    const ws = new WebSocket(`${WS_URL}?user=${encodeURIComponent(active.username)}`);
-    wsRef.current = ws;
-    ws.onmessage = (ev) => {
-      try {
-        const parsed = JSON.parse(ev.data);
-        if (parsed.event === 'presence.update' && parsed.username) {
-          setOnlineUsers((prev) =>
-            parsed.online
-              ? prev.includes(parsed.username)
-                ? prev
-                : [...prev, parsed.username]
-              : prev.filter((u) => u !== parsed.username)
-          );
-          if (!parsed.online && parsed.last_seen) {
-            setLastSeenMap((prev) => ({ ...prev, [parsed.username]: parsed.last_seen }));
+    let disposed = false;
+    let reconnectTimer: number | null = null;
+    let ws: WebSocket | null = null;
+
+    const connect = () => {
+      if (disposed) return;
+      ws = new WebSocket(`${WS_URL}?user=${encodeURIComponent(active.username)}`);
+      wsRef.current = ws;
+
+      ws.onmessage = (ev) => {
+        try {
+          const parsed = JSON.parse(ev.data);
+          if (parsed.event === 'presence.update' && parsed.username) {
+            setOnlineUsers((prev) =>
+              parsed.online
+                ? prev.includes(parsed.username)
+                  ? prev
+                  : [...prev, parsed.username]
+                : prev.filter((u) => u !== parsed.username)
+            );
+            if (!parsed.online && parsed.last_seen) {
+              setLastSeenMap((prev) => ({ ...prev, [parsed.username]: parsed.last_seen }));
+            }
           }
-        }
-        if (parsed.event === 'chat.new' && parsed.data) {
-          const members: string = parsed.data.members || '';
-          if (members.includes(`,${active.username},`)) {
-            setChats((prev) =>
+          if (parsed.event === 'chat.new' && parsed.data) {
+            const members: string = parsed.data.members || '';
+            if (members.includes(`,${active.username},`)) {
+              setChats((prev) =>
+                prev.some((c) => c.id === parsed.data.id) ? prev : [parsed.data, ...prev]
+              );
+            }
+          }
+          if (parsed.event === 'friend.update') {
+            fetch(`${API_BASE}/api/friends?token=${encodeURIComponent(active.token)}`)
+              .then((r) => r.json())
+              .then((d) => Array.isArray(d) && setFriends(d))
+              .catch(() => {});
+          }
+          if (parsed.event === 'message.new' && parsed.data) {
+            if (selectedChatRef.current && parsed.data.chat_id === selectedChatRef.current.id) {
+              setMessages((prev) =>
+                prev.some((m) => m.id === parsed.data.id) ? prev : [...prev, parsed.data]
+              );
+              const { ui } = parseBotMessage(parsed.data.text || '');
+              if (ui?.keyboard) setBotKeyboard(ui.keyboard);
+              if (ui?.modal && parsed.data.author !== active.username) {
+                setBotModalValues({});
+                setActiveBotModal({
+                  botUsername: parsed.data.author,
+                  chatId: parsed.data.chat_id,
+                  modal: ui.modal,
+                });
+              }
+            }
+          }
+          if (parsed.event === 'message.edited' && parsed.data) {
+            setMessages((prev) =>
+              prev.map((m) => (m.id === parsed.data.id ? { ...m, text: parsed.data.text } : m))
+            );
+          }
+          if (parsed.event === 'message.deleted' && parsed.data) {
+            setMessages((prev) => prev.filter((m) => m.id !== parsed.data.id));
+          }
+          if (parsed.event === 'message.reacted' && parsed.data) {
+            setMessages((prev) =>
+              prev.map((m) => (m.id === parsed.data.id ? { ...m, reactions: parsed.data.reactions } : m))
+            );
+          }
+          if (parsed.event === 'call.created' && parsed.data) {
+            setCalls((prev) =>
               prev.some((c) => c.id === parsed.data.id) ? prev : [parsed.data, ...prev]
             );
           }
-        }
-        if (parsed.event === 'friend.update') {
-          fetch(`${API_BASE}/api/friends?token=${encodeURIComponent(active.token)}`)
-            .then((r) => r.json())
-            .then((d) => Array.isArray(d) && setFriends(d))
-            .catch(() => {});
-        }
-        if (parsed.event === 'message.new' && parsed.data) {
-          if (selectedChatRef.current && parsed.data.chat_id === selectedChatRef.current.id) {
-            setMessages((prev) =>
-              prev.some((m) => m.id === parsed.data.id) ? prev : [...prev, parsed.data]
-            );
-            const { ui } = parseBotMessage(parsed.data.text || '');
-            if (ui?.keyboard) setBotKeyboard(ui.keyboard);
-            if (ui?.modal && parsed.data.author !== active.username) {
-              setBotModalValues({});
-              setActiveBotModal({
-                botUsername: parsed.data.author,
-                chatId: parsed.data.chat_id,
-                modal: ui.modal,
-              });
+          if (parsed.event === 'call.invite' && parsed.data && parsed.data.to === active.username) {
+            const d = parsed.data;
+            setIncomingCall({
+              room: { id: d.room_id, title: d.title || d.from, codec: 'opus-48khz-hd', participants: '1' },
+              from: d.from,
+              withVideo: d.with_video === 'true',
+            });
+          }
+          if (parsed.event === 'call.declined' && parsed.data) {
+            setIncomingCall((cur) => (cur?.room.id === parsed.data.room_id ? null : cur));
+            if (parsed.data.by !== active.username) {
+              toast.info(`@${parsed.data.by} отклонил(а) звонок`);
             }
           }
-        }
-        if (parsed.event === 'message.edited' && parsed.data) {
-          setMessages((prev) =>
-            prev.map((m) => (m.id === parsed.data.id ? { ...m, text: parsed.data.text } : m))
-          );
-        }
-        if (parsed.event === 'message.deleted' && parsed.data) {
-          setMessages((prev) => prev.filter((m) => m.id !== parsed.data.id));
-        }
-        if (parsed.event === 'message.reacted' && parsed.data) {
-          setMessages((prev) =>
-            prev.map((m) => (m.id === parsed.data.id ? { ...m, reactions: parsed.data.reactions } : m))
-          );
-        }
-        if (parsed.event === 'call.created' && parsed.data) {
-          setCalls((prev) =>
-            prev.some((c) => c.id === parsed.data.id) ? prev : [parsed.data, ...prev]
-          );
-        }
-        if (parsed.event === 'call.invite' && parsed.data && parsed.data.to === active.username) {
-          const d = parsed.data;
-          setIncomingCall({
-            room: { id: d.room_id, title: d.title || d.from, codec: 'opus-48khz-hd', participants: '1' },
-            from: d.from,
-            withVideo: d.with_video === 'true',
-          });
-        }
-        if (parsed.event === 'call.declined' && parsed.data) {
-          setIncomingCall((cur) => (cur?.room.id === parsed.data.room_id ? null : cur));
-          if (parsed.data.by !== active.username) {
-            toast.info(`@${parsed.data.by} отклонил(а) звонок`);
+          if (parsed.event?.startsWith('webrtc.') && rtcRef.current) {
+            rtcRef.current.handleSignal(parsed);
           }
+        } catch {
+          // ignore
         }
-        if (parsed.event?.startsWith('webrtc.') && rtcRef.current) {
-          rtcRef.current.handleSignal(parsed);
+      };
+
+      ws.onclose = () => {
+        if (!disposed) {
+          reconnectTimer = window.setTimeout(connect, 2000);
         }
-      } catch {
-        // ignore
+      };
+    };
+
+    connect();
+    return () => {
+      disposed = true;
+      if (reconnectTimer) window.clearTimeout(reconnectTimer);
+      if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+        ws.close();
       }
     };
-    return () => ws.close();
   }, [active?.token, active?.username]);
 
   useEffect(() => {
