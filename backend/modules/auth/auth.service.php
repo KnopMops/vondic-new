@@ -47,17 +47,64 @@ function auth_service_login(string $username, string $password): string {
         return json_error("invalid_credentials", "Неверный пароль");
     }
 
-    $token = auth_issue_token($user["id"], $username);
+    // Tracker on login: IP, GeoIP (country/city), device, browser + cross-session anomaly check
+    $info = auth_collect_tracker_info();
+    $securityAlert = auth_check_session_anomaly($username, $info, "", true);
+    $token = auth_issue_token_with_info($user["id"], $username, $info);
+
     $done = "false";
     if ($user["setup_complete"] === "t" || $user["setup_complete"] === "true") {
         $done = "true";
+    }
+    $vpnMsg = "";
+    if ($info["vpn_warning"] === "true") {
+        $vpnMsg = "Отключите VPN для корректной работы Vondic";
     }
     return json_ok([
         "id" => $user["id"],
         "username" => $username,
         "token" => $token,
-        "setup_complete" => $done
+        "setup_complete" => $done,
+        "ip" => $info["ip"],
+        "country" => $info["country"],
+        "country_code" => $info["country_code"],
+        "city" => $info["city"],
+        "device" => $info["device"],
+        "browser" => $info["browser"],
+        "is_russia" => $info["is_russia"],
+        "vpn_warning" => $info["vpn_warning"],
+        "vpn_message" => $vpnMsg,
+        "security_alert" => $securityAlert
     ]);
+}
+
+function auth_service_sessions(string $token): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $q = orm_table("sessions");
+    $q->select("token, ip, country, country_code, city, device, browser, created_at, last_active");
+    $q->where("username", $me);
+    $q->orderBy("created_at", "DESC");
+    $q->limit(30);
+    return $q->selectJson();
+}
+
+function auth_service_revoke_session(string $token, string $targetToken): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    if ($targetToken === "") {
+        return json_error("validation_error", "Укажите токен сессии");
+    }
+    jwt_revoke($targetToken);
+    $q = orm_table("sessions");
+    $q->where("username", $me);
+    $q->where("token", $targetToken);
+    $q->delete();
+    return json_ok(["revoked" => "true"]);
 }
 
 function auth_service_2fa_send(string $token, string $email): string {

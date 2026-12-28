@@ -47,3 +47,15 @@ function auth_controller_2fa_send(Request $req): string {
 function auth_controller_2fa_verify(Request $req): string {
     return auth_service_2fa_verify($req->param("token"), trim($req->param("code")));
 }
+
+function auth_controller_sessions(Request $req): string {
+    $token = $req->query("token");
+    if ($token === "") {
+        $token = $req->param("token");
+    }
+    return auth_service_sessions($token);
+}
+
+function auth_controller_revoke_session(Request $req): string {
+    return auth_service_revoke_session($req->param("token"), trim($req->param("session_token")));
+}

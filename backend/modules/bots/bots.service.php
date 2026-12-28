@@ -3,7 +3,7 @@
 function bots_push_message_to_chat(string $chatId, string $botUsername, string $text): string {
     $mid = gen_id("msg");
     $ts = now_ms();
-    $stored = vproto_encrypt($text, env_get("VPROTO_MASTER_KEY"));
+    $stored = vproto_encrypt($text, vproto_key());
     $ins = orm_table("messages");
     $ins->insert([
         "id" => $mid,
@@ -12,6 +12,7 @@ function bots_push_message_to_chat(string $chatId, string $botUsername, string $
         "text" => $stored,
         "ts" => $ts
     ]);
+    cache_del("chat_msgs:" . $chatId);
     $m = new MessageModel($mid, $chatId, $botUsername, $text, $ts);
     $json = $m->toJson();
     ws_broadcast("{\"event\":\"message.new\",\"data\":" . $json . "}");

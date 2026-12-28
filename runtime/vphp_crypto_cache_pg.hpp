@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -282,6 +283,31 @@ inline std::string vproto_decrypt(const std::string& token, const std::string& s
     return pt;
 }
 
+// Helper: RFC 8259 JSON string escaping for PostgreSQL & decrypted values
+inline void pg_append_json_escaped(std::string& out, const std::string& s) {
+    static constexpr char hex[] = "0123456789abcdef";
+    for (unsigned char c : s) {
+        switch (c) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\b': out += "\\b"; break;
+            case '\f': out += "\\f"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (c < 0x20) {
+                    out += "\\u00";
+                    out.push_back(hex[(c >> 4) & 0xF]);
+                    out.push_back(hex[c & 0xF]);
+                } else {
+                    out.push_back(static_cast<char>(c));
+                }
+                break;
+        }
+    }
+}
+
 // Decrypts all "vp1:..." values inside a JSON array string returned by PostgreSQL
 inline std::string vproto_decrypt_json(const std::string& json_str, const std::string& secret) {
     if (secret.empty()) return json_str;
@@ -302,13 +328,12 @@ inline std::string vproto_decrypt_json(const std::string& json_str, const std::s
         }
         std::string token = json_str.substr(idx + 1, end_q - (idx + 1));
         std::string plain = vproto_decrypt(token, secret);
-        out.push_back('"');
-        for (char c : plain) {
-            if (c == '"') out += "\\\"";
-            else if (c == '\\') out += "\\\\";
-            else if (c == '\n') out += "\\n";
-            else out.push_back(c);
+        if (plain.empty() && !token.empty()) {
+            // Keep original token if decryption failed (e.g. rotated key)
+            plain = token;
         }
+        out.push_back('"');
+        pg_append_json_escaped(out, plain);
         out.push_back('"');
         pos = end_q + 1;
     }
@@ -437,11 +462,17 @@ inline bool pg_connect(const std::string& host, int64_t port, const std::string&
     c.fd = socket(AF_INET, SOCK_STREAM, 0);
     if (c.fd < 0) { c.last_error = "socket failed"; return false; }
 #endif
-    sockaddr_in addr{};
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons(static_cast<uint16_t>(port));
-    inet_pton(AF_INET, host.c_str(), &addr.sin_addr);
-    if (connect(c.fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
+    addrinfo hints{}, *res = nullptr;
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    std::string port_str = std::to_string(port);
+    if (getaddrinfo(host.c_str(), port_str.c_str(), &hints, &res) != 0 || !res) {
+        c.last_error = "resolve host failed";
+        return false;
+    }
+    int conn_rc = connect(c.fd, res->ai_addr, static_cast<int>(res->ai_addrlen));
+    freeaddrinfo(res);
+    if (conn_rc < 0) {
         c.last_error = "connect failed";
         return false;
     }
@@ -552,7 +583,11 @@ inline std::string pg_query_json(const std::string& sql) {
                     pos += static_cast<size_t>(flen);
                 }
                 std::string cname = i < cols.size() ? cols[i] : ("col" + std::to_string(i));
-                json_rows += "\"" + cname + "\":\"" + val + "\"";
+                json_rows += "\"";
+                pg_append_json_escaped(json_rows, cname);
+                json_rows += "\":\"";
+                pg_append_json_escaped(json_rows, val);
+                json_rows += "\"";
             }
             json_rows += "}";
         } else if (type == 'Z') {

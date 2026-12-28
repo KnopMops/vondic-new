@@ -24,6 +24,7 @@ require_once "modules/calls/calls.controller.php";
 require_once "modules/keys/keys.controller.php";
 require_once "modules/bots/bots.controller.php";
 require_once "modules/search/search.controller.php";
+require_once "modules/tracker/tracker.controller.php";
 
 function handle(string $method, string $path, string $body): string {
     $req = new Request($method, $path, $body);
@@ -50,6 +51,17 @@ function handle(string $method, string $path, string $body): string {
     }
     if (route_is($req, "POST", "/api/auth/2fa/verify")) {
         return auth_controller_2fa_verify($req);
+    }
+    if (route_is($req, "GET", "/api/auth/sessions")) {
+        return auth_controller_sessions($req);
+    }
+    if (route_is($req, "POST", "/api/auth/sessions/revoke")) {
+        return auth_controller_revoke_session($req);
+    }
+
+    // Security & GeoIP Tracker (triggered on login & /web visit)
+    if (route_is($req, "POST", "/api/tracker/visit")) {
+        return tracker_controller_visit($req);
     }
 
     // OAuth 2.0 Module

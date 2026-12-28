@@ -109,8 +109,7 @@ function chats_service_send_message(string $token, string $chatId, string $text)
     }
     $mid = gen_id("msg");
     $ts = now_ms();
-    $secret = env_get("VPROTO_MASTER_KEY");
-    $storedText = vproto_encrypt($text, $secret);
+    $storedText = vproto_encrypt($text, vproto_key());
     $ins = orm_table("messages");
     $ins->insert([
         "id" => $mid,
@@ -119,6 +118,7 @@ function chats_service_send_message(string $token, string $chatId, string $text)
         "text" => $storedText,
         "ts" => $ts
     ]);
+    cache_del("chat_msgs:" . $chatId);
     $m = new MessageModel($mid, $chatId, $me, $text, $ts);
     $json = $m->toJson();
     ws_broadcast("{\"event\":\"message.new\",\"data\":" . $json . "}");
@@ -152,12 +152,17 @@ function chats_service_get_messages(string $chatId): string {
     if ($chatId === "") {
         return json_error("validation_error", "Укажите chat_id");
     }
-    $q = orm_table("messages");
-    $q->where("chat_id", $chatId);
-    $q->orderBy("ts", "ASC");
-    $q->limit(100);
-    $raw = $q->selectJson();
-    return vproto_decrypt_json($raw, env_get("VPROTO_MASTER_KEY"));
+    $cacheKey = "chat_msgs:" . $chatId;
+    $raw = cache_get($cacheKey);
+    if ($raw === "") {
+        $q = orm_table("messages");
+        $q->where("chat_id", $chatId);
+        $q->orderBy("ts", "ASC");
+        $q->limit(150);
+        $raw = $q->selectJson();
+        cache_set($cacheKey, $raw, 60);
+    }
+    return vproto_decrypt_json($raw, vproto_key());
 }
 
 function chats_service_edit_message(string $token, string $msgId, string $newText): string {
@@ -168,12 +173,20 @@ function chats_service_edit_message(string $token, string $msgId, string $newTex
     if ($msgId === "" || $newText === "") {
         return json_error("validation_error", "Укажите message_id и новый текст");
     }
-    $stored = vproto_encrypt($newText, env_get("VPROTO_MASTER_KEY"));
+    $fq = orm_table("messages");
+    $fq->where("id", $msgId);
+    $fq->limit(1);
+    $existing = pg_first_row($fq->selectJson());
+
+    $stored = vproto_encrypt($newText, vproto_key());
     $q = orm_table("messages");
     $q->where("id", $msgId);
     $q->where("author", $me);
     $q->update(["text" => $stored]);
 
+    if ($existing["chat_id"] !== "") {
+        cache_del("chat_msgs:" . $existing["chat_id"]);
+    }
     $out = json_ok(["id" => $msgId, "text" => $newText, "edited" => "true"]);
     ws_broadcast("{\"event\":\"message.edited\",\"data\":" . $out . "}");
     return $out;
@@ -184,11 +197,19 @@ function chats_service_delete_message(string $token, string $msgId): string {
     if ($me === "") {
         return json_error("unauthorized", "Требуется авторизация");
     }
+    $fq = orm_table("messages");
+    $fq->where("id", $msgId);
+    $fq->limit(1);
+    $existing = pg_first_row($fq->selectJson());
+
     $q = orm_table("messages");
     $q->where("id", $msgId);
     $q->where("author", $me);
     $q->delete();
 
+    if ($existing["chat_id"] !== "") {
+        cache_del("chat_msgs:" . $existing["chat_id"]);
+    }
     $out = json_ok(["id" => $msgId, "deleted" => "true"]);
     ws_broadcast("{\"event\":\"message.deleted\",\"data\":" . $out . "}");
     return $out;
@@ -220,6 +241,9 @@ function chats_service_react_message(string $token, string $msgId, string $emoji
     $u->where("id", $msgId);
     $u->update(["reactions" => $next]);
 
+    if ($row["chat_id"] !== "") {
+        cache_del("chat_msgs:" . $row["chat_id"]);
+    }
     $out = json_ok(["id" => $msgId, "reactions" => $next]);
     ws_broadcast("{\"event\":\"message.reacted\",\"data\":" . $out . "}");
     return $out;

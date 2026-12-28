@@ -8,18 +8,124 @@ function auth_verify_password(string $password, string $storedHash): bool {
     return auth_hash_password($password) === $storedHash;
 }
 
-function auth_issue_token(string $userId, string $username): string {
+function auth_collect_tracker_info(): array {
+    $rawIp = req_client_ip();
+    $geo = geoip_lookup($rawIp);
+    $ip = $geo["ip"];
+    if ($ip === "") {
+        $ip = $rawIp;
+    }
+    $isRussia = $geo["is_russia"];
+    $vpnWarning = "false";
+    if ($isRussia === "false") {
+        $vpnWarning = "true";
+    }
+    return [
+        "ip" => $ip,
+        "country" => $geo["country"],
+        "country_code" => $geo["country_code"],
+        "city" => $geo["city"],
+        "is_russia" => $isRussia,
+        "vpn_warning" => $vpnWarning,
+        "device" => req_device(),
+        "browser" => req_browser(),
+        "user_agent" => req_user_agent()
+    ];
+}
+
+function auth_check_session_anomaly(string $username, array $info, string $excludeToken, bool $forceSend): string {
+    $newIp = $info["ip"];
+    $newCc = $info["country_code"];
+    if ($newIp === "") {
+        return "false";
+    }
+
+    // Check if account already has any other tracked session with an IP
+    $qPrev = orm_table("sessions");
+    $qPrev->select("token, ip, country, country_code, city, device, browser");
+    $qPrev->where("username", $username);
+    $qPrev->whereNeq("ip", "");
+    if ($excludeToken !== "") {
+        $qPrev->whereNeq("token", $excludeToken);
+    }
+    $qPrev->orderBy("created_at", "DESC");
+    $qPrev->limit(1);
+    $prev = pg_first_row($qPrev->selectJson());
+    if ($prev["token"] === "") {
+        return "false";
+    }
+
+    // Check if ANY other existing session already matches BOTH this IP and country_code
+    $qMatch = orm_table("sessions");
+    $qMatch->select("token");
+    $qMatch->where("username", $username);
+    $qMatch->where("ip", $newIp);
+    if ($newCc !== "") {
+        $qMatch->where("country_code", $newCc);
+    }
+    if ($excludeToken !== "") {
+        $qMatch->whereNeq("token", $excludeToken);
+    }
+    $qMatch->limit(1);
+    $matched = pg_first_row($qMatch->selectJson());
+    if ($matched["token"] !== "") {
+        return "false";
+    }
+
+    // Mismatch detected! Notify user by email (throttled for /web visits, always sent on login)
+    $throttleKey = "sec_alert:" . $username . ":" . $newIp . ":" . $newCc;
+    if ($forceSend || cache_get($throttleKey) === "") {
+        cache_set($throttleKey, "1", 3600);
+        $uq = orm_table("users");
+        $uq->select("email");
+        $uq->where("username", $username);
+        $uq->limit(1);
+        $uRow = pg_first_row($uq->selectJson());
+        $email = $uRow["email"];
+
+        $msg = "Внимание! Возможно, ваш аккаунт @" . $username . " был взломан.\n\n"
+            . "Зафиксирован вход с нового IP-адреса или страны, не совпадающих с вашими другими сессиями:\n"
+            . "IP-адрес: " . $newIp . "\n"
+            . "Страна и город: " . $info["country"] . ", " . $info["city"] . " (" . $newCc . ")\n"
+            . "Устройство: " . $info["device"] . "\n"
+            . "Браузер: " . $info["browser"] . "\n"
+            . "Предыдущая сессия: " . $prev["ip"] . " (" . $prev["country"] . ", " . $prev["city"] . ")\n\n"
+            . "Если это были не вы, немедленно смените пароль и завершите неизвестные сессии в Настройках Vondic.";
+
+        if ($email !== "") {
+            mail_send($email, "Vondic Безопасность: возможен взлом аккаунта @" . $username, $msg);
+        } else {
+            echo "[vondic-security] Аномальный вход @" . $username . " | IP=" . $newIp . " (" . $info["country"] . ", " . $info["city"] . ") | Почта не привязана\n";
+        }
+    }
+    return "true";
+}
+
+function auth_issue_token_with_info(string $userId, string $username, array $info): string {
     // 10-year persistent session (Telegram-style, valid until explicit logout)
     $token = jwt_create($userId, $username, 315360000);
+    $now = now_ms();
     $ins = orm_table("sessions");
     $ins->insert([
         "token" => $token,
         "user_id" => $userId,
         "username" => $username,
-        "device" => "Vondic Web",
-        "created_at" => now_ms()
+        "device" => $info["device"],
+        "browser" => $info["browser"],
+        "user_agent" => $info["user_agent"],
+        "ip" => $info["ip"],
+        "country" => $info["country"],
+        "country_code" => $info["country_code"],
+        "city" => $info["city"],
+        "created_at" => $now,
+        "last_active" => $now
     ]);
     return $token;
+}
+
+function auth_issue_token(string $userId, string $username): string {
+    $info = auth_collect_tracker_info();
+    return auth_issue_token_with_info($userId, $username, $info);
 }
 
 function auth_get_user(string $token): string {
@@ -35,4 +141,15 @@ function auth_revoke_token(string $token): void {
     $q = orm_table("sessions");
     $q->where("token", $token);
     $q->delete();
+}
+
+function vproto_key(): string {
+    $k = env_get("VPROTO_MASTER_KEY");
+    if ($k === "") {
+        $k = cfg("vproto_master_key");
+    }
+    if ($k === "") {
+        $k = "vondic_vproto_cloud_master_key_256bit_2026";
+    }
+    return $k;
 }

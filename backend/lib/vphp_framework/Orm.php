@@ -28,6 +28,15 @@ class OrmQuery {
         }
     }
 
+    public function whereNeq(string $col, string $val): void {
+        $cond = $col . " <> '" . pg_escape($val) . "'";
+        if ($this->whereClause === "") {
+            $this->whereClause = " WHERE " . $cond;
+        } else {
+            $this->whereClause .= " AND " . $cond;
+        }
+    }
+
     public function orWhere(string $col, string $val): void {
         $cond = $col . " = '" . pg_escape($val) . "'";
         if ($this->whereClause === "") {

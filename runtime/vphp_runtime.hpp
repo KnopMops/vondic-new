@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <csignal>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -35,9 +37,18 @@ inline Utf8ConsoleInit _vphp_utf8_console_init;
 }
 #else
 #include <arpa/inet.h>
+#include <netdb.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
+namespace vphp {
+struct PosixSignalInit {
+    PosixSignalInit() {
+        std::signal(SIGPIPE, SIG_IGN);
+    }
+};
+inline PosixSignalInit _vphp_posix_signal_init;
+}
 #endif
 
 #include "vphp_crypto_cache_pg.hpp"
@@ -148,6 +159,9 @@ inline std::unordered_map<std::string, std::string>& env_store() {
 
 inline bool env_load(const std::string& filepath) {
     std::ifstream in(filepath);
+    if (!in && filepath == ".env") {
+        in.open("../.env");
+    }
     if (!in) return false;
     auto& s = env_store();
     std::string line;
@@ -169,7 +183,9 @@ inline bool env_load(const std::string& filepath) {
 inline std::string env_get(const std::string& key) {
     auto& s = env_store();
     auto it = s.find(key);
-    return it == s.end() ? "" : it->second;
+    if (it != s.end() && !it->second.empty()) return it->second;
+    const char* os_val = std::getenv(key.c_str());
+    return os_val ? std::string(os_val) : "";
 }
 
 inline int64_t env_int(const std::string& key) {
@@ -565,6 +581,180 @@ inline bool rate_limit_allow(const std::string& ip, int max_per_min = 120) {
     return entry.second <= max_per_min;
 }
 
+// Thread-local HTTP request context (client IP, User-Agent, Device/Browser, GeoIP)
+inline thread_local std::string g_req_ip = "127.0.0.1";
+inline thread_local std::string g_req_ua = "";
+
+inline std::string req_client_ip() { return g_req_ip; }
+inline std::string req_user_agent() { return g_req_ua; }
+
+inline std::string req_device() {
+    std::string u = strtolower(g_req_ua);
+    if (u.find("iphone") != std::string::npos) return "iPhone (iOS)";
+    if (u.find("ipad") != std::string::npos) return "iPad (iPadOS)";
+    if (u.find("android") != std::string::npos) return "Android";
+    if (u.find("windows") != std::string::npos) return "Windows PC";
+    if (u.find("macintosh") != std::string::npos || u.find("mac os") != std::string::npos) return "macOS";
+    if (u.find("linux") != std::string::npos) return "Linux";
+    return "Неизвестное устройство";
+}
+
+inline std::string req_browser() {
+    std::string u = strtolower(g_req_ua);
+    if (u.find("yabrowser") != std::string::npos) return "Яндекс Браузер";
+    if (u.find("edg/") != std::string::npos || u.find("edge/") != std::string::npos) return "Microsoft Edge";
+    if (u.find("opr/") != std::string::npos || u.find("opera") != std::string::npos) return "Opera";
+    if (u.find("firefox/") != std::string::npos) return "Firefox";
+    if (u.find("chrome/") != std::string::npos || u.find("crios/") != std::string::npos) return "Chrome";
+    if (u.find("safari/") != std::string::npos) return "Safari";
+    if (u.find("curl/") != std::string::npos) return "cURL";
+    return "Другой браузер";
+}
+
+inline bool is_private_ip(const std::string& ip) {
+    if (ip.empty() || ip == "unknown" || ip == "localhost" || ip == "::1") return true;
+    if (str_starts_with(ip, "127.") || str_starts_with(ip, "10.") || str_starts_with(ip, "192.168.")) return true;
+    if (str_starts_with(ip, "172.")) {
+        auto d = ip.find('.', 4);
+        if (d != std::string::npos) {
+            int second = static_cast<int>(to_int(ip.substr(4, d - 4)));
+            if (second >= 16 && second <= 31) return true;
+        }
+    }
+    return false;
+}
+
+inline Array geoip_lookup(const std::string& raw_ip) {
+    std::string ip = trim(raw_ip);
+    bool priv = is_private_ip(ip);
+    std::string cache_key = priv ? "geoip:__self__" : ("geoip:" + ip);
+    std::string cached = cache_get(cache_key);
+    if (!cached.empty()) {
+        return json_decode(cached);
+    }
+
+    // Sanitize IP for URL
+    std::string safe_ip;
+    if (!priv) {
+        for (char c : ip) {
+            if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') || c == '.' || c == ':') {
+                safe_ip.push_back(c);
+            }
+        }
+    }
+
+    std::string url = safe_ip.empty()
+        ? "http://ip-api.com/json/?fields=status,country,countryCode,city,query&lang=ru"
+        : ("http://ip-api.com/json/" + safe_ip + "?fields=status,country,countryCode,city,query&lang=ru");
+
+    std::string out_file = gen_id("geo") + ".tmp";
+    std::string cmd = "curl -s --max-time 3 \"" + url + "\" -o \"" + out_file + "\"";
+    std::system(cmd.c_str());
+    std::ifstream in(out_file, std::ios::binary);
+    std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    in.close();
+    std::remove(out_file.c_str());
+
+    Array parsed = json_decode(raw);
+    Array res;
+    res.is_list = false;
+    if (parsed.get("status") == "success") {
+        std::string resolved_ip = parsed.get("query");
+        if (resolved_ip.empty()) resolved_ip = ip;
+        std::string cc = strtoupper(parsed.get("countryCode"));
+        std::string country = parsed.get("country");
+        std::string city = parsed.get("city");
+        res.set("ip", resolved_ip);
+        res.set("country", country);
+        res.set("country_code", cc);
+        res.set("city", city);
+        res.set("is_russia", cc == "RU" ? "true" : "false");
+        cache_set(cache_key, json_encode(res), priv ? 180 : 3600);
+    } else {
+        res.set("ip", ip.empty() ? "127.0.0.1" : ip);
+        res.set("country", "Не определено");
+        res.set("country_code", "");
+        res.set("city", "");
+        res.set("is_russia", "true");
+    }
+    return res;
+}
+
+inline std::string extract_http_header(const std::string& raw_headers, const std::string& header_lower) {
+    std::string low = strtolower(raw_headers);
+    std::string needle = "\r\n" + header_lower + ":";
+    auto pos = low.find(needle);
+    if (pos == std::string::npos) return "";
+    size_t val_start = pos + needle.size();
+    auto nl = raw_headers.find("\r\n", val_start);
+    if (nl == std::string::npos) nl = raw_headers.size();
+    return trim(raw_headers.substr(val_start, nl - val_start));
+}
+
+inline std::string find_static_dir() {
+    std::string custom = env_get("STATIC_DIR");
+    if (!custom.empty() && std::filesystem::exists(custom + "/index.html")) return custom;
+    if (std::filesystem::exists("frontend/dist/index.html")) return "frontend/dist";
+    if (std::filesystem::exists("../frontend/dist/index.html")) return "../frontend/dist";
+    return "";
+}
+
+inline std::string mime_for_path(const std::string& p) {
+    auto dot = p.rfind('.');
+    if (dot == std::string::npos) return "application/octet-stream";
+    std::string e = strtolower(p.substr(dot + 1));
+    if (e == "html" || e == "htm") return "text/html; charset=utf-8";
+    if (e == "js" || e == "mjs") return "application/javascript; charset=utf-8";
+    if (e == "css") return "text/css; charset=utf-8";
+    if (e == "json" || e == "map") return "application/json; charset=utf-8";
+    if (e == "svg") return "image/svg+xml";
+    if (e == "png") return "image/png";
+    if (e == "jpg" || e == "jpeg") return "image/jpeg";
+    if (e == "webp") return "image/webp";
+    if (e == "gif") return "image/gif";
+    if (e == "ico") return "image/x-icon";
+    if (e == "woff2") return "font/woff2";
+    if (e == "woff") return "font/woff";
+    if (e == "ttf") return "font/ttf";
+    if (e == "mp4") return "video/mp4";
+    if (e == "webm") return "video/webm";
+    if (e == "ogg") return "audio/ogg";
+    if (e == "mp3") return "audio/mpeg";
+    if (e == "wav") return "audio/wav";
+    return "application/octet-stream";
+}
+
+inline bool is_backend_api_path(const std::string& full_path, const std::string& clean_path) {
+    if (str_starts_with(clean_path, "/api/") || clean_path == "/api") return true;
+    if (str_starts_with(clean_path, "/bot/") || clean_path == "/graphql") return true;
+    if (str_starts_with(clean_path, "/media/")) return true;
+    if (str_starts_with(clean_path, "/oauth/")) {
+        // Browser navigation to /oauth/authorize (without ?token=) renders the React consent page
+        if (clean_path == "/oauth/authorize" && full_path.find("token=") == std::string::npos) {
+            return false;
+        }
+        return true;
+    }
+    return false;
+}
+
+inline void send_all(
+#ifdef _WIN32
+    SOCKET fd,
+#else
+    int fd,
+#endif
+    const char* data,
+    size_t len
+) {
+    size_t sent = 0;
+    while (sent < len) {
+        int chunk = send(fd, data + sent, static_cast<int>(std::min<size_t>(16384, len - sent)), 0);
+        if (chunk <= 0) break;
+        sent += static_cast<size_t>(chunk);
+    }
+}
+
 inline void http_serve(int64_t port, HttpHandler handler) {
 #ifdef _WIN32
     WSADATA wsaData;
@@ -586,7 +776,11 @@ inline void http_serve(int64_t port, HttpHandler handler) {
         return;
     }
     listen(server_fd, 256);
+    std::string static_dir = find_static_dir();
     std::cout << "[vphp] Нативный HTTP-сервер запущен на http://127.0.0.1:" << port << "\n" << std::flush;
+    if (!static_dir.empty()) {
+        std::cout << "[vphp] Встроенная раздача фронтенда (SPA) активна из: " << static_dir << "\n" << std::flush;
+    }
 
     while (true) {
         sockaddr_in client_addr{};
@@ -603,7 +797,7 @@ inline void http_serve(int64_t port, HttpHandler handler) {
         inet_ntop(AF_INET, &client_addr.sin_addr, ip_buf, sizeof(ip_buf));
         std::string client_ip(ip_buf);
 
-        std::thread([client_fd, client_ip, port, handler]() {
+        std::thread([client_fd, client_ip, port, static_dir, handler]() {
             std::string cors_origin = env_get("CORS_ORIGIN");
             if (cors_origin.empty()) cors_origin = "*";
                 std::string sec_headers =
@@ -615,7 +809,7 @@ inline void http_serve(int64_t port, HttpHandler handler) {
                     "Referrer-Policy: no-referrer\r\n"
                     "X-XSS-Protection: 1; mode=block\r\n";
 
-            if (!rate_limit_allow(client_ip, 120)) {
+            if (!rate_limit_allow(client_ip, 300)) {
                 std::string body = R"({"error":"rate_limited","message":"Слишком много запросов, попробуйте позже"})";
                 std::string resp =
                     "HTTP/1.1 429 Too Many Requests\r\n"
@@ -623,7 +817,7 @@ inline void http_serve(int64_t port, HttpHandler handler) {
                     sec_headers +
                     "Connection: close\r\n"
                     "Content-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
-                send(client_fd, resp.data(), static_cast<int>(resp.size()), 0);
+                send_all(client_fd, resp.data(), resp.size());
             } else {
                 char buf[16384];
                 int n = recv(client_fd, buf, sizeof(buf), 0);
@@ -661,7 +855,7 @@ inline void http_serve(int64_t port, HttpHandler handler) {
                             sec_headers +
                             "Connection: close\r\n"
                             "Content-Length: " + std::to_string(err.size()) + "\r\n\r\n" + err;
-                        send(client_fd, resp.data(), static_cast<int>(resp.size()), 0);
+                        send_all(client_fd, resp.data(), resp.size());
                     } else {
                         auto sep = raw.find("\r\n\r\n");
                         while (sep == std::string::npos && raw.size() < 16384) {
@@ -680,10 +874,25 @@ inline void http_serve(int64_t port, HttpHandler handler) {
                         }
 
                         std::string body = (sep != std::string::npos) ? raw.substr(sep + 4) : "";
+                        std::string hdr_block = (sep != std::string::npos) ? raw.substr(0, sep) : raw;
+                        std::string clean_p = path_clean(path);
+
+                        // Populate thread-local client IP (honoring proxy headers) & User-Agent
+                        std::string real_ip = client_ip;
+                        std::string xff = extract_http_header(hdr_block, "x-forwarded-for");
+                        if (!xff.empty()) {
+                            auto comma = xff.find(',');
+                            real_ip = trim(comma == std::string::npos ? xff : xff.substr(0, comma));
+                        } else {
+                            std::string xri = extract_http_header(hdr_block, "x-real-ip");
+                            if (!xri.empty()) real_ip = xri;
+                        }
+                        g_req_ip = real_ip;
+                        g_req_ua = extract_http_header(hdr_block, "user-agent");
 
                         if (method == "OPTIONS") {
                             std::string resp = "HTTP/1.1 204 No Content\r\n" + sec_headers + "Connection: close\r\n\r\n";
-                            send(client_fd, resp.data(), static_cast<int>(resp.size()), 0);
+                            send_all(client_fd, resp.data(), resp.size());
                         } else if (is_upload) {
                             std::string ext = strtolower(query_get(path, "ext"));
                             std::string kind = "file";
@@ -696,7 +905,7 @@ inline void http_serve(int64_t port, HttpHandler handler) {
                             if (kind == "file" || body.empty()) {
                                 std::string err = R"({"error":"invalid_media","message":"Неподдерживаемый формат файла или пустой файл"})";
                                 std::string resp = "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json; charset=utf-8\r\n" + sec_headers + "Connection: close\r\nContent-Length: " + std::to_string(err.size()) + "\r\n\r\n" + err;
-                                send(client_fd, resp.data(), static_cast<int>(resp.size()), 0);
+                                send_all(client_fd, resp.data(), resp.size());
                             } else {
                                 std::filesystem::create_directories("media");
                                 std::string fname = gen_id("m") + "." + ext;
@@ -705,40 +914,54 @@ inline void http_serve(int64_t port, HttpHandler handler) {
                                 out.close();
                                 std::string ok = "{\"url\":\"/media/" + fname + "\",\"type\":\"" + kind + "\",\"size\":" + std::to_string(body.size()) + "}";
                                 std::string resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\n" + sec_headers + "Connection: close\r\nContent-Length: " + std::to_string(ok.size()) + "\r\n\r\n" + ok;
-                                send(client_fd, resp.data(), static_cast<int>(resp.size()), 0);
+                                send_all(client_fd, resp.data(), resp.size());
                             }
-                        } else if (method == "GET" && str_starts_with(path, "/media/")) {
-                            std::string fname = path_clean(str_after(path, "/media/"));
+                        } else if (method == "GET" && str_starts_with(clean_p, "/media/")) {
+                            std::string fname = str_after(clean_p, "/media/");
                             bool safe = !fname.empty() && fname.find("..") == std::string::npos &&
                                         fname.find('/') == std::string::npos && fname.find('\\') == std::string::npos;
                             std::ifstream in(safe ? ("media/" + fname) : "", std::ios::binary);
                             if (!safe || !in) {
                                 std::string nf = R"({"error":"not_found","message":"Файл не найден"})";
                                 std::string resp = "HTTP/1.1 404 Not Found\r\nContent-Type: application/json; charset=utf-8\r\n" + sec_headers + "Connection: close\r\nContent-Length: " + std::to_string(nf.size()) + "\r\n\r\n" + nf;
-                                send(client_fd, resp.data(), static_cast<int>(resp.size()), 0);
+                                send_all(client_fd, resp.data(), resp.size());
                             } else {
                                 std::string fdata((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-                                std::string mime = "application/octet-stream";
-                                auto dot = fname.rfind('.');
-                                if (dot != std::string::npos) {
-                                    std::string e = strtolower(fname.substr(dot + 1));
-                                    if (e == "png") mime = "image/png";
-                                    else if (e == "jpg" || e == "jpeg") mime = "image/jpeg";
-                                    else if (e == "webp") mime = "image/webp";
-                                    else if (e == "gif") mime = "image/gif";
-                                    else if (e == "mp4") mime = "video/mp4";
-                                    else if (e == "webm") mime = "video/webm";
-                                    else if (e == "ogg") mime = "audio/ogg";
-                                    else if (e == "mp3") mime = "audio/mpeg";
-                                    else if (e == "wav") mime = "audio/wav";
-                                }
+                                std::string mime = mime_for_path(fname);
                                 std::string resp = "HTTP/1.1 200 OK\r\nContent-Type: " + mime + "\r\n" + sec_headers + "Cache-Control: public, max-age=31536000\r\nConnection: close\r\nContent-Length: " + std::to_string(fdata.size()) + "\r\n\r\n";
-                                send(client_fd, resp.data(), static_cast<int>(resp.size()), 0);
-                                size_t sent = 0;
-                                while (sent < fdata.size()) {
-                                    int chunk = send(client_fd, fdata.data() + sent, static_cast<int>(std::min<size_t>(16384, fdata.size() - sent)), 0);
-                                    if (chunk <= 0) break;
-                                    sent += static_cast<size_t>(chunk);
+                                send_all(client_fd, resp.data(), resp.size());
+                                send_all(client_fd, fdata.data(), fdata.size());
+                            }
+                        } else if (method == "GET" && !static_dir.empty() && !is_backend_api_path(path, clean_p)) {
+                            // Secure static SPA file hosting from frontend/dist (with path traversal guard)
+                            bool unsafe = clean_p.find("..") != std::string::npos ||
+                                          clean_p.find('\\') != std::string::npos ||
+                                          clean_p.find('\0') != std::string::npos;
+                            if (unsafe) {
+                                std::string bad = "Forbidden";
+                                std::string resp = "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\n" + sec_headers + "Connection: close\r\nContent-Length: " + std::to_string(bad.size()) + "\r\n\r\n" + bad;
+                                send_all(client_fd, resp.data(), resp.size());
+                            } else {
+                                std::string rel = (clean_p == "/" || clean_p.empty()) ? "index.html" : clean_p.substr(1);
+                                std::filesystem::path target = std::filesystem::path(static_dir) / rel;
+                                bool is_asset = str_starts_with(clean_p, "/assets/");
+                                if (!std::filesystem::exists(target) || std::filesystem::is_directory(target)) {
+                                    // SPA client-side route fallback (/web, /login, /register, /settings, etc.)
+                                    target = std::filesystem::path(static_dir) / "index.html";
+                                    is_asset = false;
+                                }
+                                std::ifstream in(target, std::ios::binary);
+                                if (!in) {
+                                    std::string nf = "Not Found";
+                                    std::string resp = "HTTP/1.1 404 Not Found\r\nContent-Type: text/plain\r\n" + sec_headers + "Connection: close\r\nContent-Length: " + std::to_string(nf.size()) + "\r\n\r\n" + nf;
+                                    send_all(client_fd, resp.data(), resp.size());
+                                } else {
+                                    std::string fdata((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                                    std::string mime = mime_for_path(target.string());
+                                    std::string cc = is_asset ? "public, max-age=31536000, immutable" : "no-cache";
+                                    std::string resp = "HTTP/1.1 200 OK\r\nContent-Type: " + mime + "\r\n" + sec_headers + "Cache-Control: " + cc + "\r\nConnection: close\r\nContent-Length: " + std::to_string(fdata.size()) + "\r\n\r\n";
+                                    send_all(client_fd, resp.data(), resp.size());
+                                    send_all(client_fd, fdata.data(), fdata.size());
                                 }
                             }
                         } else {
@@ -752,7 +975,7 @@ inline void http_serve(int64_t port, HttpHandler handler) {
                                 sec_headers +
                                 "Connection: close\r\n"
                                 "Content-Length: " + std::to_string(resp_body.size()) + "\r\n\r\n" + resp_body;
-                            send(client_fd, resp.data(), static_cast<int>(resp.size()), 0);
+                            send_all(client_fd, resp.data(), resp.size());
                         }
                     }
                 }

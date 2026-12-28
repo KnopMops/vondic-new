@@ -40,6 +40,7 @@ import {
   Minimize2,
   Bot as BotIcon,
   ExternalLink,
+  AlertTriangle,
 } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
 import { VondicLogo } from '../components/VondicLogo';
@@ -320,9 +321,35 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
 
   const [createModal, setCreateModal] = useState<'chat' | 'channel' | 'call' | 'friend' | null>(null);
   const [modalValue, setModalValue] = useState('');
+  const [vpnBanner, setVpnBanner] = useState<{ country: string; city: string; ip: string } | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  // IP / GeoIP / Device security tracker on /web entry
+  useEffect(() => {
+    fetch(`${API_BASE}/api/tracker/visit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: active?.token || '', page: '/web' }),
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        if (d && (d.vpn_warning === 'true' || d.is_russia === 'false')) {
+          setVpnBanner({
+            country: d.country || 'Неизвестно',
+            city: d.city || '',
+            ip: d.ip || '',
+          });
+        } else {
+          setVpnBanner(null);
+        }
+        if (d && d.security_alert === 'true') {
+          toast.warning('Обнаружен вход с нового IP или страны — предупреждение отправлено на вашу почту');
+        }
+      })
+      .catch(() => {});
+  }, [active?.token]);
 
   function toggleTheme() {
     const next = dark ? 'light' : 'dark';
@@ -619,6 +646,10 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       body: JSON.stringify({ token: active.token, chat_id: selectedChat.id, text }),
     });
     const data = await res.json();
+    if (data.error) {
+      toast.error(data.message || 'Не удалось отправить сообщение');
+      return;
+    }
     if (data.id) {
       setMessages((prev) => (prev.some((m) => m.id === data.id) ? prev : [...prev, data]));
     }
@@ -1226,6 +1257,18 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   if (!active) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-[#000000] p-6 text-white">
+        {vpnBanner && (
+          <div className="mb-6 flex max-w-md items-start gap-2.5 rounded-2xl border border-amber-500/35 bg-amber-500/15 px-4 py-3 text-left text-xs text-amber-200">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+            <div>
+              <div className="font-semibold text-amber-300">Отключите VPN для корректной работы Vondic</div>
+              <div className="mt-0.5 text-[11px] opacity-85">
+                Местоположение: {vpnBanner.country}
+                {vpnBanner.city ? `, ${vpnBanner.city}` : ''} ({vpnBanner.ip})
+              </div>
+            </div>
+          </div>
+        )}
         <VondicLogo size={54} />
         <h1 className="mt-4 text-xl font-bold">Vondic Web</h1>
         <p className="mt-1.5 text-sm text-[#828282]">Войдите или создайте аккаунт</p>
@@ -1303,8 +1346,31 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   }
 
   return (
-    <div className={`flex h-screen w-screen overflow-hidden ${bgMain}`}>
+    <div className={`flex h-screen w-screen flex-col overflow-hidden ${bgMain}`}>
       <Toaster theme={dark ? 'dark' : 'light'} position="bottom-right" />
+
+      {vpnBanner && (
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-amber-500/30 bg-amber-500/15 px-4 py-2 text-xs text-amber-200">
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+            <span className="truncate">
+              <strong className="text-amber-300">Отключите VPN для корректной работы Vondic</strong>
+              {' — '}определено: {vpnBanner.country}
+              {vpnBanner.city ? `, ${vpnBanner.city}` : ''} ({vpnBanner.ip})
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setVpnBanner(null)}
+            className="shrink-0 rounded-md p-1 text-amber-300 hover:bg-amber-500/20"
+            title="Скрыть уведомление"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      <div className="flex min-h-0 flex-1 overflow-hidden">
 
       {/* 1. Desktop Slim Rail */}
       <aside className={`relative hidden w-16 shrink-0 flex-col items-center justify-between border-r py-3 md:flex ${bgSurface}`}>
@@ -2594,6 +2660,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
           </form>
         </div>
       )}
+      </div>
     </div>
   );
 }

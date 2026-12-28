@@ -64,15 +64,17 @@ function channels_service_publish(string $token, string $slug, string $text): st
         return json_error("forbidden", "Публиковать посты может только владелец канала");
     }
     $pid = gen_id("post");
+    $storedText = vproto_encrypt($text, vproto_key());
     $ins = orm_table("channel_posts");
     $ins->insert([
         "id" => $pid,
         "channel_slug" => $slug,
         "author" => $me,
-        "text" => $text,
+        "text" => $storedText,
         "views" => "1",
         "created_at" => now_ms()
     ]);
+    cache_del("ch_posts:" . $slug);
     return json_created([
         "id" => $pid,
         "channel_slug" => $slug,
@@ -82,9 +84,15 @@ function channels_service_publish(string $token, string $slug, string $text): st
 }
 
 function channels_service_posts(string $slug): string {
-    $q = orm_table("channel_posts");
-    $q->where("channel_slug", $slug);
-    $q->orderBy("created_at", "DESC");
-    $q->limit(50);
-    return $q->selectJson();
+    $cacheKey = "ch_posts:" . $slug;
+    $raw = cache_get($cacheKey);
+    if ($raw === "") {
+        $q = orm_table("channel_posts");
+        $q->where("channel_slug", $slug);
+        $q->orderBy("created_at", "DESC");
+        $q->limit(50);
+        $raw = $q->selectJson();
+        cache_set($cacheKey, $raw, 60);
+    }
+    return vproto_decrypt_json($raw, vproto_key());
 }

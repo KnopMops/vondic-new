@@ -1,5 +1,5 @@
 import { useState, FormEvent } from 'react';
-import { Loader2, ArrowLeft, CheckCircle2 } from 'lucide-react';
+import { Loader2, ArrowLeft, CheckCircle2, AlertTriangle, ShieldAlert, Globe } from 'lucide-react';
 import { VondicLogo } from '../components/VondicLogo';
 import { addAccount } from '../lib/accounts';
 import { API_BASE } from '../lib/config';
@@ -8,12 +8,23 @@ interface LoginPageProps {
   onNavigate: (path: string) => void;
 }
 
+interface LoginTrackerInfo {
+  ip: string;
+  country: string;
+  city: string;
+  device: string;
+  browser: string;
+  vpnWarning: boolean;
+  securityAlert: boolean;
+}
+
 export function LoginPage({ onNavigate }: LoginPageProps) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [doneUser, setDoneUser] = useState('');
+  const [tracker, setTracker] = useState<LoginTrackerInfo | null>(null);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -35,6 +46,16 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
           token: data.token,
           addedAt: Date.now(),
         });
+        const info: LoginTrackerInfo = {
+          ip: data.ip || '',
+          country: data.country || '',
+          city: data.city || '',
+          device: data.device || '',
+          browser: data.browser || '',
+          vpnWarning: data.vpn_warning === 'true' || data.is_russia === 'false',
+          securityAlert: data.security_alert === 'true',
+        };
+        setTracker(info);
         if (!saved.ok) {
           setError(saved.error || 'Лимит аккаунтов');
         } else if (data.setup_complete !== 'true') {
@@ -72,17 +93,58 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
           </div>
 
           {doneUser ? (
-            <div className="py-5 text-center">
-              <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-[#4BB34B]/15 text-[#4BB34B]">
+            <div className="space-y-3.5 py-4 text-center">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#4BB34B]/15 text-[#4BB34B]">
                 <CheckCircle2 className="h-6 w-6" />
               </div>
               <p className="text-base font-semibold text-white">Вы вошли как @{doneUser}</p>
+
+              {tracker && (
+                <div className="rounded-xl border border-white/[0.08] bg-[#141414] px-3.5 py-2.5 text-left text-[11px] text-[#B5BAC1] space-y-1">
+                  <div className="flex items-center gap-1.5 font-medium text-white">
+                    <Globe className="h-3.5 w-3.5 text-[#3390EC]" />
+                    <span>
+                      {tracker.country || 'Не определено'}
+                      {tracker.city ? `, ${tracker.city}` : ''} · {tracker.ip || '—'}
+                    </span>
+                  </div>
+                  <div className="text-[#8E9299]">
+                    {tracker.device} · {tracker.browser}
+                  </div>
+                </div>
+              )}
+
+              {tracker?.vpnWarning && (
+                <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/12 px-3.5 py-2.5 text-left text-xs text-amber-300">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <div>
+                    <div className="font-semibold">Отключите VPN для корректной работы</div>
+                    <div className="mt-0.5 text-[11px] text-amber-200/80">
+                      Определён регион за пределами РФ ({tracker.country}
+                      {tracker.city ? `, ${tracker.city}` : ''}).
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {tracker?.securityAlert && (
+                <div className="flex items-start gap-2.5 rounded-xl border border-red-500/30 bg-red-500/12 px-3.5 py-2.5 text-left text-xs text-red-300">
+                  <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+                  <div>
+                    <div className="font-semibold">Новый IP-адрес или страна</div>
+                    <div className="mt-0.5 text-[11px] text-red-200/80">
+                      Уведомление о возможном взломе отправлено на привязанную почту.
+                    </div>
+                  </div>
+                </div>
+              )}
+
               <button
                 type="button"
-                onClick={() => onNavigate('/')}
-                className="btn-tactile mt-5 w-full rounded-xl bg-[#2D81E0] py-2.5 text-sm font-medium text-white hover:bg-[#3390EC]"
+                onClick={() => onNavigate('/web')}
+                className="btn-tactile mt-2 w-full rounded-xl bg-[#2D81E0] py-2.5 text-sm font-medium text-white hover:bg-[#3390EC]"
               >
-                Продолжить
+                Перейти в мессенджер
               </button>
             </div>
           ) : (
