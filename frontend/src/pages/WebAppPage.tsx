@@ -390,7 +390,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     return () => clearTimeout(timer);
   }, [searchQ]);
 
-  // Real-time WebSocket with auto-reconnect (StrictMode & Firefox IPv4 safe)
+  // Real-time WebSocket with auto-reconnect (React StrictMode & Firefox safe)
   useEffect(() => {
     if (!active) return;
     let disposed = false;
@@ -399,10 +399,19 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
 
     const connect = () => {
       if (disposed) return;
-      ws = new WebSocket(`${WS_URL}?user=${encodeURIComponent(active.username)}`);
-      wsRef.current = ws;
+      const socket = new WebSocket(`${WS_URL}?user=${encodeURIComponent(active.username)}`);
+      ws = socket;
+      wsRef.current = socket;
 
-      ws.onmessage = (ev) => {
+      socket.onopen = () => {
+        if (disposed) {
+          socket.close();
+          return;
+        }
+      };
+
+      socket.onmessage = (ev) => {
+        if (disposed) return;
         try {
           const parsed = JSON.parse(ev.data);
           if (parsed.event === 'presence.update' && parsed.username) {
@@ -488,19 +497,31 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
         }
       };
 
-      ws.onclose = () => {
+      socket.onclose = () => {
+        if (wsRef.current === socket) wsRef.current = null;
         if (!disposed) {
           reconnectTimer = window.setTimeout(connect, 2000);
         }
       };
     };
 
-    connect();
+    // Defer connect by 60ms so React 19 StrictMode's synchronous dev double-mount
+    // cancels the timer before opening (and aborting) a handshake in Firefox.
+    const startTimer = window.setTimeout(connect, 60);
     return () => {
       disposed = true;
+      window.clearTimeout(startTimer);
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
-      if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
-        ws.close();
+      if (ws) {
+        ws.onmessage = null;
+        ws.onclose = null;
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.close();
+        } else if (ws.readyState === WebSocket.CONNECTING) {
+          const pending = ws;
+          pending.onopen = () => pending.close();
+        }
+        if (wsRef.current === ws) wsRef.current = null;
       }
     };
   }, [active?.token, active?.username]);

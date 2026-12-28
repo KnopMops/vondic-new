@@ -219,7 +219,13 @@ inline void ws_start(int64_t port) {
                     size_t s = upos + 5;
                     size_t e = s;
                     while (e < req.size() && req[e] != ' ' && req[e] != '&' && req[e] != '\r' && req[e] != '\n') e++;
-                    ws_user = req.substr(s, e - s);
+                    std::string raw_user = req.substr(s, e - s);
+                    for (char ch : raw_user) {
+                        if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                            (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' || ch == '.') {
+                            ws_user.push_back(ch);
+                        }
+                    }
                 }
 
                 {
@@ -268,8 +274,10 @@ inline void ws_start(int64_t port) {
                             goto ws_closed;
                         }
                         if (opcode == 0x9) {
-                            // Pong reply
+                            // Pong reply (synchronized with ws_broadcast)
                             std::vector<uint8_t> pong = {0x8A, 0x00};
+                            auto& h = ws_internal::hub();
+                            std::lock_guard<std::mutex> lock(h.mtx);
                             send(client_fd, reinterpret_cast<const char*>(pong.data()), 2, 0);
                         } else if (opcode == 0x1 && masked) {
                             std::string msg(static_cast<size_t>(plen), '\0');
