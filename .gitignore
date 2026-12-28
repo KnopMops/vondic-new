@@ -12,6 +12,10 @@
 *.o
 *.pdb
 
+*.pyc
+.venv/
+__pycache__/
+
 # OS / Editor
 .DS_Store
 Thumbs.db
