@@ -80,5 +80,16 @@ function db_migrate(): void {
         log_info("Миграция v4_user_api_key применена");
     }
 
+    if (!db_migration_applied("v5_chat_ux")) {
+        pg_sql("ALTER TABLE messages ADD COLUMN IF NOT EXISTS reply_to_id TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE messages ADD COLUMN IF NOT EXISTS reply_author TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE messages ADD COLUMN IF NOT EXISTS reply_preview TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE messages ADD COLUMN IF NOT EXISTS forwarded_from TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE messages ADD COLUMN IF NOT EXISTS pinned BOOLEAN NOT NULL DEFAULT FALSE");
+        pg_sql("ALTER TABLE messages ADD COLUMN IF NOT EXISTS read_by TEXT NOT NULL DEFAULT ''");
+        db_migration_mark("v5_chat_ux");
+        log_info("Миграция v5_chat_ux применена");
+    }
+
     log_info("Схема PostgreSQL актуальна (versioned migrations)");
 }

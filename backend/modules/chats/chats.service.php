@@ -358,7 +358,15 @@ function chats_service_delete(string $token, string $chatId): string {
     return $out;
 }
 
-function chats_service_send_message(string $token, string $chatId, string $text): string {
+function chats_service_send_message(
+    string $token,
+    string $chatId,
+    string $text,
+    string $replyToId = "",
+    string $replyAuthor = "",
+    string $replyPreview = "",
+    string $forwardedFrom = ""
+): string {
     $me = auth_get_user($token);
     if ($me === "") {
         return json_error("unauthorized", "Требуется авторизация");
@@ -371,6 +379,10 @@ function chats_service_send_message(string $token, string $chatId, string $text)
         return json_error("forbidden", "Нет доступа к этому чату");
     }
     $safeText = sanitize_text($text);
+    $safeReplyId = sanitize_text($replyToId);
+    $safeReplyAuthor = sanitize_text($replyAuthor);
+    $safeReplyPreview = sanitize_text($replyPreview);
+    $safeForwarded = sanitize_text($forwardedFrom);
     $mid = gen_id("msg");
     $ts = now_ms();
     $storedText = vproto_encrypt($safeText, vproto_key());
@@ -380,11 +392,29 @@ function chats_service_send_message(string $token, string $chatId, string $text)
         "chat_id" => $chatId,
         "author" => $me,
         "text" => $storedText,
+        "reply_to_id" => $safeReplyId,
+        "reply_author" => $safeReplyAuthor,
+        "reply_preview" => $safeReplyPreview,
+        "forwarded_from" => $safeForwarded,
+        "pinned" => "false",
+        "read_by" => "," . $me . ",",
         "ts" => $ts
     ]);
     cache_del("chat_msgs:" . $chatId);
-    $m = new MessageModel($mid, $chatId, $me, $safeText, $ts);
-    $json = $m->toJson();
+    $json = json_encode([
+        "id" => $mid,
+        "chat_id" => $chatId,
+        "author" => $me,
+        "text" => $safeText,
+        "reactions" => "",
+        "reply_to_id" => $safeReplyId,
+        "reply_author" => $safeReplyAuthor,
+        "reply_preview" => $safeReplyPreview,
+        "forwarded_from" => $safeForwarded,
+        "pinned" => "false",
+        "read_by" => "," . $me . ",",
+        "ts" => $ts
+    ]);
     ws_broadcast("{\"event\":\"message.new\",\"data\":" . $json . "}");
 
     // Dispatch to @BotFather or any user-created bot in this DM chat
@@ -412,7 +442,7 @@ function chats_service_send_message(string $token, string $chatId, string $text)
     return $json;
 }
 
-function chats_service_get_messages(string $token, string $chatId): string {
+function chats_service_get_messages(string $token, string $chatId, int $beforeTs = 0, int $limitVal = 50): string {
     $me = auth_get_user($token);
     if ($me === "") {
         return json_error("unauthorized", "Требуется авторизация");
@@ -424,17 +454,214 @@ function chats_service_get_messages(string $token, string $chatId): string {
         log_security("IDOR: @{$me} попытался прочитать чужой чат {$chatId}");
         return json_error("forbidden", "Нет доступа к этому чату");
     }
-    $cacheKey = "chat_msgs:" . $chatId;
-    $raw = cache_get($cacheKey);
-    if ($raw === "") {
-        $q = orm_table("messages");
-        $q->where("chat_id", $chatId);
-        $q->orderBy("ts", "ASC");
-        $q->limit(150);
-        $raw = $q->selectJson();
-        cache_set($cacheKey, $raw, 60);
+    $lim = ($limitVal > 0 && $limitVal <= 150) ? $limitVal : 50;
+    if ($beforeTs <= 0 && $lim === 50) {
+        $cacheKey = "chat_msgs:" . $chatId;
+        $raw = cache_get($cacheKey);
+        if ($raw === "") {
+            $q = orm_table("messages");
+            $q->where("chat_id", $chatId);
+            $q->orderBy("ts", "DESC");
+            $q->limit(50);
+            $raw = $q->selectJson();
+            cache_set($cacheKey, $raw, 60);
+        }
+        return vproto_decrypt_json($raw, vproto_key());
     }
-    return vproto_decrypt_json($raw, vproto_key());
+    $q = orm_table("messages");
+    $q->where("chat_id", $chatId);
+    if ($beforeTs > 0) {
+        $q->whereLt("ts", $beforeTs);
+    }
+    $q->orderBy("ts", "DESC");
+    $q->limit($lim);
+    return vproto_decrypt_json($q->selectJson(), vproto_key());
+}
+
+function chats_service_pin_message(string $token, string $msgId, string $pinnedVal): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    if ($msgId === "") {
+        return json_error("validation_error", "Укажите message_id");
+    }
+    $fq = orm_table("messages");
+    $fq->where("id", $msgId);
+    $fq->limit(1);
+    $row = pg_first_row($fq->selectJson());
+    if ($row["id"] === "") {
+        return json_error("not_found", "Сообщение не найдено");
+    }
+    if (!chats_user_can_access($me, $row["chat_id"])) {
+        return json_error("forbidden", "Нет доступа к чату");
+    }
+    $isPin = ($pinnedVal === "false" || $pinnedVal === "0") ? "false" : "true";
+    $u = orm_table("messages");
+    $u->where("id", $msgId);
+    $u->update(["pinned" => $isPin]);
+    cache_del("chat_msgs:" . $row["chat_id"]);
+
+    $out = json_ok([
+        "id" => $msgId,
+        "chat_id" => $row["chat_id"],
+        "pinned" => $isPin
+    ]);
+    ws_broadcast("{\"event\":\"message.pinned\",\"data\":" . $out . "}");
+    return $out;
+}
+
+function chats_service_mark_read(string $token, string $chatId): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    if ($chatId === "" || !chats_user_can_access($me, $chatId)) {
+        return json_error("forbidden", "Нет доступа к чату");
+    }
+    $q = orm_table("messages");
+    $q->select("id, author, read_by");
+    $q->where("chat_id", $chatId);
+    $q->whereNeq("author", $me);
+    $q->orderBy("ts", "DESC");
+    $q->limit(80);
+    $rowsJson = $q->selectJson();
+
+    // Update unread messages safely via ORM
+    $needle = "," . $me . ",";
+    $updated = 0;
+    $pos = 0;
+    while (true) {
+        $idPos = strpos($rowsJson, "\"id\":\"", $pos);
+        if ($idPos < 0) {
+            break;
+        }
+        $idStart = $idPos + 6;
+        $idEnd = strpos($rowsJson, "\"", $idStart);
+        if ($idEnd < 0) {
+            break;
+        }
+        $mid = substr($rowsJson, $idStart, $idEnd - $idStart);
+
+        $rbPos = strpos($rowsJson, "\"read_by\":\"", $idEnd);
+        $objEnd = strpos($rowsJson, "}", $idEnd);
+        $curRb = "";
+        if ($rbPos >= 0 && ($objEnd < 0 || $rbPos < $objEnd)) {
+            $rbStart = $rbPos + 11;
+            $rbEnd = strpos($rowsJson, "\"", $rbStart);
+            if ($rbEnd >= 0) {
+                $curRb = substr($rowsJson, $rbStart, $rbEnd - $rbStart);
+            }
+        }
+        if (!str_contains($curRb, $needle)) {
+            $nextRb = ($curRb === "") ? $needle : ($curRb . $me . ",");
+            $u = orm_table("messages");
+            $u->where("id", $mid);
+            $u->update(["read_by" => $nextRb]);
+            $updated = $updated + 1;
+        }
+        $pos = ($objEnd >= 0) ? ($objEnd + 1) : ($idEnd + 1);
+    }
+
+    if ($updated > 0) {
+        cache_del("chat_msgs:" . $chatId);
+        $ev = json_ok(["chat_id" => $chatId, "reader" => $me, "updated" => $updated]);
+        ws_broadcast("{\"event\":\"message.read\",\"data\":" . $ev . "}");
+    }
+    return json_ok(["chat_id" => $chatId, "reader" => $me, "updated" => $updated]);
+}
+
+function chats_service_typing(string $token, string $chatId, string $action): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    if ($chatId === "" || !chats_user_can_access($me, $chatId)) {
+        return json_error("forbidden", "Нет доступа к чату");
+    }
+    $act = sanitize_text($action);
+    if ($act === "") {
+        $act = "typing";
+    }
+    $out = json_ok([
+        "chat_id" => $chatId,
+        "username" => $me,
+        "action" => $act
+    ]);
+    ws_broadcast("{\"event\":\"chat.typing\",\"data\":" . $out . "}");
+    return $out;
+}
+
+function chats_service_link_preview(string $token, string $url): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $safe = safe_url($url);
+    if ($safe === "") {
+        return json_error("validation_error", "Некорректная ссылка");
+    }
+    return link_preview_fetch($safe);
+}
+
+function chats_service_unread_counts(string $token): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $cq = orm_table("chats");
+    $cq->select("id");
+    $cq->whereLike("members", "," . $me . ",");
+    $cq->limit(50);
+    $chatsJson = $cq->selectJson();
+
+    $needle = "," . $me . ",";
+    $counts = [];
+    $pos = 0;
+    while (true) {
+        $idPos = strpos($chatsJson, "\"id\":\"", $pos);
+        if ($idPos < 0) {
+            break;
+        }
+        $idStart = $idPos + 6;
+        $idEnd = strpos($chatsJson, "\"", $idStart);
+        if ($idEnd < 0) {
+            break;
+        }
+        $cid = substr($chatsJson, $idStart, $idEnd - $idStart);
+        $pos = $idEnd + 1;
+
+        $mq = orm_table("messages");
+        $mq->select("id, read_by");
+        $mq->where("chat_id", $cid);
+        $mq->whereNeq("author", $me);
+        $mq->orderBy("ts", "DESC");
+        $mq->limit(50);
+        $mJson = $mq->selectJson();
+
+        $cnt = 0;
+        $mpos = 0;
+        while (true) {
+            $rbPos = strpos($mJson, "\"read_by\":\"", $mpos);
+            if ($rbPos < 0) {
+                break;
+            }
+            $rbStart = $rbPos + 11;
+            $rbEnd = strpos($mJson, "\"", $rbStart);
+            if ($rbEnd < 0) {
+                break;
+            }
+            $rb = substr($mJson, $rbStart, $rbEnd - $rbStart);
+            if (!str_contains($rb, $needle)) {
+                $cnt = $cnt + 1;
+            }
+            $mpos = $rbEnd + 1;
+        }
+        if ($cnt > 0) {
+            $counts[$cid] = $cnt;
+        }
+    }
+    return json_encode($counts);
 }
 
 function chats_service_edit_message(string $token, string $msgId, string $newText): string {

@@ -27,6 +27,21 @@ function chats_routes(Request $req): string {
     if (route_is($req, "POST", "/api/chats/messages/react")) {
         return chats_controller_react_message($req);
     }
+    if (route_is($req, "POST", "/api/chats/messages/pin")) {
+        return chats_controller_pin_message($req);
+    }
+    if (route_is($req, "POST", "/api/chats/read")) {
+        return chats_controller_mark_read($req);
+    }
+    if (route_is($req, "POST", "/api/chats/typing")) {
+        return chats_controller_typing($req);
+    }
+    if (route_is($req, "POST", "/api/chats/link-preview")) {
+        return chats_controller_link_preview($req);
+    }
+    if (route_is($req, "POST", "/api/chats/unread")) {
+        return chats_controller_unread_counts($req);
+    }
     if (route_is($req, "PUT", "/api/chats/update")) {
         return chats_controller_update($req);
     }

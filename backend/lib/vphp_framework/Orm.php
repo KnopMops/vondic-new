@@ -53,6 +53,15 @@ class OrmQuery {
         }
     }
 
+    public function whereLt(string $col, int $val): void {
+        $cond = pg_ident($col) . " < " . $val;
+        if ($this->whereClause === "") {
+            $this->whereClause = " WHERE " . $cond;
+        } else {
+            $this->whereClause .= " AND " . $cond;
+        }
+    }
+
     public function whereLike(string $col, string $pattern): void {
         $this->addWhereParam($col, "ILIKE", "%" . $pattern . "%", "AND");
     }

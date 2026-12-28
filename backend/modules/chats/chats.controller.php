@@ -22,7 +22,15 @@ function chats_controller_list(Request $req): string {
 }
 
 function chats_controller_send_message(Request $req): string {
-    return chats_service_send_message($req->param("token"), trim($req->param("chat_id")), trim($req->param("text")));
+    return chats_service_send_message(
+        $req->token(),
+        trim($req->param("chat_id")),
+        trim($req->param("text")),
+        trim($req->param("reply_to_id")),
+        trim($req->param("reply_author")),
+        trim($req->param("reply_preview")),
+        trim($req->param("forwarded_from"))
+    );
 }
 
 function chats_controller_get_messages(Request $req): string {
@@ -30,7 +38,31 @@ function chats_controller_get_messages(Request $req): string {
     if ($cid === "") {
         $cid = $req->query("chat_id");
     }
-    return chats_service_get_messages($req->token(), $cid);
+    $beforeStr = trim($req->param("before_ts"));
+    $limitStr = trim($req->param("limit"));
+    $beforeTs = ($beforeStr !== "") ? to_int($beforeStr) : 0;
+    $lim = ($limitStr !== "") ? to_int($limitStr) : 50;
+    return chats_service_get_messages($req->token(), $cid, $beforeTs, $lim);
+}
+
+function chats_controller_pin_message(Request $req): string {
+    return chats_service_pin_message($req->token(), trim($req->param("message_id")), trim($req->param("pinned")));
+}
+
+function chats_controller_mark_read(Request $req): string {
+    return chats_service_mark_read($req->token(), trim($req->param("chat_id")));
+}
+
+function chats_controller_typing(Request $req): string {
+    return chats_service_typing($req->token(), trim($req->param("chat_id")), trim($req->param("action")));
+}
+
+function chats_controller_link_preview(Request $req): string {
+    return chats_service_link_preview($req->token(), trim($req->param("url")));
+}
+
+function chats_controller_unread_counts(Request $req): string {
+    return chats_service_unread_counts($req->token());
 }
 
 function chats_controller_edit_message(Request $req): string {
