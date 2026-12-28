@@ -15,6 +15,12 @@ function oauth_routes(Request $req): string {
     if (route_is($req, "DELETE", "/api/oauth/apps")) {
         return oauth_controller_delete_app($req);
     }
+    if (route_is($req, "POST", "/api/oauth/api-key")) {
+        return oauth_controller_get_api_key($req);
+    }
+    if (route_is($req, "POST", "/api/oauth/api-key/regenerate")) {
+        return oauth_controller_regenerate_api_key($req);
+    }
     if (route_is($req, "POST", "/oauth/authorize")) {
         return oauth_controller_authorize($req);
     }

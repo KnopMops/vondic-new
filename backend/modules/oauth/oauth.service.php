@@ -74,6 +74,30 @@ function oauth_service_delete_app(string $token, string $clientId): string {
     return json_ok(["deleted" => "true", "client_id" => $clientId]);
 }
 
+function oauth_service_get_api_key(string $token, bool $regenerate = false): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $q = orm_table("users");
+    $q->select("api_key");
+    $q->where("username", $me);
+    $q->limit(1);
+    $row = pg_first_row($q->selectJson());
+    $current = $row["api_key"];
+
+    if ($current === "" || $regenerate) {
+        if ($current !== "") {
+            cache_del("apikey:" . sha256_hex($current));
+        }
+        $current = "vkey_" . sha256_hex("user_" . $me . "_" . now_ms() . "_" . gen_id("k"));
+        $u = orm_table("users");
+        $u->where("username", $me);
+        $u->update(["api_key" => $current]);
+    }
+    return json_ok(["api_key" => $current, "username" => $me]);
+}
+
 function oauth_verify_api_key(string $apiKey): bool {
     if ($apiKey === "") {
         return false;
@@ -88,6 +112,15 @@ function oauth_verify_api_key(string $apiKey): bool {
     $q->limit(1);
     $row = pg_first_row($q->selectJson());
     if ($row["client_id"] !== "") {
+        cache_set($ck, "1", 60);
+        return true;
+    }
+    $uq = orm_table("users");
+    $uq->select("username");
+    $uq->where("api_key", $apiKey);
+    $uq->limit(1);
+    $urow = pg_first_row($uq->selectJson());
+    if ($urow["username"] !== "") {
         cache_set($ck, "1", 60);
         return true;
     }

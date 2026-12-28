@@ -74,5 +74,11 @@ function db_migrate(): void {
         log_info("Миграция v3_public_api_keys применена");
     }
 
+    if (!db_migration_applied("v4_user_api_key")) {
+        pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS api_key TEXT NOT NULL DEFAULT ''");
+        db_migration_mark("v4_user_api_key");
+        log_info("Миграция v4_user_api_key применена");
+    }
+
     log_info("Схема PostgreSQL актуальна (versioned migrations)");
 }

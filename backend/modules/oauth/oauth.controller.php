@@ -25,6 +25,14 @@ function oauth_controller_delete_app(Request $req): string {
     return oauth_service_delete_app($req->token(), trim($req->param("client_id")));
 }
 
+function oauth_controller_get_api_key(Request $req): string {
+    return oauth_service_get_api_key($req->token(), false);
+}
+
+function oauth_controller_regenerate_api_key(Request $req): string {
+    return oauth_service_get_api_key($req->token(), true);
+}
+
 function oauth_controller_authorize(Request $req): string {
     $cid = trim($req->param("client_id"));
     if ($cid === "") {
