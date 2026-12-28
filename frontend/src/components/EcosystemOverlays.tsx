@@ -1,0 +1,436 @@
+import { useEffect, useState, FormEvent } from 'react';
+import { Plus, X, Eye, Trash2, Clock, Sparkles, ExternalLink } from 'lucide-react';
+import { toast } from 'sonner';
+import { API_BASE, resolveMediaUrl } from '../lib/config';
+import { safeExternalUrl } from '../lib/security';
+
+export interface StoryItem {
+  id: string;
+  author: string;
+  media_url: string;
+  caption: string;
+  bg_color: string;
+  views: string;
+  created_at: string;
+  expires_at: string;
+}
+
+const STORY_COLORS = [
+  'linear-gradient(135deg, #0077FF 0%, #7C3AED 100%)',
+  'linear-gradient(135deg, #EC4899 0%, #F97316 100%)',
+  'linear-gradient(135deg, #10B981 0%, #0EA5E9 100%)',
+  'linear-gradient(135deg, #1E293B 0%, #0F172A 100%)',
+];
+
+export function StoriesStrip({
+  stories,
+  onAddStory,
+  onOpenStory,
+}: {
+  stories: StoryItem[];
+  onAddStory: () => void;
+  onOpenStory: (story: StoryItem) => void;
+}) {
+  return (
+    <div className="flex items-center gap-2.5 overflow-x-auto px-3 pb-2.5 pt-1 scrollbar-none">
+      <button
+        type="button"
+        onClick={onAddStory}
+        className="flex shrink-0 flex-col items-center gap-1 text-center"
+      >
+        <div className="flex h-12 w-12 items-center justify-center rounded-full border-2 border-dashed border-[#0077FF]/60 bg-[#0077FF]/10 text-[#4F9EFF] hover:bg-[#0077FF]/20">
+          <Plus className="h-5 w-5" />
+        </div>
+        <span className="max-w-[54px] truncate text-[10px] text-[#8A94A6]">История</span>
+      </button>
+
+      {stories.map((st) => (
+        <button
+          key={st.id}
+          type="button"
+          onClick={() => onOpenStory(st)}
+          className="flex shrink-0 flex-col items-center gap-1 text-center"
+        >
+          <div className="rounded-full bg-gradient-to-tr from-[#0077FF] via-[#7C3AED] to-[#EC4899] p-[2px]">
+            <div
+              style={{ background: st.bg_color || STORY_COLORS[0] }}
+              className="flex h-11 w-11 items-center justify-center overflow-hidden rounded-full border-2 border-[#151821] text-xs font-bold text-white"
+            >
+              {st.media_url ? (
+                <img src={resolveMediaUrl(st.media_url)} alt={st.author} className="h-full w-full object-cover" />
+              ) : (
+                st.author[0]?.toUpperCase()
+              )}
+            </div>
+          </div>
+          <span className="max-w-[54px] truncate text-[10px] text-white/85">@{st.author}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function StoryViewerModal({
+  story,
+  myUsername,
+  token,
+  onDelete,
+  onClose,
+}: {
+  story: StoryItem;
+  myUsername: string;
+  token: string;
+  onDelete: (id: string) => void;
+  onClose: () => void;
+}) {
+  const [progress, setProgress] = useState(0);
+
+  useEffect(() => {
+    fetch(`${API_BASE}/api/stories/view`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token, story_id: story.id }),
+    }).catch(() => {});
+
+    const started = Date.now();
+    const id = window.setInterval(() => {
+      const pct = Math.min(100, ((Date.now() - started) / 6000) * 100);
+      setProgress(pct);
+      if (pct >= 100) {
+        window.clearInterval(id);
+        onClose();
+      }
+    }, 60);
+    return () => window.clearInterval(id);
+  }, [story.id, token, onClose]);
+
+  return (
+    <div onClick={onClose} className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4 backdrop-blur-md">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{ background: story.bg_color || STORY_COLORS[0] }}
+        className="relative flex h-[540px] w-full max-w-[340px] flex-col justify-between overflow-hidden rounded-3xl border border-white/15 p-4 shadow-2xl"
+      >
+        {story.media_url && (
+          <img
+            src={resolveMediaUrl(story.media_url)}
+            alt=""
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+          />
+        )}
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/55 via-transparent to-black/75" />
+
+        <div className="relative z-10 space-y-2.5">
+          <div className="h-1 w-full overflow-hidden rounded-full bg-white/25">
+            <div style={{ width: `${progress}%` }} className="h-full bg-white transition-all duration-75" />
+          </div>
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 text-xs font-semibold text-white">
+              <div className="flex h-7 w-7 items-center justify-center rounded-full bg-white/20 text-[11px] font-bold">
+                {story.author[0]?.toUpperCase()}
+              </div>
+              <span>@{story.author}</span>
+            </div>
+            <div className="flex items-center gap-1">
+              {story.author === myUsername && (
+                <button
+                  type="button"
+                  onClick={() => onDelete(story.id)}
+                  className="rounded-lg bg-black/40 p-1.5 text-red-300 hover:bg-black/60"
+                  title="Удалить историю"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              )}
+              <button type="button" onClick={onClose} className="rounded-lg bg-black/40 p-1.5 text-white hover:bg-black/60">
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div className="relative z-10 space-y-2">
+          {story.caption && (
+            <div className="rounded-2xl bg-black/45 p-3 text-center text-sm font-medium text-white backdrop-blur-md">
+              {story.caption}
+            </div>
+          )}
+          <div className="flex items-center justify-center gap-1.5 text-[11px] text-white/80">
+            <Eye className="h-3.5 w-3.5" />
+            <span>{story.views || '1'} просмотров · 24ч</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function CreateStoryModal({
+  token,
+  onCreated,
+  onClose,
+}: {
+  token: string;
+  onCreated: (story: StoryItem) => void;
+  onClose: () => void;
+}) {
+  const [caption, setCaption] = useState('');
+  const [bg, setBg] = useState(STORY_COLORS[0]);
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!caption.trim()) {
+      toast.error('Введите текст истории');
+      return;
+    }
+    const res = await fetch(`${API_BASE}/api/stories/create`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token, caption: caption.trim(), media_url: '', bg_color: bg }),
+    });
+    const data = await res.json();
+    if (data.error) {
+      toast.error(data.message || 'Ошибка');
+      return;
+    }
+    onCreated(data);
+    toast.success('История опубликована на 24 часа');
+    onClose();
+  }
+
+  return (
+    <div onClick={onClose} className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+      <form
+        onSubmit={handleSubmit}
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-sm space-y-3 rounded-2xl border border-white/10 bg-[#151923] p-5 shadow-2xl"
+      >
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2 text-sm font-semibold text-white">
+            <Sparkles className="h-4 w-4 text-[#4F9EFF]" />
+            <span>Новая история (24 часа)</span>
+          </div>
+          <button type="button" onClick={onClose} className="rounded-lg p-1 text-[#8A94A6] hover:text-white">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div
+          style={{ background: bg }}
+          className="flex h-40 items-center justify-center rounded-2xl p-4 text-center text-sm font-semibold text-white"
+        >
+          {caption || 'Ваш текст истории...'}
+        </div>
+
+        <div className="flex gap-2">
+          {STORY_COLORS.map((c) => (
+            <button
+              key={c}
+              type="button"
+              onClick={() => setBg(c)}
+              style={{ background: c }}
+              className={`h-7 flex-1 rounded-lg border-2 ${bg === c ? 'border-white' : 'border-transparent'}`}
+            />
+          ))}
+        </div>
+
+        <textarea
+          rows={2}
+          value={caption}
+          onChange={(e) => setCaption(e.target.value)}
+          placeholder="Что у вас нового?"
+          className="w-full rounded-xl border border-white/10 bg-[#0D1017] px-3 py-2 text-xs text-white focus:border-[#0077FF] focus:outline-none"
+        />
+
+        <button type="submit" className="btn-tactile w-full rounded-xl bg-[#0077FF] py-2.5 text-xs font-semibold text-white">
+          Опубликовать историю
+        </button>
+      </form>
+    </div>
+  );
+}
+
+export function ScheduleMessageModal({
+  text,
+  onSchedule,
+  onClose,
+}: {
+  text: string;
+  onSchedule: (scheduledAtMs: number) => void;
+  onClose: () => void;
+}) {
+  const [dateTime, setDateTime] = useState(() => {
+    const d = new Date(Date.now() + 10 * 60 * 1000);
+    return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  });
+
+  return (
+    <div onClick={onClose} className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-sm space-y-3 rounded-2xl border border-white/10 bg-[#151923] p-5 shadow-2xl"
+      >
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2 text-sm font-semibold text-white">
+            <Clock className="h-4 w-4 text-[#4F9EFF]" />
+            <span>Отложенное сообщение</span>
+          </div>
+          <button type="button" onClick={onClose} className="rounded-lg p-1 text-[#8A94A6] hover:text-white">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="truncate rounded-xl bg-[#0D1017] px-3 py-2 text-xs text-[#A3ACBC]">{text}</div>
+
+        <div className="grid grid-cols-3 gap-1.5">
+          {[
+            ['+5 мин', 5 * 60 * 1000],
+            ['+1 час', 60 * 60 * 1000],
+            ['Завтра 9:00', (() => {
+              const t = new Date();
+              t.setDate(t.getDate() + 1);
+              t.setHours(9, 0, 0, 0);
+              return t.getTime() - Date.now();
+            })()],
+          ].map(([label, delta]) => (
+            <button
+              key={String(label)}
+              type="button"
+              onClick={() => onSchedule(Date.now() + Number(delta))}
+              className="rounded-xl border border-white/10 bg-[#0D1017] py-2 text-[11px] font-medium text-white hover:border-[#0077FF]"
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <input
+          type="datetime-local"
+          value={dateTime}
+          onChange={(e) => setDateTime(e.target.value)}
+          className="w-full rounded-xl border border-white/10 bg-[#0D1017] px-3 py-2 text-xs text-white focus:border-[#0077FF] focus:outline-none"
+        />
+
+        <button
+          type="button"
+          onClick={() => {
+            const ts = new Date(dateTime).getTime();
+            if (!Number.isFinite(ts) || ts <= Date.now()) {
+              toast.error('Выберите время в будущем');
+              return;
+            }
+            onSchedule(ts);
+          }}
+          className="btn-tactile w-full rounded-xl bg-[#0077FF] py-2.5 text-xs font-semibold text-white"
+        >
+          Запланировать отправку
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function MiniAppModal({
+  title,
+  url,
+  botUsername,
+  token,
+  onClose,
+}: {
+  title: string;
+  url: string;
+  botUsername: string;
+  token: string;
+  onClose: () => void;
+}) {
+  const [signedUrl, setSignedUrl] = useState<string | null>(null);
+  const safeBase = safeExternalUrl(url);
+
+  useEffect(() => {
+    if (!safeBase) return;
+    fetch(`${API_BASE}/api/bots/webapp-init`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token, bot_username: botUsername }),
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        const sep = safeBase.includes('?') ? '&' : '?';
+        setSignedUrl(d?.init_data ? `${safeBase}${sep}vondic_init_data=${encodeURIComponent(d.init_data)}` : safeBase);
+      })
+      .catch(() => setSignedUrl(safeBase));
+  }, [safeBase, botUsername, token]);
+
+  if (!safeBase) return null;
+
+  return (
+    <div onClick={onClose} className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="flex h-[82vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-white/15 bg-[#0D1017] shadow-2xl"
+      >
+        <div className="flex items-center justify-between border-b border-white/[0.08] bg-[#151923] px-4 py-3">
+          <div>
+            <div className="text-sm font-semibold text-white">{title}</div>
+            <div className="text-[10px] text-[#4F9EFF]">Vondic Mini App · @{botUsername}</div>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <a
+              href={signedUrl || safeBase}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="rounded-lg p-1.5 text-[#8A94A6] hover:bg-white/10 hover:text-white"
+              title="Открыть в новой вкладке"
+            >
+              <ExternalLink className="h-4 w-4" />
+            </a>
+            <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-[#8A94A6] hover:bg-white/10 hover:text-white">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+        {signedUrl ? (
+          <iframe
+            src={signedUrl}
+            title={title}
+            sandbox="allow-scripts allow-forms allow-same-origin"
+            className="h-full w-full flex-1 bg-white"
+          />
+        ) : (
+          <div className="flex flex-1 items-center justify-center text-xs text-[#8A94A6]">Подпись initData…</div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function exportChatHistory(
+  chatTitle: string,
+  messages: Array<{ id: string; author: string; text: string; ts: string }>,
+  format: 'json' | 'html'
+) {
+  const safeName = chatTitle.replace(/[^a-zA-Zа-яА-Я0-9_-]/g, '_') || 'chat';
+  let content = '';
+  let mime = 'application/json;charset=utf-8';
+  let ext = 'json';
+  if (format === 'json') {
+    content = JSON.stringify({ chat: chatTitle, exported_at: new Date().toISOString(), messages }, null, 2);
+  } else {
+    mime = 'text/html;charset=utf-8';
+    ext = 'html';
+    const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const rows = messages
+      .map(
+        (m) =>
+          `<div style="margin:8px 0;padding:10px 14px;background:#171A23;border-radius:12px;"><b>@${esc(m.author)}</b> <small style="color:#8A94A6">${new Date(Number(m.ts)).toLocaleString('ru-RU')}</small><div style="margin-top:4px;white-space:pre-wrap">${esc(m.text)}</div></div>`
+      )
+      .join('\n');
+    content = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Экспорт ${esc(chatTitle)}</title></head><body style="background:#0D1017;color:#F3F5F8;font-family:system-ui,sans-serif;max-width:760px;margin:24px auto;padding:0 16px;"><h2>Экспорт чата: ${esc(chatTitle)}</h2>${rows}</body></html>`;
+  }
+  const blob = new Blob([content], { type: mime });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `vondic_${safeName}.${ext}`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+}

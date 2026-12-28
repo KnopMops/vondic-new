@@ -91,5 +91,44 @@ function db_migrate(): void {
         log_info("Миграция v5_chat_ux применена");
     }
 
+    if (!db_migration_applied("v6_channels_groups")) {
+        pg_sql("ALTER TABLE channel_posts ADD COLUMN IF NOT EXISTS reactions TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE channel_posts ADD COLUMN IF NOT EXISTS comments_count INT NOT NULL DEFAULT 0");
+        pg_sql("CREATE TABLE IF NOT EXISTS channel_comments (id TEXT PRIMARY KEY, post_id TEXT NOT NULL, channel_slug TEXT NOT NULL, author TEXT NOT NULL, text TEXT NOT NULL, created_at BIGINT NOT NULL)");
+        pg_sql("CREATE TABLE IF NOT EXISTS polls (id TEXT PRIMARY KEY, target_id TEXT NOT NULL, target_type TEXT NOT NULL, question TEXT NOT NULL, options_json TEXT NOT NULL, is_quiz BOOLEAN NOT NULL DEFAULT FALSE, correct_idx INT NOT NULL DEFAULT -1, created_by TEXT NOT NULL, created_at BIGINT NOT NULL)");
+        pg_sql("CREATE TABLE IF NOT EXISTS poll_votes (id TEXT PRIMARY KEY, poll_id TEXT NOT NULL, username TEXT NOT NULL, option_idx INT NOT NULL, created_at BIGINT NOT NULL)");
+        pg_sql("ALTER TABLE chats ADD COLUMN IF NOT EXISTS invite_code TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE chats ADD COLUMN IF NOT EXISTS public_slug TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE chats ADD COLUMN IF NOT EXISTS admins TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE chats ADD COLUMN IF NOT EXISTS banned TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE chats ADD COLUMN IF NOT EXISTS slow_mode_sec INT NOT NULL DEFAULT 0");
+        pg_sql("CREATE TABLE IF NOT EXISTS chat_folders (id TEXT PRIMARY KEY, username TEXT NOT NULL, title TEXT NOT NULL, chat_ids TEXT NOT NULL DEFAULT '', created_at BIGINT NOT NULL)");
+        db_migration_mark("v6_channels_groups");
+        log_info("Миграция v6_channels_groups применена");
+    }
+
+    if (!db_migration_applied("v7_privacy_e2ee_media")) {
+        pg_sql("CREATE TABLE IF NOT EXISTS blocked_users (id TEXT PRIMARY KEY, blocker TEXT NOT NULL, blocked TEXT NOT NULL, created_at BIGINT NOT NULL)");
+        pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS privacy_last_seen TEXT NOT NULL DEFAULT 'everyone'");
+        pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS privacy_messages TEXT NOT NULL DEFAULT 'everyone'");
+        pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS privacy_calls TEXT NOT NULL DEFAULT 'everyone'");
+        pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS privacy_avatar TEXT NOT NULL DEFAULT 'everyone'");
+        pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS notif_sound BOOLEAN NOT NULL DEFAULT TRUE");
+        pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS notif_mute_until BIGINT NOT NULL DEFAULT 0");
+        pg_sql("ALTER TABLE chats ADD COLUMN IF NOT EXISTS is_secret BOOLEAN NOT NULL DEFAULT FALSE");
+        pg_sql("ALTER TABLE chats ADD COLUMN IF NOT EXISTS ttl_seconds INT NOT NULL DEFAULT 0");
+        pg_sql("ALTER TABLE messages ADD COLUMN IF NOT EXISTS expires_at BIGINT NOT NULL DEFAULT 0");
+        pg_sql("ALTER TABLE messages ADD COLUMN IF NOT EXISTS is_e2ee BOOLEAN NOT NULL DEFAULT FALSE");
+        db_migration_mark("v7_privacy_e2ee_media");
+        log_info("Миграция v7_privacy_e2ee_media применена");
+    }
+
+    if (!db_migration_applied("v8_ecosystem")) {
+        pg_sql("ALTER TABLE messages ADD COLUMN IF NOT EXISTS scheduled_at BIGINT NOT NULL DEFAULT 0");
+        pg_sql("CREATE TABLE IF NOT EXISTS stories (id TEXT PRIMARY KEY, author TEXT NOT NULL, media_url TEXT NOT NULL DEFAULT '', caption TEXT NOT NULL DEFAULT '', bg_color TEXT NOT NULL DEFAULT '#0077FF', views INT NOT NULL DEFAULT 0, created_at BIGINT NOT NULL, expires_at BIGINT NOT NULL)");
+        db_migration_mark("v8_ecosystem");
+        log_info("Миграция v8_ecosystem применена");
+    }
+
     log_info("Схема PostgreSQL актуальна (versioned migrations)");
 }

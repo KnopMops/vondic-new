@@ -152,7 +152,7 @@ function chats_service_list(string $token): string {
         return json_error("unauthorized", "Требуется авторизация");
     }
     $q = orm_table("chats");
-    $q->select("id, title, description, avatar_url, wallpaper, accent_color, pinned, muted, is_group, members, created_by, created_at");
+    $q->select("id, title, description, avatar_url, wallpaper, accent_color, pinned, muted, is_group, members, created_by, created_at, invite_code, public_slug, admins, banned, slow_mode_sec, is_secret, ttl_seconds");
     $q->whereLike("members", "," . $me . ",");
     $q->orderByRaw("pinned DESC, created_at DESC");
     $q->limit(50);
@@ -365,7 +365,9 @@ function chats_service_send_message(
     string $replyToId = "",
     string $replyAuthor = "",
     string $replyPreview = "",
-    string $forwardedFrom = ""
+    string $forwardedFrom = "",
+    string $isE2ee = "false",
+    int $scheduledAt = 0
 ): string {
     $me = auth_get_user($token);
     if ($me === "") {
@@ -378,14 +380,51 @@ function chats_service_send_message(
         log_security("IDOR: @{$me} попытался отправить сообщение в чужой чат {$chatId}");
         return json_error("forbidden", "Нет доступа к этому чату");
     }
-    $safeText = sanitize_text($text);
+
+    // Check group ban / slow mode / DM privacy & blocklist
+    $chatTtl = 0;
+    if (!str_starts_with($chatId, "saved_")) {
+        $cq = orm_table("chats");
+        $cq->where("id", $chatId);
+        $cq->limit(1);
+        $chatRow = pg_first_row($cq->selectJson());
+        if ($chatRow["id"] !== "") {
+            if (str_contains($chatRow["banned"], "," . $me . ",")) {
+                return json_error("forbidden", "Вы заблокированы в этой группе");
+            }
+            $isGrp = ($chatRow["is_group"] === "t" || $chatRow["is_group"] === "true");
+            $slowSec = to_int($chatRow["slow_mode_sec"]);
+            if ($isGrp && $slowSec > 0 && $chatRow["created_by"] !== $me && !str_contains($chatRow["admins"], "," . $me . ",")) {
+                $sk = "slow:" . $chatId . ":" . $me;
+                if (cache_get($sk) !== "") {
+                    return json_error("rate_limited", "Включён медленный режим (1 сообщение раз в {$slowSec} сек.)");
+                }
+                cache_set($sk, "1", $slowSec);
+            }
+            if (!$isGrp) {
+                $peer = str_replace("," . $me . ",", ",", $chatRow["members"]);
+                $peer = str_replace(",", "", $peer);
+                if ($peer !== "" && $peer !== $me) {
+                    $privErr = privacy_can_interact($me, $peer, "message");
+                    if ($privErr !== "") {
+                        return json_error("forbidden", $privErr);
+                    }
+                }
+            }
+            $chatTtl = to_int($chatRow["ttl_seconds"]);
+        }
+    }
+
+    $e2eeFlag = ($isE2ee === "true" || $isE2ee === "1") ? "true" : "false";
+    $safeText = ($e2eeFlag === "true") ? $text : sanitize_text($text);
     $safeReplyId = sanitize_text($replyToId);
     $safeReplyAuthor = sanitize_text($replyAuthor);
     $safeReplyPreview = sanitize_text($replyPreview);
     $safeForwarded = sanitize_text($forwardedFrom);
     $mid = gen_id("msg");
-    $ts = now_ms();
-    $storedText = vproto_encrypt($safeText, vproto_key());
+    $ts = ($scheduledAt > now_ms()) ? $scheduledAt : now_ms();
+    $expAt = ($chatTtl > 0) ? ($ts + ($chatTtl * 1000)) : 0;
+    $storedText = ($e2eeFlag === "true") ? $safeText : vproto_encrypt($safeText, vproto_key());
     $ins = orm_table("messages");
     $ins->insert([
         "id" => $mid,
@@ -398,6 +437,9 @@ function chats_service_send_message(
         "forwarded_from" => $safeForwarded,
         "pinned" => "false",
         "read_by" => "," . $me . ",",
+        "is_e2ee" => $e2eeFlag,
+        "expires_at" => $expAt,
+        "scheduled_at" => ($scheduledAt > now_ms()) ? $scheduledAt : 0,
         "ts" => $ts
     ]);
     cache_del("chat_msgs:" . $chatId);
@@ -413,28 +455,35 @@ function chats_service_send_message(
         "forwarded_from" => $safeForwarded,
         "pinned" => "false",
         "read_by" => "," . $me . ",",
+        "is_e2ee" => $e2eeFlag,
+        "expires_at" => $expAt,
+        "scheduled_at" => ($scheduledAt > now_ms()) ? $scheduledAt : 0,
         "ts" => $ts
     ]);
-    ws_broadcast("{\"event\":\"message.new\",\"data\":" . $json . "}");
+    if ($scheduledAt <= now_ms()) {
+        ws_broadcast("{\"event\":\"message.new\",\"data\":" . $json . "}");
+    }
 
     // Dispatch to @BotFather or any user-created bot in this DM chat
-    if (str_contains($chatId, "BotFather") && $me !== "BotFather") {
-        bots_handle_botfather($chatId, $me, $safeText);
-    } elseif (str_starts_with($chatId, "dm_")) {
-        $cq = orm_table("chats");
-        $cq->where("id", $chatId);
-        $cq->limit(1);
-        $chatRow = pg_first_row($cq->selectJson());
-        $members = $chatRow["members"];
-        $peer = str_replace("," . $me . ",", ",", $members);
-        $peer = str_replace(",", "", $peer);
-        if ($peer !== "" && $peer !== $me) {
-            $bq = orm_table("bots");
-            $bq->where("username", $peer);
-            $bq->limit(1);
-            $botRow = pg_first_row($bq->selectJson());
-            if ($botRow["id"] !== "") {
-                bots_enqueue_update($peer, "message", $chatId, $me, $safeText);
+    if ($scheduledAt <= now_ms()) {
+        if (str_contains($chatId, "BotFather") && $me !== "BotFather") {
+            bots_handle_botfather($chatId, $me, $safeText);
+        } elseif (str_starts_with($chatId, "dm_")) {
+            $cq2 = orm_table("chats");
+            $cq2->where("id", $chatId);
+            $cq2->limit(1);
+            $cRow = pg_first_row($cq2->selectJson());
+            $members = $cRow["members"];
+            $peer2 = str_replace("," . $me . ",", ",", $members);
+            $peer2 = str_replace(",", "", $peer2);
+            if ($peer2 !== "" && $peer2 !== $me) {
+                $bq = orm_table("bots");
+                $bq->where("username", $peer2);
+                $bq->limit(1);
+                $botRow = pg_first_row($bq->selectJson());
+                if ($botRow["id"] !== "") {
+                    bots_enqueue_update($peer2, "message", $chatId, $me, $safeText);
+                }
             }
         }
     }
@@ -454,27 +503,253 @@ function chats_service_get_messages(string $token, string $chatId, int $beforeTs
         log_security("IDOR: @{$me} попытался прочитать чужой чат {$chatId}");
         return json_error("forbidden", "Нет доступа к этому чату");
     }
+    $now = now_ms();
+    // Auto-purge expired disappearing messages in secret/TTL chats
+    $expDel = orm_table("messages");
+    $expDel->where("chat_id", $chatId);
+    $expDel->whereGt("expires_at", 0);
+    $expDel->whereLt("expires_at", $now);
+    $expDel->delete();
+
     $lim = ($limitVal > 0 && $limitVal <= 150) ? $limitVal : 50;
-    if ($beforeTs <= 0 && $lim === 50) {
-        $cacheKey = "chat_msgs:" . $chatId;
-        $raw = cache_get($cacheKey);
-        if ($raw === "") {
-            $q = orm_table("messages");
-            $q->where("chat_id", $chatId);
-            $q->orderBy("ts", "DESC");
-            $q->limit(50);
-            $raw = $q->selectJson();
-            cache_set($cacheKey, $raw, 60);
-        }
-        return vproto_decrypt_json($raw, vproto_key());
-    }
     $q = orm_table("messages");
     $q->where("chat_id", $chatId);
+    $q->whereLte("scheduled_at", $now);
     if ($beforeTs > 0) {
         $q->whereLt("ts", $beforeTs);
     }
     $q->orderBy("ts", "DESC");
     $q->limit($lim);
+    return vproto_decrypt_json($q->selectJson(), vproto_key());
+}
+
+function chats_service_create_invite(string $token, string $chatId): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $cq = orm_table("chats");
+    $cq->where("id", $chatId);
+    $cq->limit(1);
+    $chat = pg_first_row($cq->selectJson());
+    if ($chat["id"] === "" || !chats_user_can_access($me, $chatId)) {
+        return json_error("forbidden", "Нет доступа к чату");
+    }
+    $code = "vjoin_" . substr(sha256_hex($chatId . "_" . now_ms()), 0, 12);
+    $u = orm_table("chats");
+    $u->where("id", $chatId);
+    $u->update(["invite_code" => $code]);
+    return json_ok(["chat_id" => $chatId, "invite_code" => $code]);
+}
+
+function chats_service_join_by_code(string $token, string $codeRaw): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $code = sanitize_text($codeRaw);
+    if ($code === "") {
+        return json_error("validation_error", "Укажите код приглашения");
+    }
+    $cq = orm_table("chats");
+    $cq->where("invite_code", $code);
+    $cq->orWhere("public_slug", str_replace("@", "", $code));
+    $cq->limit(1);
+    $chat = pg_first_row($cq->selectJson());
+    if ($chat["id"] === "") {
+        return json_error("not_found", "Приглашение недействительно или группа не найдена");
+    }
+    if (str_contains($chat["banned"], "," . $me . ",")) {
+        return json_error("forbidden", "Вы заблокированы в этой группе");
+    }
+    $members = $chat["members"];
+    if (!str_contains($members, "," . $me . ",")) {
+        $members = $members . $me . ",";
+        $u = orm_table("chats");
+        $u->where("id", $chat["id"]);
+        $u->update(["members" => $members]);
+    }
+    $out = json_ok([
+        "id" => $chat["id"],
+        "title" => $chat["title"],
+        "is_group" => $chat["is_group"],
+        "members" => $members,
+        "created_by" => $chat["created_by"]
+    ]);
+    ws_broadcast("{\"event\":\"chat.new\",\"data\":" . $out . "}");
+    return $out;
+}
+
+function chats_service_update_roles(
+    string $token,
+    string $chatId,
+    string $action,
+    string $targetRaw,
+    int $slowModeSec,
+    string $publicSlug
+): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $cq = orm_table("chats");
+    $cq->where("id", $chatId);
+    $cq->limit(1);
+    $chat = pg_first_row($cq->selectJson());
+    if ($chat["id"] === "") {
+        return json_error("not_found", "Чат не найден");
+    }
+    $isOwner = ($chat["created_by"] === $me);
+    $isAdmin = str_contains($chat["admins"], "," . $me . ",");
+    if (!$isOwner && !$isAdmin) {
+        return json_error("forbidden", "Недостаточно прав администратора");
+    }
+
+    $admins = $chat["admins"];
+    $banned = $chat["banned"];
+    $members = $chat["members"];
+    $slow = to_int($chat["slow_mode_sec"]);
+    $slug = $chat["public_slug"];
+    $target = pg_ident(str_replace("@", "", trim($targetRaw)));
+
+    if ($action === "add_admin" && $isOwner && $target !== "") {
+        if (!str_contains($admins, "," . $target . ",")) {
+            $admins = ($admins === "") ? ("," . $target . ",") : ($admins . $target . ",");
+        }
+    } elseif ($action === "remove_admin" && $isOwner && $target !== "") {
+        $admins = str_replace("," . $target . ",", ",", $admins);
+    } elseif ($action === "ban" && $target !== "" && $target !== $chat["created_by"]) {
+        if (!str_contains($banned, "," . $target . ",")) {
+            $banned = ($banned === "") ? ("," . $target . ",") : ($banned . $target . ",");
+        }
+        $members = str_replace("," . $target . ",", ",", $members);
+    } elseif ($action === "unban" && $target !== "") {
+        $banned = str_replace("," . $target . ",", ",", $banned);
+    } elseif ($action === "slow_mode") {
+        $slow = ($slowModeSec >= 0 && $slowModeSec <= 3600) ? $slowModeSec : 0;
+    } elseif ($action === "public_slug" && $isOwner) {
+        $slug = pg_ident(str_replace("@", "", trim($publicSlug)));
+    }
+
+    $u = orm_table("chats");
+    $u->where("id", $chatId);
+    $u->update([
+        "admins" => $admins,
+        "banned" => $banned,
+        "members" => $members,
+        "slow_mode_sec" => $slow,
+        "public_slug" => $slug
+    ]);
+    $out = json_ok([
+        "id" => $chatId,
+        "admins" => $admins,
+        "banned" => $banned,
+        "members" => $members,
+        "slow_mode_sec" => $slow,
+        "public_slug" => $slug
+    ]);
+    ws_broadcast("{\"event\":\"chat.updated\",\"data\":" . $out . "}");
+    return $out;
+}
+
+function chats_service_create_secret(string $token, string $peerRaw, int $ttlSeconds): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $peer = pg_ident(str_replace("@", "", trim($peerRaw)));
+    if ($peer === "" || $peer === $me) {
+        return json_error("validation_error", "Укажите собеседника");
+    }
+    $privErr = privacy_can_interact($me, $peer, "message");
+    if ($privErr !== "") {
+        return json_error("forbidden", $privErr);
+    }
+    $a = $me;
+    $b = $peer;
+    if ($a > $b) {
+        $a = $peer;
+        $b = $me;
+    }
+    $cid = "sec_" . $a . "_" . $b;
+    $ttl = ($ttlSeconds >= 0 && $ttlSeconds <= 604800) ? $ttlSeconds : 60;
+    $q = orm_table("chats");
+    $q->where("id", $cid);
+    $q->limit(1);
+    $existing = pg_first_row($q->selectJson());
+    if ($existing["id"] !== "") {
+        return json_ok([
+            "id" => $existing["id"],
+            "title" => $peer,
+            "is_group" => "false",
+            "is_secret" => "true",
+            "ttl_seconds" => $existing["ttl_seconds"],
+            "members" => $existing["members"]
+        ]);
+    }
+    $members = "," . $me . "," . $peer . ",";
+    $ins = orm_table("chats");
+    $ins->insert([
+        "id" => $cid,
+        "title" => $peer,
+        "is_group" => "false",
+        "is_secret" => "true",
+        "ttl_seconds" => $ttl,
+        "members" => $members,
+        "created_by" => $me,
+        "created_at" => now_ms()
+    ]);
+    $out = json_created([
+        "id" => $cid,
+        "title" => $peer,
+        "is_group" => "false",
+        "is_secret" => "true",
+        "ttl_seconds" => $ttl,
+        "members" => $members,
+        "created_by" => $me
+    ]);
+    ws_broadcast("{\"event\":\"chat.new\",\"data\":" . $out . "}");
+    return $out;
+}
+
+function chats_service_set_ttl(string $token, string $chatId, int $ttlSeconds): string {
+    $me = auth_get_user($token);
+    if ($me === "" || !chats_user_can_access($me, $chatId)) {
+        return json_error("forbidden", "Нет доступа");
+    }
+    $ttl = ($ttlSeconds >= 0 && $ttlSeconds <= 604800) ? $ttlSeconds : 0;
+    $u = orm_table("chats");
+    $u->where("id", $chatId);
+    $u->update(["ttl_seconds" => $ttl]);
+    $out = json_ok(["id" => $chatId, "ttl_seconds" => $ttl]);
+    ws_broadcast("{\"event\":\"chat.updated\",\"data\":" . $out . "}");
+    return $out;
+}
+
+function chats_service_list_scheduled(string $token, string $chatId): string {
+    $me = auth_get_user($token);
+    if ($me === "" || !chats_user_can_access($me, $chatId)) {
+        return json_error("forbidden", "Нет доступа");
+    }
+    $q = orm_table("messages");
+    $q->where("chat_id", $chatId);
+    $q->where("author", $me);
+    $q->whereGt("scheduled_at", now_ms());
+    $q->orderBy("scheduled_at", "ASC");
+    $q->limit(50);
+    return vproto_decrypt_json($q->selectJson(), vproto_key());
+}
+
+function chats_service_export(string $token, string $chatId): string {
+    $me = auth_get_user($token);
+    if ($me === "" || !chats_user_can_access($me, $chatId)) {
+        return json_error("forbidden", "Нет доступа");
+    }
+    $q = orm_table("messages");
+    $q->where("chat_id", $chatId);
+    $q->whereLte("scheduled_at", now_ms());
+    $q->orderBy("ts", "ASC");
+    $q->limit(1000);
     return vproto_decrypt_json($q->selectJson(), vproto_key());
 }
 

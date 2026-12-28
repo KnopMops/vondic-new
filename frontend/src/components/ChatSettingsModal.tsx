@@ -12,9 +12,17 @@ import {
   ImagePlus,
   Loader2,
   Sparkles,
+  Link2,
+  Shield,
+  Ban,
+  Download,
+  Clock,
+  FileText,
+  Copy,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { API_BASE, resolveMediaUrl } from '../lib/config';
+import { exportChatHistory } from './EcosystemOverlays';
 
 export interface EditableChat {
   id: string;
@@ -28,6 +36,13 @@ export interface EditableChat {
   is_group: string;
   members?: string;
   created_by?: string;
+  invite_code?: string;
+  public_slug?: string;
+  admins?: string;
+  banned?: string;
+  slow_mode_sec?: string;
+  is_secret?: string;
+  ttl_seconds?: string;
 }
 
 export const CHAT_WALLPAPERS: { id: string; label: string; style: string }[] = [
@@ -94,6 +109,7 @@ interface ChatSettingsModalProps {
   dark: boolean;
   globalAccent: string;
   onlineUsers: string[];
+  chatMessages?: Array<{ id: string; author: string; text: string; ts: string }>;
   onClose: () => void;
   onUpdated: (updated: EditableChat) => void;
   onDeleted: (chatId: string) => void;
@@ -107,13 +123,20 @@ export function ChatSettingsModal({
   dark,
   globalAccent,
   onlineUsers,
+  chatMessages = [],
   onClose,
   onUpdated,
   onDeleted,
 }: ChatSettingsModalProps) {
   const isGroup = chat.is_group === 't' || chat.is_group === 'true';
   const isSaved = chat.id.startsWith('saved_');
-  const [tab, setTab] = useState<'info' | 'appearance' | 'members'>('info');
+  const isSecret = chat.is_secret === 't' || chat.is_secret === 'true' || chat.id.startsWith('sec_');
+  const [tab, setTab] = useState<'info' | 'appearance' | 'media' | 'members'>('info');
+  const [mediaSubTab, setMediaSubTab] = useState<'media' | 'files' | 'voice' | 'links'>('media');
+  const [inviteCode, setInviteCode] = useState(chat.invite_code || '');
+  const [publicSlug, setPublicSlug] = useState(chat.public_slug || '');
+  const [slowModeSec, setSlowModeSec] = useState(Number(chat.slow_mode_sec || '0'));
+  const [ttlSec, setTtlSec] = useState(Number(chat.ttl_seconds || '0'));
 
   const [title, setTitle] = useState(isGroup ? chat.title : displayTitle);
   const [description, setDescription] = useState(chat.description || '');
@@ -305,12 +328,13 @@ export function ChatSettingsModal({
         </div>
 
         {/* Tabs */}
-        <div className="flex gap-1 border-b border-white/[0.07] px-4 py-2">
+        <div className="flex gap-1 border-b border-white/[0.07] px-3 py-2">
           {(
             [
               ['info', Info, 'Основное'],
-              ['appearance', Palette, 'Оформление'],
-              ...(isGroup ? ([['members', Users, `Участники (${membersList.length})`]] as const) : []),
+              ['appearance', Palette, 'Стиль'],
+              ['media', FileText, 'Медиа'],
+              ...(isGroup ? ([['members', Users, `Роли (${membersList.length})`]] as const) : []),
             ] as const
           ).map(([id, Icon, label]) => (
             <button
@@ -427,7 +451,91 @@ export function ChatSettingsModal({
                 </button>
               </div>
 
-              <div className="pt-2 border-t border-white/[0.07]">
+              {/* Disappearing Timer (TTL) + Chat Export + Block DM peer */}
+              <div className="space-y-2.5 pt-2 border-t border-white/[0.07]">
+                <div className="flex items-center justify-between gap-2 rounded-2xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-2.5">
+                  <span className="inline-flex items-center gap-2 text-xs font-medium">
+                    <Clock className="h-3.5 w-3.5 text-[#4F9EFF]" />
+                    <span>{isSecret ? 'Таймер E2EE (самоуничтожение)' : 'Автоудаление сообщений'}</span>
+                  </span>
+                  <select
+                    value={ttlSec}
+                    onChange={async (e) => {
+                      const val = Number(e.target.value);
+                      setTtlSec(val);
+                      await fetch(`${API_BASE}/api/chats/ttl`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ token, chat_id: chat.id, ttl_seconds: String(val) }),
+                      });
+                      onUpdated({ ...chat, ttl_seconds: String(val) });
+                      toast.success(val > 0 ? `Таймер установлен: ${val} сек.` : 'Автоудаление выключено');
+                    }}
+                    className="rounded-lg border border-white/10 bg-[#0E1117] px-2 py-1 text-[11px] text-white"
+                  >
+                    <option value={0}>Выкл</option>
+                    <option value={15}>15 сек</option>
+                    <option value={60}>1 мин</option>
+                    <option value={3600}>1 час</option>
+                    <option value={86400}>24 часа</option>
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await fetch(`${API_BASE}/api/chats/export`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ token, chat_id: chat.id }),
+                      });
+                      const rows = await res.json();
+                      exportChatHistory(displayTitle, Array.isArray(rows) ? rows : chatMessages, 'json');
+                      toast.success('Экспорт JSON скачан');
+                    }}
+                    className="btn-tactile inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] py-2 text-xs font-medium text-white hover:bg-white/10"
+                  >
+                    <Download className="h-3.5 w-3.5 text-[#4F9EFF]" />
+                    <span>Экспорт JSON</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await fetch(`${API_BASE}/api/chats/export`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ token, chat_id: chat.id }),
+                      });
+                      const rows = await res.json();
+                      exportChatHistory(displayTitle, Array.isArray(rows) ? rows : chatMessages, 'html');
+                      toast.success('Экспорт HTML скачан');
+                    }}
+                    className="btn-tactile inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] py-2 text-xs font-medium text-white hover:bg-white/10"
+                  >
+                    <Download className="h-3.5 w-3.5 text-[#34D399]" />
+                    <span>Экспорт HTML</span>
+                  </button>
+                </div>
+
+                {!isGroup && !isSaved && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await fetch(`${API_BASE}/api/privacy/block`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ token, username: displayTitle }),
+                      });
+                      toast.success(`@${displayTitle} добавлен в чёрный список`);
+                    }}
+                    className="btn-tactile flex w-full items-center justify-center gap-2 rounded-2xl border border-red-500/25 bg-red-500/10 py-2 text-xs font-semibold text-red-400 hover:bg-red-500/20"
+                  >
+                    <Ban className="h-3.5 w-3.5" />
+                    <span>Заблокировать @{displayTitle}</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={handleDeleteChat}
@@ -518,8 +626,223 @@ export function ChatSettingsModal({
             </>
           )}
 
+          {tab === 'media' && (() => {
+            const imgs = chatMessages.filter((m) => m.text.startsWith('[image:') || m.text.startsWith('[video:') || m.text.startsWith('[album:'));
+            const docs = chatMessages.filter((m) => m.text.startsWith('[file:'));
+            const voices = chatMessages.filter((m) => m.text.startsWith('[audio:') || m.text.startsWith('[videonote:'));
+            const links = chatMessages.filter((m) => /https?:\/\/[^\s]+/.test(m.text) && !m.text.startsWith('['));
+            return (
+              <div className="space-y-3">
+                <div className="grid grid-cols-4 gap-1 rounded-xl bg-white/[0.04] p-1 text-[11px]">
+                  {(
+                    [
+                      ['media', `Медиа (${imgs.length})`],
+                      ['files', `Файлы (${docs.length})`],
+                      ['voice', `Голос (${voices.length})`],
+                      ['links', `Ссылки (${links.length})`],
+                    ] as const
+                  ).map(([k, lbl]) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => setMediaSubTab(k)}
+                      className={`rounded-lg py-1.5 font-medium ${mediaSubTab === k ? 'bg-[#0077FF] text-white' : mutedTxt}`}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+
+                {mediaSubTab === 'media' && (
+                  imgs.length === 0 ? (
+                    <div className={`py-8 text-center text-xs ${mutedTxt}`}>Нет фото и видео</div>
+                  ) : (
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {imgs.map((m) => {
+                        const raw = m.text.startsWith('[image:')
+                          ? m.text.slice(7, -1)
+                          : m.text.startsWith('[album:')
+                            ? m.text.slice(7, -1).split(',')[0]
+                            : '';
+                        return raw ? (
+                          <a key={m.id} href={resolveMediaUrl(raw)} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-xl bg-black/30">
+                            <img src={resolveMediaUrl(raw)} alt="" className="h-24 w-full object-cover" />
+                          </a>
+                        ) : (
+                          <div key={m.id} className="flex h-24 items-center justify-center rounded-xl bg-white/5 text-[11px]">🎬 Видео</div>
+                        );
+                      })}
+                    </div>
+                  )
+                )}
+
+                {mediaSubTab === 'files' && (
+                  docs.length === 0 ? (
+                    <div className={`py-8 text-center text-xs ${mutedTxt}`}>Нет документов</div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {docs.map((m) => {
+                        const [u, nm] = m.text.slice(6, -1).split('|');
+                        return (
+                          <a
+                            key={m.id}
+                            href={resolveMediaUrl(u || '')}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-white/[0.03] px-3 py-2 text-xs hover:bg-white/[0.07]"
+                          >
+                            <span className="truncate font-medium">📎 {nm || 'Документ'}</span>
+                            <Download className="h-3.5 w-3.5 text-[#4F9EFF]" />
+                          </a>
+                        );
+                      })}
+                    </div>
+                  )
+                )}
+
+                {mediaSubTab === 'voice' && (
+                  voices.length === 0 ? (
+                    <div className={`py-8 text-center text-xs ${mutedTxt}`}>Нет голосовых и кружочков</div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {voices.map((m) => (
+                        <div key={m.id} className="rounded-xl border border-white/[0.06] bg-white/[0.03] px-3 py-2 text-xs">
+                          <div className="text-[11px] font-semibold text-[#4F9EFF]">@{m.author}</div>
+                          <div className={`text-[11px] ${mutedTxt}`}>{m.text.startsWith('[videonote:') ? '⚪ Видеокружочек' : '🎤 Голосовое сообщение'}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )
+                )}
+
+                {mediaSubTab === 'links' && (
+                  links.length === 0 ? (
+                    <div className={`py-8 text-center text-xs ${mutedTxt}`}>Нет ссылок</div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {links.map((m) => {
+                        const url = m.text.match(/https?:\/\/[^\s]+/)?.[0] || '';
+                        return (
+                          <a
+                            key={m.id}
+                            href={url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="block truncate rounded-xl border border-white/[0.06] bg-white/[0.03] px-3 py-2 text-xs text-[#4F9EFF] hover:underline"
+                          >
+                            {url}
+                          </a>
+                        );
+                      })}
+                    </div>
+                  )
+                )}
+              </div>
+            );
+          })()}
+
           {tab === 'members' && isGroup && (
             <>
+              {/* Group Invite Link, Public @slug, Slow Mode */}
+              <div className="space-y-2.5 rounded-2xl border border-white/[0.07] bg-white/[0.02] p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-white">
+                    <Link2 className="h-3.5 w-3.5 text-[#4F9EFF]" />
+                    <span>Инвайт-ссылка</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await fetch(`${API_BASE}/api/chats/invite/create`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ token, chat_id: chat.id }),
+                      });
+                      const d = await res.json();
+                      if (d.invite_code) {
+                        setInviteCode(d.invite_code);
+                        onUpdated({ ...chat, invite_code: d.invite_code });
+                        const link = `${window.location.origin}/join/${d.invite_code}`;
+                        navigator.clipboard?.writeText(link);
+                        toast.success('Инвайт-ссылка создана и скопирована');
+                      }
+                    }}
+                    className="rounded-lg bg-[#0077FF]/20 px-2.5 py-1 text-[11px] font-medium text-[#4F9EFF]"
+                  >
+                    {inviteCode ? 'Обновить' : 'Создать ссылку'}
+                  </button>
+                </div>
+                {inviteCode && (
+                  <div className="flex items-center justify-between gap-2 rounded-xl bg-[#0E1117] px-3 py-1.5 text-[11px]">
+                    <code className="truncate text-[#34D399]">{`${window.location.origin}/join/${inviteCode}`}</code>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(`${window.location.origin}/join/${inviteCode}`);
+                        toast.success('Ссылка скопирована');
+                      }}
+                      className="text-[#8A94A6] hover:text-white"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <div>
+                    <div className={`mb-1 text-[10px] ${mutedTxt}`}>Slow Mode</div>
+                    <select
+                      value={slowModeSec}
+                      onChange={async (e) => {
+                        const sec = Number(e.target.value);
+                        setSlowModeSec(sec);
+                        await fetch(`${API_BASE}/api/chats/roles`, {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ token, chat_id: chat.id, action: 'slow_mode', slow_mode_sec: String(sec) }),
+                        });
+                        onUpdated({ ...chat, slow_mode_sec: String(sec) });
+                        toast.success(sec > 0 ? `Slow Mode: 1 сообщ. / ${sec}с` : 'Slow Mode выключен');
+                      }}
+                      className="w-full rounded-lg border border-white/10 bg-[#0E1117] px-2 py-1.5 text-xs text-white"
+                    >
+                      <option value={0}>Выкл</option>
+                      <option value={5}>5 сек</option>
+                      <option value={15}>15 сек</option>
+                      <option value={30}>30 сек</option>
+                      <option value={60}>1 мин</option>
+                    </select>
+                  </div>
+                  <div>
+                    <div className={`mb-1 text-[10px] ${mutedTxt}`}>Публичный @slug</div>
+                    <div className="flex gap-1">
+                      <input
+                        type="text"
+                        value={publicSlug}
+                        onChange={(e) => setPublicSlug(e.target.value)}
+                        placeholder="my_group"
+                        className="w-full min-w-0 rounded-lg border border-white/10 bg-[#0E1117] px-2 py-1.5 text-xs text-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await fetch(`${API_BASE}/api/chats/roles`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ token, chat_id: chat.id, action: 'public_slug', public_slug: publicSlug }),
+                          });
+                          onUpdated({ ...chat, public_slug: publicSlug });
+                          toast.success('Публичный slug сохранён');
+                        }}
+                        className="rounded-lg bg-[#0077FF]/20 px-2 text-xs text-[#4F9EFF]"
+                      >
+                        OK
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               <div className="flex gap-2">
                 <input
                   type="text"
@@ -544,7 +867,10 @@ export function ChatSettingsModal({
                 {membersList.map((u) => {
                   const isOnline = onlineUsers.includes(u);
                   const isOwner = chat.created_by === u;
-                  const canKick = u === myUsername || chat.created_by === myUsername;
+                  const isAdmin = (chat.admins || '').includes(`,${u},`);
+                  const iAmOwner = chat.created_by === myUsername;
+                  const iAmAdmin = iAmOwner || (chat.admins || '').includes(`,${myUsername},`);
+                  const canKick = u === myUsername || iAmOwner;
                   return (
                     <div
                       key={u}
@@ -562,7 +888,12 @@ export function ChatSettingsModal({
                             <span className="truncate">@{u}</span>
                             {isOwner && (
                               <span className="rounded bg-[#0077FF]/20 px-1.5 py-0.5 text-[9px] font-bold text-[#4F9EFF]">
-                                Создатель
+                                Владелец
+                              </span>
+                            )}
+                            {!isOwner && isAdmin && (
+                              <span className="rounded bg-[#10B981]/20 px-1.5 py-0.5 text-[9px] font-bold text-[#34D399]">
+                                Админ
                               </span>
                             )}
                           </div>
@@ -571,15 +902,60 @@ export function ChatSettingsModal({
                           </div>
                         </div>
                       </div>
-                      {canKick && (
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveMember(u)}
-                          className="rounded-lg px-2 py-1 text-[11px] text-red-400 hover:bg-red-500/15"
-                        >
-                          {u === myUsername ? 'Выйти' : 'Удалить'}
-                        </button>
-                      )}
+                      <div className="flex items-center gap-1">
+                        {iAmOwner && !isOwner && (
+                          <button
+                            type="button"
+                            title={isAdmin ? 'Снять админа' : 'Назначить админом'}
+                            onClick={async () => {
+                              const act = isAdmin ? 'remove_admin' : 'add_admin';
+                              const res = await fetch(`${API_BASE}/api/chats/roles`, {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ token, chat_id: chat.id, action: act, username: u }),
+                              });
+                              const d = await res.json();
+                              if (!d.error) {
+                                onUpdated({ ...chat, admins: d.admins });
+                                toast.success(isAdmin ? `@${u} больше не админ` : `@${u} назначен админом`);
+                              }
+                            }}
+                            className="rounded-lg p-1 text-[#4F9EFF] hover:bg-[#0077FF]/15"
+                          >
+                            <Shield className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                        {iAmAdmin && !isOwner && u !== myUsername && (
+                          <button
+                            type="button"
+                            title="Забанить в группе"
+                            onClick={async () => {
+                              const res = await fetch(`${API_BASE}/api/chats/roles`, {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ token, chat_id: chat.id, action: 'ban', username: u }),
+                              });
+                              const d = await res.json();
+                              if (!d.error) {
+                                onUpdated({ ...chat, members: d.members, banned: d.banned });
+                                toast.success(`@${u} забанен в группе`);
+                              }
+                            }}
+                            className="rounded-lg p-1 text-amber-400 hover:bg-amber-500/15"
+                          >
+                            <Ban className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                        {canKick && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveMember(u)}
+                            className="rounded-lg px-2 py-1 text-[11px] text-red-400 hover:bg-red-500/15"
+                          >
+                            {u === myUsername ? 'Выйти' : 'Удалить'}
+                          </button>
+                        )}
+                      </div>
                     </div>
                   );
                 })}

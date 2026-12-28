@@ -1,0 +1,25 @@
+{
+  "name": "Vondic Messenger",
+  "short_name": "Vondic",
+  "description": "Быстрый мессенджер с каналами, HD-звонками WebRTC, E2EE и ботами",
+  "start_url": "/web",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0D1017",
+  "theme_color": "#0077FF",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/logo.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

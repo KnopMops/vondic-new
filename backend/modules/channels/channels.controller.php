@@ -35,3 +35,24 @@ function channels_controller_update(Request $req): string {
         trim($req->param("description"))
     );
 }
+
+function channels_controller_react_post(Request $req): string {
+    return channels_service_react_post($req->token(), trim($req->param("post_id")), trim($req->param("emoji")));
+}
+
+function channels_controller_view_post(Request $req): string {
+    return channels_service_view_post($req->token(), trim($req->param("post_id")));
+}
+
+function channels_controller_add_comment(Request $req): string {
+    return channels_service_add_comment(
+        $req->token(),
+        trim($req->param("post_id")),
+        trim($req->param("slug")),
+        trim($req->param("text"))
+    );
+}
+
+function channels_controller_list_comments(Request $req): string {
+    return channels_service_list_comments(trim($req->param("post_id")));
+}

@@ -49,6 +49,15 @@ import {
   CircleDot,
   ChevronUp,
   ChevronDown,
+  Lock,
+  Clock,
+  BarChart3,
+  Eye,
+  MessageSquare,
+  Volume2,
+  Radio,
+  FolderPlus,
+  AppWindow,
 } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
 import { VondicLogo } from '../components/VondicLogo';
@@ -62,6 +71,25 @@ import {
 } from '../components/RichMessageText';
 import { EmojiStickerPicker } from '../components/EmojiStickerPicker';
 import { MediaLightbox, ForwardMessageModal } from '../components/ChatStep1Overlays';
+import {
+  PollCard,
+  CreatePollModal,
+  ChannelCommentsModal,
+  CreateFolderModal,
+  type PollItem,
+  type PollVoteItem,
+  type ChannelCommentItem,
+} from '../components/ChannelPollsPanel';
+import {
+  StoriesStrip,
+  StoryViewerModal,
+  CreateStoryModal,
+  ScheduleMessageModal,
+  MiniAppModal,
+  type StoryItem,
+} from '../components/EcosystemOverlays';
+import { ensureE2eeKeypair, e2eeEncrypt, e2eeDecrypt } from '../lib/e2ee';
+import { notifyIncomingMessage } from '../lib/notifications';
 import {
   getAccounts,
   getActiveAccount,
@@ -91,6 +119,13 @@ interface ChatItem {
   is_group: string;
   members?: string;
   created_by?: string;
+  invite_code?: string;
+  public_slug?: string;
+  admins?: string;
+  banned?: string;
+  slow_mode_sec?: string;
+  is_secret?: string;
+  ttl_seconds?: string;
 }
 
 interface ChannelItem {
@@ -98,6 +133,16 @@ interface ChannelItem {
   title: string;
   owner?: string;
   subscribers: string;
+}
+
+interface ChannelPostItem {
+  id: string;
+  author: string;
+  text: string;
+  views?: string;
+  reactions?: string;
+  comments_count?: string;
+  created_at?: string;
 }
 
 interface MessageItem {
@@ -112,6 +157,9 @@ interface MessageItem {
   forwarded_from?: string;
   pinned?: string;
   read_by?: string;
+  is_e2ee?: string;
+  expires_at?: string;
+  scheduled_at?: string;
   ts: string;
 }
 
@@ -138,6 +186,7 @@ interface BotInlineBtn {
   text: string;
   callback_data?: string;
   url?: string;
+  web_app?: { url: string; title?: string };
   style?: 'primary' | 'secondary' | 'success' | 'danger';
 }
 
@@ -343,7 +392,37 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   const [hasRemoteVideo, setHasRemoteVideo] = useState(false);
 
   const [messages, setMessages] = useState<MessageItem[]>([]);
-  const [channelPosts, setChannelPosts] = useState<{ id: string; author: string; text: string }[]>([]);
+  const [channelPosts, setChannelPosts] = useState<ChannelPostItem[]>([]);
+  const [decryptedMap, setDecryptedMap] = useState<Record<string, string>>({});
+
+  // Step 2: Custom folders, polls & channel comments
+  const [customFolders, setCustomFolders] = useState<Array<{ id: string; title: string; chat_ids: string }>>([]);
+  const [activeCustomFolderId, setActiveCustomFolderId] = useState<string | null>(null);
+  const [createFolderOpen, setCreateFolderOpen] = useState(false);
+  const [polls, setPolls] = useState<PollItem[]>([]);
+  const [pollVotes, setPollVotes] = useState<PollVoteItem[]>([]);
+  const [createPollTarget, setCreatePollTarget] = useState<{ id: string; type: 'chat' | 'channel' } | null>(null);
+  const [commentsPost, setCommentsPost] = useState<ChannelPostItem | null>(null);
+  const [postComments, setPostComments] = useState<ChannelCommentItem[]>([]);
+
+  // Step 3: Discord-grade call controls (devices, volume, VAD, PTT, SFU mode)
+  const [callDevicesOpen, setCallDevicesOpen] = useState(false);
+  const [audioInputs, setAudioInputs] = useState<MediaDeviceInfo[]>([]);
+  const [videoInputs, setVideoInputs] = useState<MediaDeviceInfo[]>([]);
+  const [audioOutputs, setAudioOutputs] = useState<MediaDeviceInfo[]>([]);
+  const [remoteVolume, setRemoteVolume] = useState(1);
+  const [pttMode, setPttMode] = useState(false);
+  const [pttHolding, setPttHolding] = useState(false);
+  const [localSpeaking, setLocalSpeaking] = useState(false);
+  const [remoteSpeaking, setRemoteSpeaking] = useState(false);
+  const [sfuMode, setSfuMode] = useState<'p2p' | 'sfu'>('p2p');
+
+  // Step 5: Stories, Scheduled messages & Bot Mini Apps
+  const [stories, setStories] = useState<StoryItem[]>([]);
+  const [activeStory, setActiveStory] = useState<StoryItem | null>(null);
+  const [createStoryOpen, setCreateStoryOpen] = useState(false);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [activeMiniApp, setActiveMiniApp] = useState<{ title: string; url: string; botUsername: string } | null>(null);
   const [inputText, setInputText] = useState('');
   const [replyTo, setReplyTo] = useState<MessageItem | null>(null);
   const [editingMsg, setEditingMsg] = useState<MessageItem | null>(null);
@@ -493,7 +572,147 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
         }
       })
       .catch(() => {});
+
+    // Load custom chat folders & 24h Stories & publish E2EE identity key
+    fetch(`${API_BASE}/api/folders/list`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: active.token }),
+    })
+      .then((r) => r.json())
+      .then((d) => Array.isArray(d) && setCustomFolders(d))
+      .catch(() => {});
+
+    fetch(`${API_BASE}/api/stories/list`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: active.token }),
+    })
+      .then((r) => r.json())
+      .then((d) => Array.isArray(d) && setStories(d))
+      .catch(() => {});
+
+    ensureE2eeKeypair(active.username, active.token).catch(() => {});
+
+    const pendingJoin = localStorage.getItem('vondic_pending_join');
+    if (pendingJoin) {
+      localStorage.removeItem('vondic_pending_join');
+      fetch(`${API_BASE}/api/chats/join`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: active.token, code: pendingJoin }),
+      })
+        .then((r) => r.json())
+        .then((d) => {
+          if (d?.id) {
+            setChats((prev) => (prev.some((c) => c.id === d.id) ? prev : [d, ...prev]));
+            toast.success(`Вы присоединились к группе «${d.title}»`);
+          }
+        })
+        .catch(() => {});
+    }
   }, [active?.token, active?.username]);
+
+  // Step 3: VAD speaking ring analyser while in active call
+  useEffect(() => {
+    if (!activeCall) {
+      setLocalSpeaking(false);
+      setRemoteSpeaking(false);
+      return;
+    }
+    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!Ctx) return;
+    let ctx: AudioContext | null = null;
+    try {
+      ctx = new Ctx();
+    } catch {
+      return;
+    }
+    const localAnalyser = localStreamRef.current?.getAudioTracks().length ? ctx.createAnalyser() : null;
+    if (localAnalyser && localStreamRef.current) {
+      try {
+        ctx.createMediaStreamSource(localStreamRef.current).connect(localAnalyser);
+      } catch { /* ignore */ }
+    }
+    const remoteAnalyser = remoteStreamRef.current?.getAudioTracks().length ? ctx.createAnalyser() : null;
+    if (remoteAnalyser && remoteStreamRef.current) {
+      try {
+        ctx.createMediaStreamSource(remoteStreamRef.current).connect(remoteAnalyser);
+      } catch { /* ignore */ }
+    }
+    const buf = new Uint8Array(64);
+    const id = window.setInterval(() => {
+      const level = (an: AnalyserNode | null) => {
+        if (!an) return 0;
+        an.getByteTimeDomainData(buf);
+        let max = 0;
+        for (let i = 0; i < buf.length; i++) {
+          const v = Math.abs(buf[i] - 128);
+          if (v > max) max = v;
+        }
+        return max;
+      };
+      setLocalSpeaking(!micMuted && level(localAnalyser) > 8);
+      setRemoteSpeaking(level(remoteAnalyser) > 8);
+    }, 140);
+    return () => {
+      window.clearInterval(id);
+      ctx?.close().catch(() => {});
+    };
+  }, [activeCall?.id, micMuted, hasRemoteVideo]);
+
+  // Step 3: Push-to-Talk (Space bar hold)
+  useEffect(() => {
+    if (!activeCall || !pttMode) return;
+    const setTrackEnabled = (on: boolean) => {
+      localStreamRef.current?.getAudioTracks().forEach((t) => {
+        t.enabled = on;
+      });
+      setMicMuted(!on);
+      setPttHolding(on);
+    };
+    setTrackEnabled(false);
+    const onDown = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || e.repeat) return;
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      e.preventDefault();
+      setTrackEnabled(true);
+    };
+    const onUp = (e: KeyboardEvent) => {
+      if (e.code !== 'Space') return;
+      setTrackEnabled(false);
+    };
+    window.addEventListener('keydown', onDown);
+    window.addEventListener('keyup', onUp);
+    return () => {
+      window.removeEventListener('keydown', onDown);
+      window.removeEventListener('keyup', onUp);
+    };
+  }, [activeCall?.id, pttMode]);
+
+  // Step 4: Client-side E2EE decrypt for Secret Chat messages
+  useEffect(() => {
+    if (!active || !selectedChat) return;
+    const peer = getDmPeer(selectedChat, active.username);
+    if (!peer) return;
+    const e2eeMsgs = messages.filter((m) => (m.text || '').startsWith('e2ee:') && !decryptedMap[m.id]);
+    if (e2eeMsgs.length === 0) return;
+    let alive = true;
+    Promise.all(
+      e2eeMsgs.map(async (m) => [m.id, await e2eeDecrypt(m.text, active.username, peer, active.token)] as const)
+    ).then((pairs) => {
+      if (!alive) return;
+      setDecryptedMap((prev) => {
+        const next = { ...prev };
+        for (const [id, plain] of pairs) next[id] = plain;
+        return next;
+      });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [messages, selectedChat?.id, active?.username, active?.token]);
 
   // Auto-expire typing indicators every 1s
   useEffect(() => {
@@ -645,7 +864,37 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               }
             } else if (mAuthor !== active.username && mChatId) {
               setUnreadCounts((prev) => ({ ...prev, [mChatId]: (prev[mChatId] || 0) + 1 }));
+              notifyIncomingMessage(`@${mAuthor}`, getMessagePreviewText(parsed.data.text || 'Новое сообщение'));
             }
+          }
+          if (parsed.event === 'story.new' && parsed.data) {
+            setStories((prev) => (prev.some((s) => s.id === parsed.data.id) ? prev : [parsed.data, ...prev]));
+          }
+          if (parsed.event === 'poll.created' && parsed.data) {
+            setPolls((prev) => (prev.some((p) => p.id === parsed.data.id) ? prev : [parsed.data, ...prev]));
+          }
+          if (parsed.event === 'poll.voted' && parsed.data) {
+            const v = parsed.data;
+            setPollVotes((prev) => [
+              ...prev.filter((x) => !(x.poll_id === v.poll_id && x.username === v.username)),
+              { id: `pv_${v.poll_id}_${v.username}`, poll_id: v.poll_id, username: v.username, option_idx: String(v.option_idx) },
+            ]);
+          }
+          if (parsed.event === 'channel.post_reacted' && parsed.data) {
+            setChannelPosts((prev) =>
+              prev.map((p) => (p.id === parsed.data.id ? { ...p, reactions: parsed.data.reactions } : p))
+            );
+          }
+          if (parsed.event === 'channel.comment' && parsed.data) {
+            const cmt = parsed.data;
+            setChannelPosts((prev) =>
+              prev.map((p) =>
+                p.id === cmt.post_id ? { ...p, comments_count: String(Number(p.comments_count || 0) + 1) } : p
+              )
+            );
+            setPostComments((prev) =>
+              prev.some((x) => x.id === cmt.id) ? prev : [...prev, cmt]
+            );
           }
           if (parsed.event === 'message.edited' && parsed.data) {
             setMessages((prev) =>
@@ -855,6 +1104,18 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
         }
       })
       .catch(() => {});
+
+    fetch(`${API_BASE}/api/polls/list`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: active.token, target_id: selectedChat.id }),
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        if (d && Array.isArray(d.polls)) setPolls(d.polls);
+        if (d && Array.isArray(d.votes)) setPollVotes(d.votes);
+      })
+      .catch(() => {});
   }, [selectedChat?.id, active?.token]);
 
   async function loadOlderMessages() {
@@ -897,9 +1158,36 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     setChannelPosts([]);
     fetch(`${API_BASE}/api/channels/posts?slug=${encodeURIComponent(selectedChannel.slug)}`)
       .then((r) => r.json())
-      .then((d) => Array.isArray(d) && setChannelPosts(d))
+      .then((d) => {
+        if (Array.isArray(d)) {
+          setChannelPosts(d);
+          if (active) {
+            d.slice(0, 10).forEach((post: ChannelPostItem) => {
+              fetch(`${API_BASE}/api/channels/posts/view`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ token: active.token, post_id: post.id }),
+              }).catch(() => {});
+            });
+          }
+        }
+      })
       .catch(() => {});
-  }, [selectedChannel?.slug]);
+
+    if (active) {
+      fetch(`${API_BASE}/api/polls/list`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: active.token, target_id: selectedChannel.slug }),
+      })
+        .then((r) => r.json())
+        .then((d) => {
+          if (d && Array.isArray(d.polls)) setPolls(d.polls);
+          if (d && Array.isArray(d.votes)) setPollVotes(d.votes);
+        })
+        .catch(() => {});
+    }
+  }, [selectedChannel?.slug, active?.token]);
 
   async function sendChatText(
     text: string,
@@ -907,15 +1195,36 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       chatId?: string;
       replyTo?: MessageItem | null;
       forwardedFrom?: string;
+      scheduledAt?: number;
     }
   ) {
     const targetChatId = opts?.chatId || selectedChat?.id;
     if (!active || !targetChatId || !text.trim()) return;
+    let finalBodyText = text;
+    let isE2ee = false;
+    const isSecretTarget =
+      targetChatId.startsWith('sec_') ||
+      (selectedChat?.id === targetChatId && (selectedChat.is_secret === 't' || selectedChat.is_secret === 'true'));
+    if (isSecretTarget && selectedChat) {
+      const peer = getDmPeer(selectedChat, active.username);
+      if (peer) {
+        const enc = await e2eeEncrypt(text, active.username, peer, active.token);
+        if (enc) {
+          finalBodyText = enc;
+          isE2ee = true;
+        }
+      }
+    }
+
     const payload: Record<string, string> = {
       token: active.token,
       chat_id: targetChatId,
-      text,
+      text: finalBodyText,
+      is_e2ee: isE2ee ? 'true' : 'false',
     };
+    if (opts?.scheduledAt && opts.scheduledAt > Date.now()) {
+      payload.scheduled_at = String(opts.scheduledAt);
+    }
     if (opts?.replyTo) {
       payload.reply_to_id = opts.replyTo.id;
       payload.reply_author = opts.replyTo.author;
@@ -934,7 +1243,14 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       toast.error(data.message || 'Не удалось отправить сообщение');
       return;
     }
+    if (opts?.scheduledAt && opts.scheduledAt > Date.now()) {
+      toast.success(`Отложенное сообщение запланировано на ${new Date(opts.scheduledAt).toLocaleString('ru-RU')}`);
+      return;
+    }
     if (data.id && selectedChat && targetChatId === selectedChat.id) {
+      if (isE2ee) {
+        setDecryptedMap((prev) => ({ ...prev, [data.id]: text }));
+      }
       setMessages((prev) => (prev.some((m) => m.id === data.id) ? prev : [...prev, data]));
     }
   }
@@ -1115,6 +1431,18 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     });
     setActiveCall(room);
     setCallCollapsed(false);
+    refreshCallDevices();
+    fetch(`${API_BASE}/api/calls/sfu-token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: active.token, room_id: room.id }),
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.mode === 'sfu') setSfuMode('sfu');
+        else setSfuMode('p2p');
+      })
+      .catch(() => setSfuMode('p2p'));
 
     const rtc = new VondicRtcSession(
       room.id,
@@ -1360,16 +1688,118 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     }
   }
 
+  async function refreshCallDevices() {
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    try {
+      const devs = await navigator.mediaDevices.enumerateDevices();
+      setAudioInputs(devs.filter((d) => d.kind === 'audioinput'));
+      setVideoInputs(devs.filter((d) => d.kind === 'videoinput'));
+      setAudioOutputs(devs.filter((d) => d.kind === 'audiooutput'));
+    } catch {
+      // ignore
+    }
+  }
+
+  async function handleSwitchMicDevice(deviceId: string) {
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: deviceId }, echoCancellation: true, noiseSuppression: true } });
+      const newTrack = s.getAudioTracks()[0];
+      if (newTrack && rtcRef.current) {
+        localStreamRef.current?.getAudioTracks().forEach((t) => t.stop());
+        localStreamRef.current = s;
+        await rtcRef.current.setAudioTrack(newTrack);
+        toast.success('Микрофон переключён');
+      }
+    } catch {
+      toast.error('Не удалось переключить микрофон');
+    }
+  }
+
+  async function handleSwitchCamDevice(deviceId: string) {
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } } });
+      const newTrack = s.getVideoTracks()[0];
+      if (newTrack && rtcRef.current) {
+        localStreamRef.current?.getVideoTracks().forEach((t) => t.stop());
+        localStreamRef.current?.addTrack(newTrack);
+        await rtcRef.current.setVideoTrack(newTrack, false);
+        setCamOff(false);
+        toast.success('Камера переключена');
+      }
+    } catch {
+      toast.error('Не удалось переключить камеру');
+    }
+  }
+
+  async function handleSwitchSpeakerDevice(deviceId: string) {
+    const el = remoteAudioRef.current as (HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> }) | null;
+    if (el && typeof el.setSinkId === 'function') {
+      await el.setSinkId(deviceId).catch(() => {});
+      toast.success('Динамики переключены');
+    }
+  }
+
   async function handleLeaveCall() {
+    const durStr = `${String(Math.floor(callSec / 60)).padStart(2, '0')}:${String(callSec % 60).padStart(2, '0')}`;
+    const endedChatId = selectedChat?.id;
     stopAllMedia();
+    setPttMode(false);
+    setCallDevicesOpen(false);
     if (active && activeCall) {
       await fetch(`${API_BASE}/api/calls/leave`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token: active.token, room_id: activeCall.id }),
       });
+      if (endedChatId && !endedChatId.startsWith('saved_')) {
+        await sendChatText(callSec > 0 ? `[call:outgoing|${durStr}]` : `[call:missed|0:00]`, { chatId: endedChatId }).catch(() => {});
+      }
     }
     setActiveCall(null);
+  }
+
+  async function handleOpenSecretChat(peerUsername: string) {
+    if (!active) return;
+    await ensureE2eeKeypair(active.username, active.token);
+    const res = await fetch(`${API_BASE}/api/chats/secret`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: active.token, peer_username: peerUsername, ttl_seconds: '60' }),
+    });
+    const chat = await res.json();
+    if (chat.error) {
+      toast.error(chat.message || 'Не удалось создать секретный чат');
+      return;
+    }
+    setChats((prev) => (prev.some((c) => c.id === chat.id) ? prev : [chat, ...prev]));
+    setSection('chats');
+    setSelectedChat(chat);
+    toast.success(`Секретный E2EE-чат с @${peerUsername} открыт (таймер 60с)`);
+  }
+
+  async function handleVotePoll(pollId: string, optionIdx: number) {
+    if (!active) return;
+    await fetch(`${API_BASE}/api/polls/vote`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: active.token, poll_id: pollId, option_idx: String(optionIdx) }),
+    });
+    setPollVotes((prev) => [
+      ...prev.filter((x) => !(x.poll_id === pollId && x.username === active.username)),
+      { id: `pv_${pollId}_${active.username}`, poll_id: pollId, username: active.username, option_idx: String(optionIdx) },
+    ]);
+  }
+
+  async function handleOpenPostComments(post: ChannelPostItem) {
+    setCommentsPost(post);
+    setPostComments([]);
+    const res = await fetch(`${API_BASE}/api/channels/posts/comments/list`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ post_id: post.id }),
+    });
+    const d = await res.json();
+    if (Array.isArray(d)) setPostComments(d);
   }
 
   async function handleSubscribeChannel(slug: string) {
@@ -1674,6 +2104,13 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     // Exclude pinned system chats (Saved Messages & BotFather) so they never duplicate
     if (c.id.startsWith('saved_') || title.toLowerCase() === 'botfather') return false;
     if (!title.toLowerCase().includes(searchQ.replace('@', '').toLowerCase())) return false;
+    if (activeCustomFolderId) {
+      const cf = customFolders.find((f) => f.id === activeCustomFolderId);
+      if (cf) {
+        const ids = (cf.chat_ids || '').split(',').map((s) => s.trim()).filter(Boolean);
+        return ids.includes(c.id);
+      }
+    }
     if (folder === 'groups') return c.is_group === 't' || c.is_group === 'true';
     if (folder === 'direct') return c.is_group === 'f' || c.is_group === 'false';
     return true;
@@ -1992,42 +2429,91 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
         ) : (
           <>
             {section === 'chats' && (
-              <div className="flex items-center border-b border-white/[0.07] px-3 mb-2">
-                {(
-                  [
-                    ['all', 'Все'],
-                    ['direct', 'Личные'],
-                    ['channels', 'Каналы'],
-                    ['groups', 'Группы'],
-                  ] as const
-                ).map(([k, label]) => {
-                  const isActive = k !== 'channels' && folder === k;
-                  return (
-                    <button
-                      key={k}
-                      type="button"
-                      onClick={() => {
-                        if (k === 'channels') {
-                          setSection('channels');
-                        } else {
-                          setFolder(k);
-                        }
-                      }}
-                      className={`relative flex-1 pb-2.5 pt-1 text-center text-xs font-medium transition-colors ${
-                        isActive ? 'text-white' : `${muted} hover:text-white/85`
-                      }`}
-                    >
-                      {label}
-                      {isActive && (
-                        <span
-                          style={{ backgroundColor: accentColor }}
-                          className="absolute inset-x-2 bottom-0 h-[2px] rounded-full"
-                        />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
+              <>
+                <StoriesStrip
+                  stories={stories}
+                  onAddStory={() => setCreateStoryOpen(true)}
+                  onOpenStory={(st) => setActiveStory(st)}
+                />
+                <div className="flex items-center gap-0.5 overflow-x-auto border-b border-white/[0.07] px-2.5 mb-2 scrollbar-none">
+                  {(
+                    [
+                      ['all', 'Все'],
+                      ['direct', 'Личные'],
+                      ['channels', 'Каналы'],
+                      ['groups', 'Группы'],
+                    ] as const
+                  ).map(([k, label]) => {
+                    const isActive = !activeCustomFolderId && k !== 'channels' && folder === k;
+                    return (
+                      <button
+                        key={k}
+                        type="button"
+                        onClick={() => {
+                          setActiveCustomFolderId(null);
+                          if (k === 'channels') {
+                            setSection('channels');
+                          } else {
+                            setFolder(k);
+                          }
+                        }}
+                        className={`relative shrink-0 px-2.5 pb-2.5 pt-1 text-center text-xs font-medium transition-colors ${
+                          isActive ? 'text-white' : `${muted} hover:text-white/85`
+                        }`}
+                      >
+                        {label}
+                        {isActive && (
+                          <span
+                            style={{ backgroundColor: accentColor }}
+                            className="absolute inset-x-1.5 bottom-0 h-[2px] rounded-full"
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                  {customFolders.map((cf) => {
+                    const isActive = activeCustomFolderId === cf.id;
+                    return (
+                      <button
+                        key={cf.id}
+                        type="button"
+                        onClick={() => setActiveCustomFolderId(isActive ? null : cf.id)}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          fetch(`${API_BASE}/api/folders`, {
+                            method: 'DELETE',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ token: active.token, id: cf.id }),
+                          }).catch(() => {});
+                          setCustomFolders((prev) => prev.filter((x) => x.id !== cf.id));
+                          if (activeCustomFolderId === cf.id) setActiveCustomFolderId(null);
+                          toast.info(`Папка «${cf.title}» удалена`);
+                        }}
+                        title="Правый клик — удалить папку"
+                        className={`relative shrink-0 px-2.5 pb-2.5 pt-1 text-center text-xs font-medium transition-colors ${
+                          isActive ? 'text-white' : `${muted} hover:text-white/85`
+                        }`}
+                      >
+                        {cf.title}
+                        {isActive && (
+                          <span
+                            style={{ backgroundColor: accentColor }}
+                            className="absolute inset-x-1.5 bottom-0 h-[2px] rounded-full"
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => setCreateFolderOpen(true)}
+                    title="Создать папку чатов"
+                    className={`shrink-0 rounded-lg p-1.5 pb-2.5 ${muted} hover:text-white`}
+                  >
+                    <FolderPlus className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </>
             )}
 
             <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-20 md:pb-3 space-y-0.5">
@@ -2446,9 +2932,13 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               </div>
             )}
 
-            {/* Compact Video / Participant Tiles */}
+            {/* Compact Video / Participant Tiles (with VAD speaking ring & per-peer volume) */}
             <div className="my-2 grid min-h-0 flex-1 grid-cols-2 gap-2.5">
-              <div className="relative flex min-h-0 flex-col items-center justify-center overflow-hidden rounded-xl border border-white/[0.08] bg-[#151821]">
+              <div
+                className={`relative flex min-h-0 flex-col items-center justify-center overflow-hidden rounded-xl border-2 bg-[#151821] transition-all ${
+                  localSpeaking ? 'border-[#4BB34B] shadow-[0_0_20px_rgba(75,179,75,0.35)]' : 'border-white/[0.08]'
+                }`}
+              >
                 {screenSharing ? (
                   <video ref={screenVideoRef} autoPlay muted playsInline className="h-full w-full object-contain" />
                 ) : !camOff ? (
@@ -2457,7 +2947,9 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                   <div className="flex flex-col items-center">
                     <div
                       style={{ backgroundColor: accentColor }}
-                      className="flex h-12 w-12 items-center justify-center rounded-full text-base font-bold text-white ring-4 ring-[#4BB34B]/30"
+                      className={`flex h-12 w-12 items-center justify-center rounded-full text-base font-bold text-white transition-all ${
+                        localSpeaking ? 'ring-4 ring-[#4BB34B] scale-105' : 'ring-4 ring-white/10'
+                      }`}
                     >
                       {active.username[0]?.toUpperCase()}
                     </div>
@@ -2465,11 +2957,15 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                   </div>
                 )}
                 <span className="absolute bottom-2 left-2 rounded-md bg-black/60 px-2 py-0.5 text-[10px] text-white">
-                  Вы {micMuted ? '(выкл.)' : dspEnabled ? '· DSP' : ''}
+                  Вы {pttMode ? (pttHolding ? '· PTT ГОВОРИТЕ' : '· PTT (Space)') : micMuted ? '(выкл.)' : dspEnabled ? '· DSP' : ''}
                 </span>
               </div>
 
-              <div className="relative flex min-h-0 flex-col items-center justify-center overflow-hidden rounded-xl border border-white/[0.08] bg-[#151821]">
+              <div
+                className={`relative flex min-h-0 flex-col items-center justify-center overflow-hidden rounded-xl border-2 bg-[#151821] transition-all ${
+                  remoteSpeaking ? 'border-[#4BB34B] shadow-[0_0_20px_rgba(75,179,75,0.35)]' : 'border-white/[0.08]'
+                }`}
+              >
                 {hasRemoteVideo ? (
                   <video ref={remoteVideoRef} autoPlay muted playsInline className="h-full w-full bg-black object-contain" />
                 ) : (
@@ -2482,8 +2978,70 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                     </span>
                   </div>
                 )}
+                <div className="absolute bottom-2 right-2 flex items-center gap-1.5 rounded-lg bg-black/65 px-2 py-1 text-[10px] text-white">
+                  <Volume2 className="h-3 w-3 text-[#4F9EFF]" />
+                  <input
+                    type="range"
+                    min="0"
+                    max="1"
+                    step="0.05"
+                    value={remoteVolume}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      setRemoteVolume(v);
+                      if (remoteAudioRef.current) remoteAudioRef.current.volume = v;
+                    }}
+                    className="w-16 accent-[#0077FF]"
+                    title="Громкость собеседника"
+                  />
+                  <span>{Math.round(remoteVolume * 100)}%</span>
+                </div>
+                <span className="absolute top-2 right-2 rounded bg-black/60 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-[#7CC0FF]">
+                  {sfuMode === 'sfu' ? 'LiveKit SFU' : 'P2P HD'}
+                </span>
               </div>
             </div>
+
+            {callDevicesOpen && (
+              <div className="mb-2 grid grid-cols-1 gap-2 rounded-xl border border-white/10 bg-[#151821] p-2.5 text-[11px] sm:grid-cols-3">
+                <label className="space-y-1">
+                  <span className="text-[#8A94A6]">Микрофон</span>
+                  <select
+                    onChange={(e) => e.target.value && handleSwitchMicDevice(e.target.value)}
+                    className="w-full rounded-lg border border-white/10 bg-[#0D1017] px-2 py-1 text-xs text-white"
+                  >
+                    <option value="">По умолчанию</option>
+                    {audioInputs.map((d) => (
+                      <option key={d.deviceId} value={d.deviceId}>{d.label || 'Микрофон'}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[#8A94A6]">Камера</span>
+                  <select
+                    onChange={(e) => e.target.value && handleSwitchCamDevice(e.target.value)}
+                    className="w-full rounded-lg border border-white/10 bg-[#0D1017] px-2 py-1 text-xs text-white"
+                  >
+                    <option value="">По умолчанию</option>
+                    {videoInputs.map((d) => (
+                      <option key={d.deviceId} value={d.deviceId}>{d.label || 'Камера'}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[#8A94A6]">Динамики</span>
+                  <select
+                    onChange={(e) => e.target.value && handleSwitchSpeakerDevice(e.target.value)}
+                    className="w-full rounded-lg border border-white/10 bg-[#0D1017] px-2 py-1 text-xs text-white"
+                  >
+                    <option value="">По умолчанию</option>
+                    {audioOutputs.map((d) => (
+                      <option key={d.deviceId} value={d.deviceId}>{d.label || 'Динамики'}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            )}
 
             {/* Floating Capsule Call Controls (Vondic Studio style) */}
             <div className="mx-auto flex flex-wrap items-center justify-center gap-2 rounded-full border border-white/10 bg-[#1B1E24]/95 px-3.5 py-2 shadow-2xl">
@@ -2494,6 +3052,21 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 className={`btn-tactile rounded-xl p-2 ${micMuted ? 'bg-red-500/20 text-red-400' : 'bg-white/10 text-white'}`}
               >
                 {micMuted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+              </button>
+              <button
+                type="button"
+                title="Рация (Push-to-Talk по пробелу)"
+                onClick={() => {
+                  const next = !pttMode;
+                  setPttMode(next);
+                  toast.info(next ? 'Режим Рация (PTT): удерживайте Space, чтобы говорить' : 'Обычный режим микрофона');
+                }}
+                className={`btn-tactile inline-flex items-center gap-1 rounded-xl px-2.5 py-2 text-[11px] font-medium ${
+                  pttMode ? (pttHolding ? 'bg-[#4BB34B] text-white' : 'bg-[#0077FF]/25 text-[#7CC0FF]') : 'bg-white/10 text-[#A3ACBC]'
+                }`}
+              >
+                <Radio className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">PTT</span>
               </button>
               <button
                 type="button"
@@ -2510,6 +3083,17 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 className={`btn-tactile rounded-xl p-2 ${screenSharing ? 'bg-[#4BB34B] text-white' : 'bg-white/10 text-white'}`}
               >
                 <ScreenShare className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                title="Выбор микрофона / камеры / наушников"
+                onClick={() => {
+                  refreshCallDevices();
+                  setCallDevicesOpen((o) => !o);
+                }}
+                className={`btn-tactile rounded-xl p-2 ${callDevicesOpen ? 'bg-[#0077FF] text-white' : 'bg-white/10 text-[#A3ACBC]'}`}
+              >
+                <SlidersHorizontal className="h-4 w-4" />
               </button>
               <button
                 type="button"
@@ -2575,6 +3159,12 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 text-sm font-semibold">
                       <span className="truncate">{getChatDisplayTitle(selectedChat, active.username)}</span>
+                      {(selectedChat.is_secret === 't' || selectedChat.is_secret === 'true' || selectedChat.id.startsWith('sec_')) && (
+                        <span className="inline-flex items-center gap-0.5 rounded bg-[#10B981]/20 px-1.5 py-0.5 text-[9px] font-bold text-[#34D399]">
+                          <Lock className="h-2.5 w-2.5" />
+                          E2EE
+                        </span>
+                      )}
                       {selectedChatIsBot && (
                         <span className="rounded bg-[#0077FF]/20 px-1.5 py-0.5 text-[9px] font-bold text-[#3390EC]">
                           BOT
@@ -2626,6 +3216,28 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 </button>
                 {!selectedChat.id.startsWith('saved_') && !selectedChatIsBot && (
                   <>
+                    {(selectedChat.is_group === 't' || selectedChat.is_group === 'true') ? (
+                      <button
+                        type="button"
+                        title="Создать опрос / викторину"
+                        onClick={() => setCreatePollTarget({ id: selectedChat.id, type: 'chat' })}
+                        className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-xl ${muted} ${bgItem} hover:text-[#4F9EFF]`}
+                      >
+                        <BarChart3 className="h-4 w-4" />
+                      </button>
+                    ) : !(selectedChat.is_secret === 't' || selectedChat.is_secret === 'true' || selectedChat.id.startsWith('sec_')) ? (
+                      <button
+                        type="button"
+                        title="Открыть Секретный чат (клиентский E2EE + самоуничтожение)"
+                        onClick={() => {
+                          const p = getDmPeer(selectedChat, active.username);
+                          if (p) handleOpenSecretChat(p);
+                        }}
+                        className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-xl ${muted} ${bgItem} hover:text-[#34D399]`}
+                      >
+                        <Lock className="h-4 w-4" />
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       title="Голосовой звонок"
@@ -2794,6 +3406,22 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 </div>
               )}
 
+              {polls.filter((p) => p.target_id === selectedChat.id).length > 0 && (
+                <div className="space-y-2 pb-2">
+                  {polls
+                    .filter((p) => p.target_id === selectedChat.id)
+                    .map((pl) => (
+                      <PollCard
+                        key={pl.id}
+                        poll={pl}
+                        votes={pollVotes}
+                        myUsername={active.username}
+                        onVote={handleVotePoll}
+                      />
+                    ))}
+                </div>
+              )}
+
               {messages.map((m) => {
                 const mine = m.author === active.username;
                 const activeBubbleAccent = selectedChat.accent_color || accentColor;
@@ -2855,7 +3483,8 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                           </button>
                         )}
                         {(() => {
-                          const { text: cleanText, ui } = parseBotMessage(m.text);
+                          const displayRaw = m.text.startsWith('e2ee:') ? (decryptedMap[m.id] || '🔒 Расшифровка E2EE…') : m.text;
+                          const { text: cleanText, ui } = parseBotMessage(displayRaw);
                           return (
                             <>
                               {cleanText && (
@@ -2866,6 +3495,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                                   highlightQuery={chatSearchOpen ? chatSearchQ : ''}
                                   onOpenLightbox={(item) => setLightboxItem(item)}
                                   onMentionClick={(uname) => handleOpenDirectChat(uname)}
+                                  onCallBack={() => handleStartChatCall({ withVideo: false })}
                                 />
                               )}
                               {ui?.inline && (
@@ -2881,6 +3511,25 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                                               : btn.style === 'secondary'
                                                 ? 'bg-white/10 text-white hover:bg-white/20'
                                                 : 'bg-[#0077FF] text-white hover:bg-[#1985FF]';
+                                        if (btn.web_app?.url) {
+                                          return (
+                                            <button
+                                              key={bIdx}
+                                              type="button"
+                                              onClick={() =>
+                                                setActiveMiniApp({
+                                                  title: btn.web_app!.title || btn.text,
+                                                  url: btn.web_app!.url,
+                                                  botUsername: m.author,
+                                                })
+                                              }
+                                              className={`btn-tactile inline-flex flex-1 items-center justify-center gap-1 rounded-xl px-3 py-1.5 text-xs font-medium ${cls}`}
+                                            >
+                                              <AppWindow className="h-3 w-3" />
+                                              <span>{btn.text}</span>
+                                            </button>
+                                          );
+                                        }
                                         const safeHref = safeExternalUrl(btn.url);
                                         if (safeHref) {
                                           return (
@@ -3159,13 +3808,25 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                   )}
 
                   {inputText.trim() ? (
-                    <button
-                      type="submit"
-                      style={{ backgroundColor: accentColor }}
-                      className="btn-tactile flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white"
-                    >
-                      <Send className="h-4 w-4" />
-                    </button>
+                    <div className="flex shrink-0 items-center gap-1">
+                      {!editingMsg && (
+                        <button
+                          type="button"
+                          onClick={() => setScheduleOpen(true)}
+                          title="Отложенная отправка"
+                          className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-full ${muted} ${bgItem} hover:text-[#4F9EFF]`}
+                        >
+                          <Clock className="h-4 w-4" />
+                        </button>
+                      )}
+                      <button
+                        type="submit"
+                        style={{ backgroundColor: accentColor }}
+                        className="btn-tactile flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white"
+                      >
+                        <Send className="h-4 w-4" />
+                      </button>
+                    </div>
                   ) : (
                     <div className="flex shrink-0 items-center gap-1">
                       {!recording && (
@@ -3297,40 +3958,110 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                   <div className={`text-[11px] ${muted}`}>{selectedChannel.subscribers} подписчиков</div>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => handleSubscribeChannel(selectedChannel.slug)}
-                style={{ backgroundColor: accentColor }}
-                className="btn-tactile inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium text-white"
-              >
-                <Bell className="h-3.5 w-3.5" />
-                <span>Подписаться</span>
-              </button>
+              <div className="flex items-center gap-2">
+                {(!selectedChannel.owner || selectedChannel.owner === active.username) && (
+                  <button
+                    type="button"
+                    onClick={() => setCreatePollTarget({ id: selectedChannel.slug, type: 'channel' })}
+                    className={`btn-tactile inline-flex items-center gap-1.5 rounded-xl border border-white/10 px-3 py-1.5 text-xs font-medium ${muted} hover:text-white`}
+                  >
+                    <BarChart3 className="h-3.5 w-3.5 text-[#4F9EFF]" />
+                    <span>Опрос</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleSubscribeChannel(selectedChannel.slug)}
+                  style={{ backgroundColor: accentColor }}
+                  className="btn-tactile inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium text-white"
+                >
+                  <Bell className="h-3.5 w-3.5" />
+                  <span>Подписаться</span>
+                </button>
+              </div>
             </header>
 
             <div className="min-h-0 flex-1 overflow-y-auto p-5 space-y-4">
-              {channelPosts.map((p) => (
-                <article
-                  key={p.id}
-                  className={`mx-auto max-w-2xl rounded-2xl border p-4 shadow-sm ${
-                    dark ? 'border-white/[0.08] bg-[#181B20]' : 'border-[#DCE1E6] bg-white'
-                  }`}
-                >
-                  <div className="mb-2.5 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <div
-                        style={{ backgroundColor: accentColor }}
-                        className="flex h-7 w-7 items-center justify-center rounded-full text-[11px] font-bold text-white"
-                      >
-                        {selectedChannel.title[0]?.toUpperCase()}
-                      </div>
-                      <span className="text-xs font-semibold text-white">{selectedChannel.title}</span>
-                    </div>
-                    <span className={`text-[11px] ${muted}`}>@{p.author}</span>
+              {polls
+                .filter((pl) => pl.target_id === selectedChannel.slug)
+                .map((pl) => (
+                  <div key={pl.id} className="mx-auto max-w-2xl">
+                    <PollCard
+                      poll={pl}
+                      votes={pollVotes}
+                      myUsername={active.username}
+                      onVote={handleVotePoll}
+                    />
                   </div>
-                  <p className="whitespace-pre-wrap [overflow-wrap:anywhere] text-sm leading-relaxed">{p.text}</p>
-                </article>
-              ))}
+                ))}
+
+              {channelPosts.map((p) => {
+                const reactionMap: Record<string, number> = {};
+                (p.reactions || '')
+                  .split(' ')
+                  .filter(Boolean)
+                  .forEach((em) => {
+                    reactionMap[em] = (reactionMap[em] || 0) + 1;
+                  });
+                return (
+                  <article
+                    key={p.id}
+                    className={`mx-auto max-w-2xl rounded-2xl border p-4 shadow-sm ${
+                      dark ? 'border-white/[0.08] bg-[#181B20]' : 'border-[#DCE1E6] bg-white'
+                    }`}
+                  >
+                    <div className="mb-2.5 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        <div
+                          style={{ backgroundColor: accentColor }}
+                          className="flex h-7 w-7 items-center justify-center rounded-full text-[11px] font-bold text-white"
+                        >
+                          {selectedChannel.title[0]?.toUpperCase()}
+                        </div>
+                        <span className="text-xs font-semibold text-white">{selectedChannel.title}</span>
+                      </div>
+                      <span className={`text-[11px] ${muted}`}>@{p.author}</span>
+                    </div>
+                    <p className="whitespace-pre-wrap [overflow-wrap:anywhere] text-sm leading-relaxed">{p.text}</p>
+
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] pt-2.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {['🔥', '👍', '❤️', '👏'].map((em) => (
+                          <button
+                            key={em}
+                            type="button"
+                            onClick={async () => {
+                              await fetch(`${API_BASE}/api/channels/posts/react`, {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ token: active.token, post_id: p.id, emoji: em }),
+                              });
+                            }}
+                            className="inline-flex items-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-1 text-xs hover:bg-white/10"
+                          >
+                            <span>{em}</span>
+                            {reactionMap[em] ? <span className="text-[11px] text-[#A3ACBC]">{reactionMap[em]}</span> : null}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex items-center gap-3 text-xs text-[#8A94A6]">
+                        <span className="inline-flex items-center gap-1">
+                          <Eye className="h-3.5 w-3.5" />
+                          <span>{p.views || '1'}</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenPostComments(p)}
+                          className="inline-flex items-center gap-1 text-[#4F9EFF] hover:underline"
+                        >
+                          <MessageSquare className="h-3.5 w-3.5" />
+                          <span>{p.comments_count || '0'} коммент.</span>
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
             </div>
 
             {!selectedChannel.owner || selectedChannel.owner === active.username ? (
@@ -3482,6 +4213,98 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
         />
       )}
 
+      {createPollTarget && (
+        <CreatePollModal
+          token={active.token}
+          targetId={createPollTarget.id}
+          targetType={createPollTarget.type}
+          onCreated={(pl) => setPolls((prev) => (prev.some((x) => x.id === pl.id) ? prev : [pl, ...prev]))}
+          onClose={() => setCreatePollTarget(null)}
+        />
+      )}
+
+      {commentsPost && selectedChannel && (
+        <ChannelCommentsModal
+          post={commentsPost}
+          comments={postComments}
+          onSendComment={async (txt) => {
+            await fetch(`${API_BASE}/api/channels/posts/comments`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                token: active.token,
+                post_id: commentsPost.id,
+                slug: selectedChannel.slug,
+                text: txt,
+              }),
+            });
+          }}
+          onClose={() => setCommentsPost(null)}
+        />
+      )}
+
+      {createFolderOpen && (
+        <CreateFolderModal
+          token={active.token}
+          chats={chats
+            .filter((c) => !c.id.startsWith('saved_'))
+            .map((c) => ({ id: c.id, title: getChatDisplayTitle(c, active.username) }))}
+          onCreated={(fld) => setCustomFolders((prev) => [...prev, fld])}
+          onClose={() => setCreateFolderOpen(false)}
+        />
+      )}
+
+      {activeStory && (
+        <StoryViewerModal
+          story={activeStory}
+          myUsername={active.username}
+          token={active.token}
+          onDelete={async (id) => {
+            await fetch(`${API_BASE}/api/stories`, {
+              method: 'DELETE',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ token: active.token, story_id: id }),
+            });
+            setStories((prev) => prev.filter((s) => s.id !== id));
+            setActiveStory(null);
+            toast.success('История удалена');
+          }}
+          onClose={() => setActiveStory(null)}
+        />
+      )}
+
+      {createStoryOpen && (
+        <CreateStoryModal
+          token={active.token}
+          onCreated={(st) => setStories((prev) => (prev.some((x) => x.id === st.id) ? prev : [st, ...prev]))}
+          onClose={() => setCreateStoryOpen(false)}
+        />
+      )}
+
+      {scheduleOpen && selectedChat && inputText.trim() && (
+        <ScheduleMessageModal
+          text={inputText.trim()}
+          onSchedule={async (ts) => {
+            const t = inputText.trim();
+            setScheduleOpen(false);
+            setInputText('');
+            saveDraft(selectedChat.id, '');
+            await sendChatText(t, { scheduledAt: ts });
+          }}
+          onClose={() => setScheduleOpen(false)}
+        />
+      )}
+
+      {activeMiniApp && (
+        <MiniAppModal
+          title={activeMiniApp.title}
+          url={activeMiniApp.url}
+          botUsername={activeMiniApp.botUsername}
+          token={active.token}
+          onClose={() => setActiveMiniApp(null)}
+        />
+      )}
+
       {chatSettingsOpen && selectedChat && (
         <ChatSettingsModal
           chat={selectedChat}
@@ -3491,6 +4314,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
           dark={dark}
           globalAccent={accentColor}
           onlineUsers={onlineUsers}
+          chatMessages={messages}
           onClose={() => setChatSettingsOpen(false)}
           onUpdated={(upd) => {
             setSelectedChat(upd);

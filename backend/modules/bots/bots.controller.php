@@ -39,3 +39,21 @@ function bots_controller_modal_submit(Request $req): string {
         $req->param("payload")
     );
 }
+
+function bots_controller_webapp_init(Request $req): string {
+    $me = auth_get_user($req->token());
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $botUser = pg_ident(str_replace("@", "", trim($req->param("bot_username"))));
+    $authDate = now_ms() / 1000;
+    $rawData = "auth_date=" . $authDate . "&bot=" . $botUser . "&user=" . $me;
+    $sig = sha256_hex($rawData . ":" . jwt_secret());
+    return json_ok([
+        "init_data" => $rawData . "&hash=" . $sig,
+        "username" => $me,
+        "bot_username" => $botUser,
+        "auth_date" => $authDate,
+        "hash" => $sig
+    ]);
+}

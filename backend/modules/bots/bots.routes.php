@@ -18,5 +18,8 @@ function bots_routes(Request $req): string {
     if (route_is($req, "POST", "/api/bots/modal_submit")) {
         return bots_controller_modal_submit($req);
     }
+    if (route_is($req, "POST", "/api/bots/webapp-init")) {
+        return bots_controller_webapp_init($req);
+    }
     return "";
 }

@@ -13,6 +13,10 @@ require_once "modules/bots/bots.routes.php";
 require_once "modules/search/search.routes.php";
 require_once "modules/tracker/tracker.routes.php";
 require_once "modules/public_api/public_api.routes.php";
+require_once "modules/polls/polls.routes.php";
+require_once "modules/folders/folders.routes.php";
+require_once "modules/privacy/privacy.routes.php";
+require_once "modules/stories/stories.routes.php";
 
 function handle(string $method, string $path, string $body): string {
     $req = new Request($method, $path, $body);
@@ -55,6 +59,18 @@ function handle(string $method, string $path, string $body): string {
     if ($res !== "") { return $res; }
 
     $res = public_api_routes($req);
+    if ($res !== "") { return $res; }
+
+    $res = polls_routes($req);
+    if ($res !== "") { return $res; }
+
+    $res = folders_routes($req);
+    if ($res !== "") { return $res; }
+
+    $res = privacy_routes($req);
+    if ($res !== "") { return $res; }
+
+    $res = stories_routes($req);
     if ($res !== "") { return $res; }
 
     // Live Online Presence

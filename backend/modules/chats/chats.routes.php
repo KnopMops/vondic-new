@@ -54,5 +54,26 @@ function chats_routes(Request $req): string {
     if (route_is($req, "DELETE", "/api/chats")) {
         return chats_controller_delete($req);
     }
+    if (route_is($req, "POST", "/api/chats/invite/create")) {
+        return chats_controller_create_invite($req);
+    }
+    if (route_is($req, "POST", "/api/chats/join")) {
+        return chats_controller_join_by_code($req);
+    }
+    if (route_is($req, "POST", "/api/chats/roles")) {
+        return chats_controller_update_roles($req);
+    }
+    if (route_is($req, "POST", "/api/chats/secret")) {
+        return chats_controller_create_secret($req);
+    }
+    if (route_is($req, "POST", "/api/chats/ttl")) {
+        return chats_controller_set_ttl($req);
+    }
+    if (route_is($req, "POST", "/api/chats/scheduled")) {
+        return chats_controller_list_scheduled($req);
+    }
+    if (route_is($req, "POST", "/api/chats/export")) {
+        return chats_controller_export($req);
+    }
     return "";
 }

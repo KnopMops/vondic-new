@@ -67,6 +67,10 @@ function calls_service_invite(string $token, string $peerRaw, string $roomId, st
     if ($peer === "" || $roomId === "") {
         return json_error("validation_error", "Укажите собеседника и room_id");
     }
+    $privErr = privacy_can_interact($me, $peer, "call");
+    if ($privErr !== "") {
+        return json_error("forbidden", $privErr);
+    }
     $payload = json_encode([
         "room_id" => $roomId,
         "title" => $title,
@@ -106,4 +110,39 @@ function calls_service_decline(string $token, string $roomId, string $peerRaw): 
     $out = json_ok(["room_id" => $roomId, "by" => $me, "declined" => "true"]);
     ws_broadcast("{\"event\":\"call.declined\",\"data\":" . $out . "}");
     return $out;
+}
+
+function calls_service_sfu_token(string $token, string $roomId): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $lkUrl = env_get("LIVEKIT_URL");
+    $lkKey = env_get("LIVEKIT_API_KEY");
+    $lkSec = env_get("LIVEKIT_API_SECRET");
+    $turnUrl = env_get("TURN_URL");
+    $turnUser = env_get("TURN_USER");
+    $turnPass = env_get("TURN_PASS");
+
+    if ($lkUrl !== "" && $lkKey !== "" && $lkSec !== "") {
+        $exp = (now_ms() / 1000) + 3600;
+        $claims = "{\"iss\":\"" . $lkKey . "\",\"sub\":\"" . $me . "\",\"exp\":" . $exp . ",\"video\":{\"roomJoin\":true,\"room\":\"" . pg_ident($roomId) . "\",\"canPublish\":true,\"canSubscribe\":true}}";
+        $sfuJwt = jwt_sign($claims, $lkSec);
+        return json_ok([
+            "mode" => "sfu",
+            "livekit_url" => $lkUrl,
+            "sfu_token" => $sfuJwt,
+            "turn_url" => $turnUrl,
+            "turn_user" => $turnUser,
+            "turn_pass" => $turnPass
+        ]);
+    }
+    return json_ok([
+        "mode" => "p2p",
+        "livekit_url" => "",
+        "sfu_token" => "",
+        "turn_url" => $turnUrl,
+        "turn_user" => $turnUser,
+        "turn_pass" => $turnPass
+    ]);
 }

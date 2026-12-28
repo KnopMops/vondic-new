@@ -21,5 +21,17 @@ function channels_routes(Request $req): string {
     if (route_is($req, "PUT", "/api/channels/update")) {
         return channels_controller_update($req);
     }
+    if (route_is($req, "POST", "/api/channels/posts/react")) {
+        return channels_controller_react_post($req);
+    }
+    if (route_is($req, "POST", "/api/channels/posts/view")) {
+        return channels_controller_view_post($req);
+    }
+    if (route_is($req, "POST", "/api/channels/posts/comments")) {
+        return channels_controller_add_comment($req);
+    }
+    if (route_is($req, "POST", "/api/channels/posts/comments/list")) {
+        return channels_controller_list_comments($req);
+    }
     return "";
 }

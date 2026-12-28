@@ -131,3 +131,101 @@ function channels_service_update(string $token, string $slug, string $title, str
         "subscribers" => $ch["subscribers"]
     ]);
 }
+
+function channels_service_react_post(string $token, string $postId, string $emoji): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    if ($postId === "" || $emoji === "") {
+        return json_error("validation_error", "Укажите post_id и emoji");
+    }
+    $q = orm_table("channel_posts");
+    $q->where("id", $postId);
+    $q->limit(1);
+    $row = pg_first_row($q->selectJson());
+    if ($row["id"] === "") {
+        return json_error("not_found", "Пост не найден");
+    }
+    $cur = $row["reactions"];
+    $next = ($cur === "") ? $emoji : ($cur . " " . $emoji);
+    $u = orm_table("channel_posts");
+    $u->where("id", $postId);
+    $u->update(["reactions" => $next]);
+    cache_del("ch_posts:" . $row["channel_slug"]);
+    $out = json_ok(["id" => $postId, "channel_slug" => $row["channel_slug"], "reactions" => $next]);
+    ws_broadcast("{\"event\":\"channel.post_reacted\",\"data\":" . $out . "}");
+    return $out;
+}
+
+function channels_service_view_post(string $token, string $postId): string {
+    $me = auth_get_user($token);
+    if ($me === "" || $postId === "") {
+        return json_ok(["viewed" => "false"]);
+    }
+    $ck = "post_view:" . $postId . ":" . $me;
+    if (cache_get($ck) === "") {
+        cache_set($ck, "1", 86400);
+        $q = orm_table("channel_posts");
+        $q->where("id", $postId);
+        $q->increment("views", 1);
+        $fq = orm_table("channel_posts");
+        $fq->select("channel_slug");
+        $fq->where("id", $postId);
+        $fq->limit(1);
+        $row = pg_first_row($fq->selectJson());
+        if ($row["channel_slug"] !== "") {
+            cache_del("ch_posts:" . $row["channel_slug"]);
+        }
+    }
+    return json_ok(["id" => $postId, "viewed" => "true"]);
+}
+
+function channels_service_add_comment(string $token, string $postId, string $slug, string $text): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $safeText = sanitize_text($text);
+    if ($postId === "" || $safeText === "") {
+        return json_error("validation_error", "Укажите post_id и текст комментария");
+    }
+    $cid = gen_id("cmt");
+    $now = now_ms();
+    $ins = orm_table("channel_comments");
+    $ins->insert([
+        "id" => $cid,
+        "post_id" => $postId,
+        "channel_slug" => $slug,
+        "author" => $me,
+        "text" => $safeText,
+        "created_at" => $now
+    ]);
+    $pq = orm_table("channel_posts");
+    $pq->where("id", $postId);
+    $pq->increment("comments_count", 1);
+    if ($slug !== "") {
+        cache_del("ch_posts:" . $slug);
+    }
+    $out = json_created([
+        "id" => $cid,
+        "post_id" => $postId,
+        "channel_slug" => $slug,
+        "author" => $me,
+        "text" => $safeText,
+        "created_at" => $now
+    ]);
+    ws_broadcast("{\"event\":\"channel.comment\",\"data\":" . $out . "}");
+    return $out;
+}
+
+function channels_service_list_comments(string $postId): string {
+    if ($postId === "") {
+        return "[]";
+    }
+    $q = orm_table("channel_comments");
+    $q->where("post_id", $postId);
+    $q->orderBy("created_at", "ASC");
+    $q->limit(100);
+    return $q->selectJson();
+}

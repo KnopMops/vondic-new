@@ -16,8 +16,11 @@ import {
   Globe,
   Trash2,
   RefreshCw,
+  Bell,
+  Ban,
 } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
+import { requestNotificationPermission, playNotificationSound } from '../lib/notifications';
 import {
   getAccounts,
   getActiveAccount,
@@ -74,6 +77,19 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
   const [codeSent, setCodeSent] = useState(false);
   const [sessions, setSessions] = useState<TrackedSession[]>([]);
   const [currentSessionHash, setCurrentSessionHash] = useState('');
+
+  // Step 4: Privacy, Notifications & Blacklist
+  const [privLastSeen, setPrivLastSeen] = useState('everyone');
+  const [privMessages, setPrivMessages] = useState('everyone');
+  const [privCalls, setPrivCalls] = useState('everyone');
+  const [privAvatar, setPrivAvatar] = useState('everyone');
+  const [notifSound, setNotifSound] = useState(true);
+  const [notifMuteUntil, setNotifMuteUntil] = useState(0);
+  const [blockedUsers, setBlockedUsers] = useState<Array<{ id: string; blocked: string }>>([]);
+  const [blockInput, setBlockInput] = useState('');
+  const [pushPerm, setPushPerm] = useState<string>(() =>
+    typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'
+  );
 
   const [oauthApps, setOauthApps] = useState<OAuthAppItem[]>([]);
   const [personalApiKey, setPersonalApiKey] = useState('');
@@ -140,6 +156,29 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
       .then((r) => r.json())
       .then((d) => {
         if (d && typeof d.api_key === 'string') setPersonalApiKey(d.api_key);
+      })
+      .catch(() => {});
+
+    fetch(`${API_BASE}/api/privacy/get`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: active.token }),
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.settings) {
+          setPrivLastSeen(d.settings.privacy_last_seen || 'everyone');
+          setPrivMessages(d.settings.privacy_messages || 'everyone');
+          setPrivCalls(d.settings.privacy_calls || 'everyone');
+          setPrivAvatar(d.settings.privacy_avatar || 'everyone');
+          const snd = d.settings.notif_sound !== 'false';
+          setNotifSound(snd);
+          localStorage.setItem('vondic_notif_sound', snd ? 'true' : 'false');
+          const mu = Number(d.settings.notif_mute_until || '0');
+          setNotifMuteUntil(mu);
+          localStorage.setItem('vondic_notif_mute_until', String(mu));
+        }
+        if (Array.isArray(d?.blocked)) setBlockedUsers(d.blocked);
       })
       .catch(() => {});
   }, [active?.token]);
@@ -390,6 +429,163 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
                     </button>
                   </div>
                 )}
+
+                <div className="pt-4 border-t border-white/[0.07] space-y-3">
+                  <h3 className="text-sm font-semibold">Приватность и уведомления</h3>
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    {[
+                      ['Кто видит мой онлайн', privLastSeen, setPrivLastSeen],
+                      ['Кто может мне писать', privMessages, setPrivMessages],
+                      ['Кто может мне звонить', privCalls, setPrivCalls],
+                      ['Кто видит аватарку', privAvatar, setPrivAvatar],
+                    ].map(([label, val, setter]) => (
+                      <div key={String(label)} className="rounded-xl border border-white/[0.07] bg-[#0D1017] p-3">
+                        <div className="mb-1.5 text-[11px] text-[#8A94A6]">{String(label)}</div>
+                        <select
+                          value={String(val)}
+                          onChange={(e) => (setter as (v: string) => void)(e.target.value)}
+                          className="w-full rounded-lg border border-white/10 bg-[#151821] px-2.5 py-1.5 text-xs text-white focus:border-[#0077FF] focus:outline-none"
+                        >
+                          <option value="everyone">Все</option>
+                          <option value="contacts">Только контакты</option>
+                          <option value="nobody">Никто</option>
+                        </select>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-[#0D1017] p-3">
+                    <label className="flex items-center gap-2 text-xs text-white">
+                      <input
+                        type="checkbox"
+                        checked={notifSound}
+                        onChange={(e) => {
+                          setNotifSound(e.target.checked);
+                          localStorage.setItem('vondic_notif_sound', e.target.checked ? 'true' : 'false');
+                          if (e.target.checked) playNotificationSound();
+                        }}
+                        className="accent-[#0077FF]"
+                      />
+                      <span>Звук входящих уведомлений</span>
+                    </label>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {[
+                        ['Вкл', 0],
+                        ['Мут 1ч', Date.now() + 3600000],
+                        ['Мут 8ч', Date.now() + 8 * 3600000],
+                        ['Навсегда', Date.now() + 10 * 365 * 86400000],
+                      ].map(([lbl, until]) => (
+                        <button
+                          key={String(lbl)}
+                          type="button"
+                          onClick={() => {
+                            setNotifMuteUntil(Number(until));
+                            localStorage.setItem('vondic_notif_mute_until', String(until));
+                            toast.success(Number(until) === 0 ? 'Уведомления включены' : `Уведомления отключены (${lbl})`);
+                          }}
+                          className="rounded-lg border border-white/10 bg-[#151821] px-2 py-1 text-[11px] text-[#A3ACBC] hover:text-white"
+                        >
+                          {String(lbl)}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const p = await requestNotificationPermission();
+                          setPushPerm(p);
+                          toast.info(p === 'granted' ? 'Push-уведомления включены!' : 'Доступ к уведомлениям отклонён браузером');
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#0077FF]/20 px-2.5 py-1 text-[11px] font-medium text-[#4F9EFF]"
+                      >
+                        <Bell className="h-3 w-3" />
+                        <span>{pushPerm === 'granted' ? 'Push активны' : 'Включить Push'}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await fetch(`${API_BASE}/api/privacy/update`, {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          token: active.token,
+                          privacy_last_seen: privLastSeen,
+                          privacy_messages: privMessages,
+                          privacy_calls: privCalls,
+                          privacy_avatar: privAvatar,
+                          notif_sound: notifSound ? 'true' : 'false',
+                          notif_mute_until: String(notifMuteUntil),
+                        }),
+                      });
+                      toast.success('Настройки приватности сохранены');
+                    }}
+                    className="btn-tactile rounded-xl bg-[#0077FF] px-4 py-2 text-xs font-semibold text-white"
+                  >
+                    Сохранить приватность
+                  </button>
+                </div>
+
+                <div className="pt-4 border-t border-white/[0.07] space-y-2.5">
+                  <div className="flex items-center gap-2 text-sm font-semibold">
+                    <Ban className="h-4 w-4 text-red-400" />
+                    <span>Чёрный список ({blockedUsers.length})</span>
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={blockInput}
+                      onChange={(e) => setBlockInput(e.target.value)}
+                      placeholder="@username для блокировки"
+                      className="flex-1 rounded-xl border border-white/10 bg-[#0D1017] px-3 py-2 text-xs text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const target = blockInput.replace('@', '').trim();
+                        if (!target) return;
+                        const res = await fetch(`${API_BASE}/api/privacy/block`, {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ token: active.token, username: target }),
+                        });
+                        const d = await res.json();
+                        if (d.error) toast.error(d.message);
+                        else {
+                          setBlockedUsers((prev) =>
+                            prev.some((x) => x.blocked === target) ? prev : [{ id: target, blocked: target }, ...prev]
+                          );
+                          setBlockInput('');
+                          toast.success(`@${target} добавлен в чёрный список`);
+                        }
+                      }}
+                      className="rounded-xl bg-red-500/20 px-3.5 py-2 text-xs font-medium text-red-400 hover:bg-red-500/30"
+                    >
+                      Заблокировать
+                    </button>
+                  </div>
+                  {blockedUsers.map((b) => (
+                    <div key={b.blocked} className="flex items-center justify-between rounded-xl border border-white/[0.07] bg-[#0D1017] px-3 py-2 text-xs">
+                      <span>@{b.blocked}</span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await fetch(`${API_BASE}/api/privacy/unblock`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ token: active.token, username: b.blocked }),
+                          });
+                          setBlockedUsers((prev) => prev.filter((x) => x.blocked !== b.blocked));
+                          toast.success(`@${b.blocked} разблокирован`);
+                        }}
+                        className="text-[#4F9EFF] hover:underline"
+                      >
+                        Разблокировать
+                      </button>
+                    </div>
+                  ))}
+                </div>
 
                 <div className="pt-4 border-t border-white/[0.07] space-y-2.5">
                   <div className="flex items-center justify-between">

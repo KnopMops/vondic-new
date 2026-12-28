@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Copy, Check, FileText, Download, Play, Volume2, VolumeX, ExternalLink, Maximize2 } from 'lucide-react';
+import { Copy, Check, FileText, Download, Play, Volume2, VolumeX, ExternalLink, Maximize2, PhoneCall, PhoneMissed } from 'lucide-react';
 import { API_BASE } from '../lib/config';
 import { safeExternalUrl } from '../lib/security';
 
@@ -357,6 +357,10 @@ export function getMessagePreviewText(raw: string): string {
     const inner = t.slice(6, -1).split('|');
     return `📎 ${inner[1] || 'Документ'}`;
   }
+  if (t.startsWith('[call:')) {
+    const [, status, dur] = t.slice(1, -1).split(/[:|]/);
+    return status === 'missed' ? '📞 Пропущенный звонок' : `📞 Звонок · ${dur || '0:00'}`;
+  }
   if (t.startsWith('[sticker:')) {
     const inner = t.slice(9, -1).split('|');
     return `${inner[0] || '✨'} Стикер`;
@@ -371,6 +375,7 @@ interface RichMessageTextProps {
   highlightQuery?: string;
   onOpenLightbox: (item: LightboxItem) => void;
   onMentionClick?: (username: string) => void;
+  onCallBack?: () => void;
 }
 
 export function RichMessageText({
@@ -380,8 +385,40 @@ export function RichMessageText({
   highlightQuery = '',
   onOpenLightbox,
   onMentionClick,
+  onCallBack,
 }: RichMessageTextProps) {
   const trimmed = (text || '').trim();
+
+  if (trimmed.startsWith('[call:') && trimmed.endsWith(']')) {
+    const [kind, duration] = trimmed.slice(6, -1).split('|');
+    const isMissed = kind === 'missed';
+    return (
+      <div className="flex items-center gap-3 py-0.5">
+        <div
+          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
+            isMissed ? 'bg-red-500/20 text-red-400' : 'bg-[#10B981]/20 text-[#34D399]'
+          }`}
+        >
+          {isMissed ? <PhoneMissed className="h-4 w-4" /> : <PhoneCall className="h-4 w-4" />}
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="text-xs font-semibold text-white">
+            {isMissed ? 'Пропущенный звонок' : kind === 'incoming' ? 'Входящий звонок' : 'Исходящий звонок'}
+          </div>
+          <div className="text-[11px] opacity-80">{isMissed ? 'Без ответа' : `Длительность: ${duration || '0:00'}`}</div>
+        </div>
+        {onCallBack && (
+          <button
+            type="button"
+            onClick={onCallBack}
+            className="rounded-lg bg-white/15 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/25"
+          >
+            Перезвонить
+          </button>
+        )}
+      </div>
+    );
+  }
 
   if (trimmed.startsWith('[sticker:') && trimmed.endsWith(']')) {
     const parts = trimmed.slice(9, -1).split('|');

@@ -22,6 +22,8 @@ function chats_controller_list(Request $req): string {
 }
 
 function chats_controller_send_message(Request $req): string {
+    $schedStr = trim($req->param("scheduled_at"));
+    $schedAt = ($schedStr !== "") ? to_int($schedStr) : 0;
     return chats_service_send_message(
         $req->token(),
         trim($req->param("chat_id")),
@@ -29,7 +31,9 @@ function chats_controller_send_message(Request $req): string {
         trim($req->param("reply_to_id")),
         trim($req->param("reply_author")),
         trim($req->param("reply_preview")),
-        trim($req->param("forwarded_from"))
+        trim($req->param("forwarded_from")),
+        trim($req->param("is_e2ee")),
+        $schedAt
     );
 }
 
@@ -101,4 +105,41 @@ function chats_controller_remove_member(Request $req): string {
 
 function chats_controller_delete(Request $req): string {
     return chats_service_delete($req->token(), trim($req->param("chat_id")));
+}
+
+function chats_controller_create_invite(Request $req): string {
+    return chats_service_create_invite($req->token(), trim($req->param("chat_id")));
+}
+
+function chats_controller_join_by_code(Request $req): string {
+    return chats_service_join_by_code($req->token(), trim($req->param("code")));
+}
+
+function chats_controller_update_roles(Request $req): string {
+    $slowStr = trim($req->param("slow_mode_sec"));
+    return chats_service_update_roles(
+        $req->token(),
+        trim($req->param("chat_id")),
+        trim($req->param("action")),
+        trim($req->param("username")),
+        ($slowStr !== "") ? to_int($slowStr) : 0,
+        trim($req->param("public_slug"))
+    );
+}
+
+function chats_controller_create_secret(Request $req): string {
+    $ttlStr = trim($req->param("ttl_seconds"));
+    return chats_service_create_secret($req->token(), trim($req->param("peer_username")), ($ttlStr !== "") ? to_int($ttlStr) : 60);
+}
+
+function chats_controller_set_ttl(Request $req): string {
+    return chats_service_set_ttl($req->token(), trim($req->param("chat_id")), to_int(trim($req->param("ttl_seconds"))));
+}
+
+function chats_controller_list_scheduled(Request $req): string {
+    return chats_service_list_scheduled($req->token(), trim($req->param("chat_id")));
+}
+
+function chats_controller_export(Request $req): string {
+    return chats_service_export($req->token(), trim($req->param("chat_id")));
 }

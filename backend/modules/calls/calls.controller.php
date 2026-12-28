@@ -35,3 +35,7 @@ function calls_controller_incoming(Request $req): string {
 function calls_controller_decline(Request $req): string {
     return calls_service_decline($req->param("token"), trim($req->param("room_id")), $req->param("peer_username"));
 }
+
+function calls_controller_sfu_token(Request $req): string {
+    return calls_service_sfu_token($req->token(), trim($req->param("room_id")));
+}

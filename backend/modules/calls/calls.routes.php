@@ -24,5 +24,8 @@ function calls_routes(Request $req): string {
     if (route_is($req, "POST", "/api/calls/decline")) {
         return calls_controller_decline($req);
     }
+    if (route_is($req, "POST", "/api/calls/sfu-token")) {
+        return calls_controller_sfu_token($req);
+    }
     return "";
 }
