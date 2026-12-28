@@ -6,6 +6,10 @@ function chats_controller_create(Request $req): string {
     return chats_service_create($req->param("token"), trim($req->param("title")), $req->param("is_group"));
 }
 
+function chats_controller_direct(Request $req): string {
+    return chats_service_direct($req->param("token"), $req->param("peer_username"));
+}
+
 function chats_controller_list(Request $req): string {
     return chats_service_list($req->query("token"));
 }

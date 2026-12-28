@@ -94,6 +94,9 @@ function handle(string $method, string $path, string $body): string {
     if (route_is($req, "POST", "/api/chats")) {
         return chats_controller_create($req);
     }
+    if (route_is($req, "POST", "/api/chats/direct")) {
+        return chats_controller_direct($req);
+    }
     if (route_is($req, "GET", "/api/chats")) {
         return chats_controller_list($req);
     }
@@ -146,6 +149,11 @@ function handle(string $method, string $path, string $body): string {
     // Global Search Module
     if (route_is($req, "GET", "/api/search")) {
         return search_controller_global($req);
+    }
+
+    // Live Online Presence
+    if (route_is($req, "GET", "/api/presence")) {
+        return ws_online_users();
     }
 
     // Lightweight GraphQL endpoint (channels / calls / users)

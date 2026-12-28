@@ -107,6 +107,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   const [channels, setChannels] = useState<ChannelItem[]>([]);
   const [calls, setCalls] = useState<CallItem[]>([]);
   const [friends, setFriends] = useState<FriendItem[]>([]);
+  const [onlineUsers, setOnlineUsers] = useState<string[]>([]);
 
   const [selectedChat, setSelectedChat] = useState<ChatItem | null>(null);
   const [selectedChannel, setSelectedChannel] = useState<ChannelItem | null>(null);
@@ -161,6 +162,11 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       .then((r) => r.json())
       .then((d) => Array.isArray(d) && setFriends(d))
       .catch(() => {});
+
+    fetch(`${API_BASE}/api/presence`)
+      .then((r) => r.json())
+      .then((d) => Array.isArray(d) && setOnlineUsers(d))
+      .catch(() => {});
   }, [active?.token]);
 
   // Live Global Search against PostgreSQL (/api/search?q=...)
@@ -183,14 +189,37 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     return () => clearTimeout(timer);
   }, [searchQ]);
 
-  // Real-time WebSocket (messages + calls + WebRTC signaling)
+  // Real-time WebSocket (messages + calls + friends + presence + WebRTC signaling)
   useEffect(() => {
     if (!active) return;
-    const ws = new WebSocket(WS_URL);
+    const ws = new WebSocket(`${WS_URL}?user=${encodeURIComponent(active.username)}`);
     wsRef.current = ws;
     ws.onmessage = (ev) => {
       try {
         const parsed = JSON.parse(ev.data);
+        if (parsed.event === 'presence.update' && parsed.username) {
+          setOnlineUsers((prev) =>
+            parsed.online
+              ? prev.includes(parsed.username)
+                ? prev
+                : [...prev, parsed.username]
+              : prev.filter((u) => u !== parsed.username)
+          );
+        }
+        if (parsed.event === 'chat.new' && parsed.data) {
+          const members: string = parsed.data.members || '';
+          if (members.includes(`,${active.username},`)) {
+            setChats((prev) =>
+              prev.some((c) => c.id === parsed.data.id) ? prev : [parsed.data, ...prev]
+            );
+          }
+        }
+        if (parsed.event === 'friend.update') {
+          fetch(`${API_BASE}/api/friends?token=${encodeURIComponent(active.token)}`)
+            .then((r) => r.json())
+            .then((d) => Array.isArray(d) && setFriends(d))
+            .catch(() => {});
+        }
         if (parsed.event === 'message.new' && parsed.data) {
           setMessages((prev) =>
             prev.some((m) => m.id === parsed.data.id) ? prev : [...prev, parsed.data]
@@ -209,7 +238,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       }
     };
     return () => ws.close();
-  }, [active?.token]);
+  }, [active?.token, active?.username]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -434,6 +463,24 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
 
     setModalValue('');
     setCreateModal(null);
+  }
+
+  async function handleOpenDirectChat(peerUsername: string) {
+    if (!active) return;
+    const res = await fetch(`${API_BASE}/api/chats/direct`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: active.token, peer_username: peerUsername }),
+    });
+    const chat = await res.json();
+    if (chat.error) {
+      toast.error(chat.message || 'Не удалось открыть чат');
+      return;
+    }
+    setChats((prev) => (prev.some((c) => c.id === chat.id) ? prev : [chat, ...prev]));
+    setSection('chats');
+    setSelectedChat(chat);
+    setSearchQ('');
   }
 
   async function handleAcceptFriend(requestId: string) {
@@ -846,28 +893,49 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 friends.map((f) => {
                   const other = f.user_name === active.username ? f.friend_name : f.user_name;
                   const incoming = f.friend_name === active.username && f.status === 'pending';
+                  const isOnline = onlineUsers.includes(other);
                   return (
                     <div key={f.id} className={`flex items-center justify-between rounded-xl px-3 py-2.5 ${bgItem}`}>
                       <div className="flex items-center gap-3">
-                        <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#0077FF]/20 text-xs font-bold text-[#0077FF]">
+                        <div className="relative flex h-10 w-10 items-center justify-center rounded-full bg-[#0077FF]/20 text-xs font-bold text-[#0077FF]">
                           {other[0]?.toUpperCase()}
+                          <span
+                            className={`absolute right-0 bottom-0 h-2.5 w-2.5 rounded-full border-2 border-[#17191E] ${
+                              isOnline ? 'bg-[#4BB34B]' : 'bg-[#6B7685]'
+                            }`}
+                          />
                         </div>
                         <div>
                           <div className="text-sm font-semibold">@{other}</div>
-                          <div className={`text-xs ${muted}`}>
-                            {f.status === 'accepted' ? 'В друзьях' : incoming ? 'Входящая заявка' : 'Ожидает ответа'}
+                          <div className={`text-xs ${isOnline ? 'text-[#4BB34B]' : muted}`}>
+                            {f.status === 'accepted'
+                              ? isOnline
+                                ? 'online'
+                                : 'offline'
+                              : incoming
+                                ? 'Входящая заявка'
+                                : 'Ожидает ответа'}
                           </div>
                         </div>
                       </div>
-                      {incoming && (
+                      <div className="flex items-center gap-1.5">
+                        {incoming && (
+                          <button
+                            type="button"
+                            onClick={() => handleAcceptFriend(f.id)}
+                            className="btn-tactile flex h-8 w-8 items-center justify-center rounded-lg bg-[#4BB34B] text-white"
+                          >
+                            <Check className="h-4 w-4" />
+                          </button>
+                        )}
                         <button
                           type="button"
-                          onClick={() => handleAcceptFriend(f.id)}
-                          className="btn-tactile flex h-8 w-8 items-center justify-center rounded-lg bg-[#4BB34B] text-white"
+                          onClick={() => handleOpenDirectChat(other)}
+                          className="btn-tactile rounded-lg bg-[#0077FF]/15 px-2.5 py-1.5 text-[11px] font-medium text-[#0077FF] hover:bg-[#0077FF] hover:text-white"
                         >
-                          <Check className="h-4 w-4" />
+                          Написать
                         </button>
-                      )}
+                      </div>
                     </div>
                   );
                 })}

@@ -11,7 +11,8 @@ function db_migrate(): void {
     pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS setup_complete BOOLEAN NOT NULL DEFAULT FALSE");
     pg_sql("CREATE TABLE IF NOT EXISTS oauth_clients (client_id TEXT PRIMARY KEY, client_secret TEXT NOT NULL, name TEXT NOT NULL, redirect_uri TEXT NOT NULL, created_at BIGINT NOT NULL)");
     pg_sql("CREATE TABLE IF NOT EXISTS friendships (id TEXT PRIMARY KEY, user_name TEXT NOT NULL, friend_name TEXT NOT NULL, status TEXT NOT NULL, created_at BIGINT NOT NULL)");
-    pg_sql("CREATE TABLE IF NOT EXISTS chats (id TEXT PRIMARY KEY, title TEXT NOT NULL, is_group BOOLEAN NOT NULL DEFAULT FALSE, created_by TEXT NOT NULL, created_at BIGINT NOT NULL)");
+    pg_sql("CREATE TABLE IF NOT EXISTS chats (id TEXT PRIMARY KEY, title TEXT NOT NULL, is_group BOOLEAN NOT NULL DEFAULT FALSE, members TEXT NOT NULL DEFAULT '', created_by TEXT NOT NULL, created_at BIGINT NOT NULL)");
+    pg_sql("ALTER TABLE chats ADD COLUMN IF NOT EXISTS members TEXT NOT NULL DEFAULT ''");
     pg_sql("CREATE TABLE IF NOT EXISTS channels (slug TEXT PRIMARY KEY, title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', owner TEXT NOT NULL DEFAULT '', subscribers INT NOT NULL DEFAULT 0, verified BOOLEAN NOT NULL DEFAULT FALSE, created_at BIGINT NOT NULL)");
     pg_sql("ALTER TABLE channels ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT ''");
     pg_sql("ALTER TABLE channels ADD COLUMN IF NOT EXISTS owner TEXT NOT NULL DEFAULT ''");

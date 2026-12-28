@@ -82,6 +82,8 @@ using WsSock = int;
 struct WsHub {
     std::mutex mtx;
     std::vector<WsSock> clients;
+    std::unordered_map<WsSock, std::string> sock_users;
+    std::unordered_map<std::string, int> user_conns;
 };
 
 inline WsHub& hub() {
@@ -116,6 +118,22 @@ inline void ws_broadcast(const std::string& message) {
     for (auto fd : h.clients) {
         send(fd, reinterpret_cast<const char*>(frame.data()), static_cast<int>(frame.size()), 0);
     }
+}
+
+inline std::string ws_online_users() {
+    auto& h = ws_internal::hub();
+    std::lock_guard<std::mutex> lock(h.mtx);
+    std::string out = "[";
+    bool first = true;
+    for (const auto& [u, cnt] : h.user_conns) {
+        if (cnt > 0) {
+            if (!first) out += ",";
+            first = false;
+            out += "\"" + u + "\"";
+        }
+    }
+    out += "]";
+    return out;
 }
 
 inline void ws_start(int64_t port) {
@@ -186,10 +204,27 @@ inline void ws_start(int64_t port) {
                     "Sec-WebSocket-Accept: " + accept_key + "\r\n\r\n";
                 send(client_fd, handshake.data(), static_cast<int>(handshake.size()), 0);
 
+                // Extract ?user=<username> from GET /?user=... HTTP/1.1
+                std::string ws_user;
+                auto upos = req.find("user=");
+                if (upos != std::string::npos && upos < 120) {
+                    size_t s = upos + 5;
+                    size_t e = s;
+                    while (e < req.size() && req[e] != ' ' && req[e] != '&' && req[e] != '\r' && req[e] != '\n') e++;
+                    ws_user = req.substr(s, e - s);
+                }
+
                 {
                     auto& h = ws_internal::hub();
                     std::lock_guard<std::mutex> lock(h.mtx);
                     h.clients.push_back(client_fd);
+                    if (!ws_user.empty()) {
+                        h.sock_users[client_fd] = ws_user;
+                        h.user_conns[ws_user]++;
+                    }
+                }
+                if (!ws_user.empty()) {
+                    ws_broadcast("{\"event\":\"presence.update\",\"username\":\"" + ws_user + "\",\"online\":true}");
                 }
 
                 // Keep connection alive & relay client text frames (WebRTC signaling / typing)
@@ -217,10 +252,23 @@ inline void ws_start(int64_t port) {
                     }
                 }
 
+                bool went_offline = false;
                 {
                     auto& h = ws_internal::hub();
                     std::lock_guard<std::mutex> lock(h.mtx);
                     h.clients.erase(std::remove(h.clients.begin(), h.clients.end(), client_fd), h.clients.end());
+                    auto it = h.sock_users.find(client_fd);
+                    if (it != h.sock_users.end()) {
+                        std::string u = it->second;
+                        h.sock_users.erase(it);
+                        if (--h.user_conns[u] <= 0) {
+                            h.user_conns.erase(u);
+                            went_offline = true;
+                        }
+                    }
+                }
+                if (went_offline && !ws_user.empty()) {
+                    ws_broadcast("{\"event\":\"presence.update\",\"username\":\"" + ws_user + "\",\"online\":false}");
                 }
 #ifdef _WIN32
                 closesocket(client_fd);

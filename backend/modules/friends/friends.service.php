@@ -1,10 +1,11 @@
 <?php
 
-function friends_service_request(string $token, string $friendName): string {
+function friends_service_request(string $token, string $friendRaw): string {
     $me = auth_get_user($token);
     if ($me === "") {
         return json_error("unauthorized", "Требуется авторизация");
     }
+    $friendName = str_replace("@", "", trim($friendRaw));
     if ($friendName === "" || $friendName === $me) {
         return json_error("validation_error", "Некорректный пользователь для добавления в друзья");
     }
@@ -27,12 +28,14 @@ function friends_service_request(string $token, string $friendName): string {
         "created_at" => now_ms()
     ]);
 
-    return json_created([
+    $out = json_created([
         "id" => $rid,
-        "from" => $me,
-        "to" => $friendName,
+        "user_name" => $me,
+        "friend_name" => $friendName,
         "status" => "pending"
     ]);
+    ws_broadcast("{\"event\":\"friend.update\",\"data\":" . $out . "}");
+    return $out;
 }
 
 function friends_service_accept(string $token, string $requestId): string {
@@ -44,10 +47,12 @@ function friends_service_accept(string $token, string $requestId): string {
     $q->where("id", $requestId);
     $q->where("friend_name", $me);
     $q->update(["status" => "accepted"]);
-    return json_ok([
+    $out = json_ok([
         "id" => $requestId,
         "status" => "accepted"
     ]);
+    ws_broadcast("{\"event\":\"friend.update\",\"data\":" . $out . "}");
+    return $out;
 }
 
 function friends_service_list(string $token): string {
