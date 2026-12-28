@@ -5,22 +5,24 @@ function channels_service_create(string $token, string $slug, string $title, str
     if ($me === "") {
         return json_error("unauthorized", "Требуется авторизация");
     }
-    if ($slug === "" || $title === "") {
+    $safeTitle = sanitize_text($title);
+    $safeDesc = sanitize_text($description);
+    if ($slug === "" || $safeTitle === "") {
         return json_error("validation_error", "Укажите slug и название канала");
     }
     $ins = orm_table("channels");
     $ins->insert([
-        "slug" => $slug,
-        "title" => $title,
-        "description" => $description,
+        "slug" => pg_ident($slug),
+        "title" => $safeTitle,
+        "description" => $safeDesc,
         "owner" => $me,
         "subscribers" => "1",
         "verified" => "false",
         "created_at" => now_ms()
     ]);
     return json_created([
-        "slug" => $slug,
-        "title" => $title,
+        "slug" => pg_ident($slug),
+        "title" => $safeTitle,
         "owner" => $me,
         "subscribers" => "1"
     ]);
@@ -63,8 +65,9 @@ function channels_service_publish(string $token, string $slug, string $text): st
     if ($ch["owner"] !== "" && $ch["owner"] !== $me) {
         return json_error("forbidden", "Публиковать посты может только владелец канала");
     }
+    $safeText = sanitize_text($text);
     $pid = gen_id("post");
-    $storedText = vproto_encrypt($text, vproto_key());
+    $storedText = vproto_encrypt($safeText, vproto_key());
     $ins = orm_table("channel_posts");
     $ins->insert([
         "id" => $pid,
@@ -79,7 +82,7 @@ function channels_service_publish(string $token, string $slug, string $text): st
         "id" => $pid,
         "channel_slug" => $slug,
         "author" => $me,
-        "text" => $text
+        "text" => $safeText
     ]);
 }
 

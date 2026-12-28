@@ -7,7 +7,7 @@ function users_controller_me(Request $req): string {
     if ($username === "") {
         return json_error("unauthorized", "Требуется авторизация");
     }
-    return users_service_get_profile($username);
+    return users_service_get_profile($username, true);
 }
 
 function users_controller_update_me(Request $req): string {

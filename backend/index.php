@@ -119,7 +119,7 @@ function handle(string $method, string $path, string $body): string {
     if (route_is($req, "POST", "/api/chats/messages")) {
         return chats_controller_send_message($req);
     }
-    if (route_is($req, "GET", "/api/chats/messages")) {
+    if (route_is($req, "POST", "/api/chats/messages/list") || route_is($req, "GET", "/api/chats/messages")) {
         return chats_controller_get_messages($req);
     }
     if (route_is($req, "PUT", "/api/chats/messages")) {
@@ -225,10 +225,10 @@ function handle(string $method, string $path, string $body): string {
 env_load(".env");
 $pgOk = pg_init_from_env();
 if ($pgOk) {
-    echo "[vondic] Подключено к PostgreSQL\n";
+    log_info("Подключено к пулу PostgreSQL (4 соединения)");
     db_migrate();
 } else {
-    echo "[vondic] PostgreSQL недоступен, работаем на встроенном Store + LRU кэше\n";
+    log_warn("PostgreSQL недоступен, работаем на встроенном Store + LRU кэше");
 }
 
 $wsPort = env_int("WS_PORT");

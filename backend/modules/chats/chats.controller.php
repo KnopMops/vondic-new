@@ -19,7 +19,11 @@ function chats_controller_send_message(Request $req): string {
 }
 
 function chats_controller_get_messages(Request $req): string {
-    return chats_service_get_messages($req->query("chat_id"));
+    $cid = trim($req->param("chat_id"));
+    if ($cid === "") {
+        $cid = $req->query("chat_id");
+    }
+    return chats_service_get_messages($req->token(), $cid);
 }
 
 function chats_controller_edit_message(Request $req): string {

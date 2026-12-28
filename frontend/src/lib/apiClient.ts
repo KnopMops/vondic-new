@@ -28,7 +28,7 @@ export const trpc = {
   chats: {
     list: { query: (token: string) => rpcPost<any[]>('/api/chats/list', { token }) },
     create: { mutate: (input: { token: string; title: string; is_group: string }) => rpcPost<any>('/api/chats', input) },
-    messages: { query: (chatId: string) => rpcGet<any[]>(`/api/chats/messages?chat_id=${encodeURIComponent(chatId)}`) },
+    messages: { query: (token: string, chatId: string) => rpcPost<any[]>('/api/chats/messages/list', { token, chat_id: chatId }) },
     send: { mutate: (input: { token: string; chat_id: string; text: string }) => rpcPost<any>('/api/chats/messages', input) },
   },
   channels: {

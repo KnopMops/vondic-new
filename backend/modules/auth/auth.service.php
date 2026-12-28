@@ -1,65 +1,78 @@
 <?php
 
 function auth_service_register(string $username, string $password, string $display): string {
-    if ($username === "" || $password === "") {
-        return json_error("validation_error", "Укажите имя пользователя и пароль");
+    $cleanUser = pg_ident(str_replace(" ", "", str_replace(",", "", $username)));
+    if ($cleanUser === "" || strlen($cleanUser) < 3 || strlen($cleanUser) > 32) {
+        return json_error("validation_error", "Имя пользователя должно быть от 3 до 32 символов (латиница, цифры, _)");
+    }
+    if ($password === "" || strlen($password) < 6) {
+        return json_error("validation_error", "Пароль должен содержать минимум 6 символов");
     }
 
     $q = orm_table("users");
-    $q->where("username", $username);
+    $q->where("username", $cleanUser);
     $q->limit(1);
     $existing = pg_first_row($q->selectJson());
     if ($existing["id"] !== "") {
         return json_error("user_exists", "Это имя пользователя уже занято");
     }
 
+    $safeDisplay = sanitize_text($display) ?? $cleanUser;
     $uid = gen_id("usr");
     $hash = auth_hash_password($password);
     $ins = orm_table("users");
     $ins->insert([
         "id" => $uid,
-        "username" => $username,
-        "display_name" => $display,
+        "username" => $cleanUser,
+        "display_name" => $safeDisplay,
         "password_hash" => $hash,
         "setup_complete" => "false",
         "created_at" => now_ms()
     ]);
 
-    $token = auth_issue_token($uid, $username);
+    $token = auth_issue_token($uid, $cleanUser);
+    log_info("Регистрация нового пользователя @{$cleanUser} (ip=" . req_client_ip() . ")");
     return json_created([
         "id" => $uid,
-        "username" => $username,
+        "username" => $cleanUser,
         "token" => $token,
         "setup_complete" => "false"
     ]);
 }
 
 function auth_service_login(string $username, string $password): string {
+    $ip = req_client_ip();
+    $bfKey = "login_fail:" . $ip . ":" . strtolower($username);
+    $fails = to_int(cache_get($bfKey));
+    if ($fails >= 10) {
+        log_security("Брутфорс входа заблокирован: user=@{$username} ip={$ip}");
+        return json_error("too_many_attempts", "Слишком много неудачных попыток входа. Повторите через 5 минут.");
+    }
+
     $q = orm_table("users");
     $q->where("username", $username);
     $q->limit(1);
     $user = pg_first_row($q->selectJson());
     if ($user["id"] === "") {
+        cache_set($bfKey, to_string($fails + 1), 300);
         return json_error("invalid_credentials", "Пользователь не найден");
     }
 
     if (!auth_verify_password($password, $user["password_hash"])) {
+        cache_set($bfKey, to_string($fails + 1), 300);
+        log_security("Неверный пароль при входе: user=@{$username} ip={$ip}");
         return json_error("invalid_credentials", "Неверный пароль");
     }
 
+    cache_del($bfKey);
     // Tracker on login: IP, GeoIP (country/city), device, browser + cross-session anomaly check
     $info = auth_collect_tracker_info();
     $securityAlert = auth_check_session_anomaly($username, $info, "", true);
     $token = auth_issue_token_with_info($user["id"], $username, $info);
 
-    $done = "false";
-    if ($user["setup_complete"] === "t" || $user["setup_complete"] === "true") {
-        $done = "true";
-    }
-    $vpnMsg = "";
-    if ($info["vpn_warning"] === "true") {
-        $vpnMsg = "Отключите VPN для корректной работы Vondic";
-    }
+    log_info("Вход выполнен: @{$username} ip=" . $info["ip"] . " (" . $info["device"] . " / " . $info["browser"] . ")");
+    $done = ($user["setup_complete"] === "t" || $user["setup_complete"] === "true") ? "true" : "false";
+    $vpnMsg = ($info["vpn_warning"] === "true") ? "Отключите VPN для корректной работы Vondic" : "";
     return json_ok([
         "id" => $user["id"],
         "username" => $username,

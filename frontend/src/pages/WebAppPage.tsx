@@ -53,6 +53,7 @@ import {
 } from '../lib/accounts';
 import { VondicRtcSession, RtcConnectionStats, AudioDspProcessor } from '../lib/webrtc';
 import { API_BASE, WS_URL, resolveMediaUrl } from '../lib/config';
+import { safeExternalUrl } from '../lib/security';
 
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
 
@@ -602,11 +603,15 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   }, [messages.length]);
 
   useEffect(() => {
-    if (!selectedChat) return;
+    if (!selectedChat || !active) return;
     setMessages([]);
     setBotKeyboard(null);
     setShowInputOverride(false);
-    fetch(`${API_BASE}/api/chats/messages?chat_id=${encodeURIComponent(selectedChat.id)}`)
+    fetch(`${API_BASE}/api/chats/messages/list`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: active.token, chat_id: selectedChat.id }),
+    })
       .then((r) => r.json())
       .then((d) => {
         if (Array.isArray(d)) {
@@ -630,7 +635,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
         }
       })
       .catch(() => {});
-  }, [selectedChat?.id]);
+  }, [selectedChat?.id, active?.token]);
 
   useEffect(() => {
     if (!selectedChannel) return;
@@ -2151,13 +2156,14 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                                               : btn.style === 'secondary'
                                                 ? 'bg-white/10 text-white hover:bg-white/20'
                                                 : 'bg-[#0077FF] text-white hover:bg-[#1985FF]';
-                                        if (btn.url) {
+                                        const safeHref = safeExternalUrl(btn.url);
+                                        if (safeHref) {
                                           return (
                                             <a
                                               key={bIdx}
-                                              href={btn.url}
+                                              href={safeHref}
                                               target="_blank"
-                                              rel="noreferrer"
+                                              rel="noopener noreferrer"
                                               className={`btn-tactile inline-flex flex-1 items-center justify-center gap-1 rounded-xl px-3 py-1.5 text-xs font-medium ${cls}`}
                                             >
                                               <span>{btn.text}</span>
@@ -2414,13 +2420,14 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                               : dark
                                 ? 'bg-white/[0.09] text-white hover:bg-white/[0.15] border border-white/[0.08]'
                                 : 'bg-[#EAEDF2] text-[#111317] hover:bg-[#DCE1E8]';
-                      if (btn.url) {
+                      const safeHref = safeExternalUrl(btn.url);
+                      if (safeHref) {
                         return (
                           <a
                             key={bIdx}
-                            href={btn.url}
+                            href={safeHref}
                             target="_blank"
-                            rel="noreferrer"
+                            rel="noopener noreferrer"
                             className={`btn-tactile inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 text-xs font-semibold ${cls}`}
                           >
                             <span>{btn.text}</span>

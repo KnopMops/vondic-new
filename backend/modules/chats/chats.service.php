@@ -1,23 +1,39 @@
 <?php
 
+function chats_user_can_access(string $me, string $chatId): bool {
+    if ($chatId === "saved_" . $me) {
+        return true;
+    }
+    if (str_starts_with($chatId, "saved_")) {
+        return false;
+    }
+    $cq = orm_table("chats");
+    $cq->select("id, members");
+    $cq->where("id", $chatId);
+    $cq->limit(1);
+    $row = pg_first_row($cq->selectJson());
+    if ($row["id"] === "") {
+        return false;
+    }
+    return str_contains($row["members"], "," . $me . ",");
+}
+
 function chats_service_create(string $token, string $title, string $isGroup): string {
     $me = auth_get_user($token);
     if ($me === "") {
         return json_error("unauthorized", "Требуется авторизация");
     }
-    if ($title === "") {
+    $safeTitle = sanitize_text($title);
+    if ($safeTitle === "") {
         return json_error("validation_error", "Укажите название чата");
     }
     $cid = gen_id("chat");
-    $grp = "false";
-    if ($isGroup === "true" || $isGroup === "1") {
-        $grp = "true";
-    }
+    $grp = ($isGroup === "true" || $isGroup === "1") ? "true" : "false";
     $members = "," . $me . ",";
     $ins = orm_table("chats");
     $ins->insert([
         "id" => $cid,
-        "title" => $title,
+        "title" => $safeTitle,
         "is_group" => $grp,
         "members" => $members,
         "created_by" => $me,
@@ -25,7 +41,7 @@ function chats_service_create(string $token, string $title, string $isGroup): st
     ]);
     $out = json_created([
         "id" => $cid,
-        "title" => $title,
+        "title" => $safeTitle,
         "is_group" => $grp,
         "members" => $members,
         "created_by" => $me
@@ -107,9 +123,14 @@ function chats_service_send_message(string $token, string $chatId, string $text)
     if ($chatId === "" || $text === "") {
         return json_error("validation_error", "Укажите chat_id и текст сообщения");
     }
+    if (!chats_user_can_access($me, $chatId)) {
+        log_security("IDOR: @{$me} попытался отправить сообщение в чужой чат {$chatId}");
+        return json_error("forbidden", "Нет доступа к этому чату");
+    }
+    $safeText = sanitize_text($text);
     $mid = gen_id("msg");
     $ts = now_ms();
-    $storedText = vproto_encrypt($text, vproto_key());
+    $storedText = vproto_encrypt($safeText, vproto_key());
     $ins = orm_table("messages");
     $ins->insert([
         "id" => $mid,
@@ -119,13 +140,13 @@ function chats_service_send_message(string $token, string $chatId, string $text)
         "ts" => $ts
     ]);
     cache_del("chat_msgs:" . $chatId);
-    $m = new MessageModel($mid, $chatId, $me, $text, $ts);
+    $m = new MessageModel($mid, $chatId, $me, $safeText, $ts);
     $json = $m->toJson();
     ws_broadcast("{\"event\":\"message.new\",\"data\":" . $json . "}");
 
     // Dispatch to @BotFather or any user-created bot in this DM chat
     if (str_contains($chatId, "BotFather") && $me !== "BotFather") {
-        bots_handle_botfather($chatId, $me, $text);
+        bots_handle_botfather($chatId, $me, $safeText);
     } elseif (str_starts_with($chatId, "dm_")) {
         $cq = orm_table("chats");
         $cq->where("id", $chatId);
@@ -140,7 +161,7 @@ function chats_service_send_message(string $token, string $chatId, string $text)
             $bq->limit(1);
             $botRow = pg_first_row($bq->selectJson());
             if ($botRow["id"] !== "") {
-                bots_enqueue_update($peer, "message", $chatId, $me, $text);
+                bots_enqueue_update($peer, "message", $chatId, $me, $safeText);
             }
         }
     }
@@ -148,9 +169,17 @@ function chats_service_send_message(string $token, string $chatId, string $text)
     return $json;
 }
 
-function chats_service_get_messages(string $chatId): string {
+function chats_service_get_messages(string $token, string $chatId): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
     if ($chatId === "") {
         return json_error("validation_error", "Укажите chat_id");
+    }
+    if (!chats_user_can_access($me, $chatId)) {
+        log_security("IDOR: @{$me} попытался прочитать чужой чат {$chatId}");
+        return json_error("forbidden", "Нет доступа к этому чату");
     }
     $cacheKey = "chat_msgs:" . $chatId;
     $raw = cache_get($cacheKey);
@@ -178,7 +207,8 @@ function chats_service_edit_message(string $token, string $msgId, string $newTex
     $fq->limit(1);
     $existing = pg_first_row($fq->selectJson());
 
-    $stored = vproto_encrypt($newText, vproto_key());
+    $safeNew = sanitize_text($newText);
+    $stored = vproto_encrypt($safeNew, vproto_key());
     $q = orm_table("messages");
     $q->where("id", $msgId);
     $q->where("author", $me);
@@ -187,7 +217,7 @@ function chats_service_edit_message(string $token, string $msgId, string $newTex
     if ($existing["chat_id"] !== "") {
         cache_del("chat_msgs:" . $existing["chat_id"]);
     }
-    $out = json_ok(["id" => $msgId, "text" => $newText, "edited" => "true"]);
+    $out = json_ok(["id" => $msgId, "text" => $safeNew, "edited" => "true"]);
     ws_broadcast("{\"event\":\"message.edited\",\"data\":" . $out . "}");
     return $out;
 }

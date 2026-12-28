@@ -8,7 +8,7 @@ class OrmQuery {
     public int $limitVal;
 
     public function __construct(string $table) {
-        $this->table = $table;
+        $this->table = pg_ident($table);
         $this->columns = "*";
         $this->whereClause = "";
         $this->orderClause = "";
@@ -16,11 +16,11 @@ class OrmQuery {
     }
 
     public function select(string $cols): void {
-        $this->columns = $cols;
+        $this->columns = pg_ident($cols);
     }
 
     public function where(string $col, string $val): void {
-        $cond = $col . " = '" . pg_escape($val) . "'";
+        $cond = pg_ident($col) . " = '" . pg_escape($val) . "'";
         if ($this->whereClause === "") {
             $this->whereClause = " WHERE " . $cond;
         } else {
@@ -29,7 +29,7 @@ class OrmQuery {
     }
 
     public function whereNeq(string $col, string $val): void {
-        $cond = $col . " <> '" . pg_escape($val) . "'";
+        $cond = pg_ident($col) . " <> '" . pg_escape($val) . "'";
         if ($this->whereClause === "") {
             $this->whereClause = " WHERE " . $cond;
         } else {
@@ -38,7 +38,7 @@ class OrmQuery {
     }
 
     public function orWhere(string $col, string $val): void {
-        $cond = $col . " = '" . pg_escape($val) . "'";
+        $cond = pg_ident($col) . " = '" . pg_escape($val) . "'";
         if ($this->whereClause === "") {
             $this->whereClause = " WHERE " . $cond;
         } else {
@@ -47,7 +47,7 @@ class OrmQuery {
     }
 
     public function whereGt(string $col, int $val): void {
-        $cond = $col . " > " . $val;
+        $cond = pg_ident($col) . " > " . $val;
         if ($this->whereClause === "") {
             $this->whereClause = " WHERE " . $cond;
         } else {
@@ -56,7 +56,7 @@ class OrmQuery {
     }
 
     public function whereLike(string $col, string $pattern): void {
-        $cond = $col . " ILIKE '%" . pg_escape($pattern) . "%'";
+        $cond = pg_ident($col) . " ILIKE '%" . pg_escape($pattern) . "%'";
         if ($this->whereClause === "") {
             $this->whereClause = " WHERE " . $cond;
         } else {
@@ -65,7 +65,7 @@ class OrmQuery {
     }
 
     public function orWhereLike(string $col, string $pattern): void {
-        $cond = $col . " ILIKE '%" . pg_escape($pattern) . "%'";
+        $cond = pg_ident($col) . " ILIKE '%" . pg_escape($pattern) . "%'";
         if ($this->whereClause === "") {
             $this->whereClause = " WHERE " . $cond;
         } else {
@@ -74,11 +74,19 @@ class OrmQuery {
     }
 
     public function orderBy(string $col, string $dir): void {
-        $this->orderClause = " ORDER BY " . $col . " " . $dir;
+        $safeDir = (strtoupper(trim($dir)) === "DESC") ? "DESC" : "ASC";
+        $this->orderClause = " ORDER BY " . pg_ident($col) . " " . $safeDir;
     }
 
     public function limit(int $n): void {
         $this->limitVal = $n;
+    }
+
+    public function runSql(string $sql): string {
+        if (env_get("LOG_SQL") === "true") {
+            log_debug("SQL: " . $sql);
+        }
+        return pg_query_json($sql);
     }
 
     public function selectJson(): string {
@@ -86,7 +94,7 @@ class OrmQuery {
         if ($this->limitVal > 0) {
             $sql .= " LIMIT " . $this->limitVal;
         }
-        return pg_query_json($sql);
+        return $this->runSql($sql);
     }
 
     public function insert(array $data): string {
@@ -99,11 +107,11 @@ class OrmQuery {
                 $vals .= ", ";
             }
             $first = false;
-            $cols .= $k;
+            $cols .= pg_ident($k);
             $vals .= "'" . pg_escape($v) . "'";
         }
         $sql = "INSERT INTO " . $this->table . " (" . $cols . ") VALUES (" . $vals . ") RETURNING *";
-        return pg_query_json($sql);
+        return $this->runSql($sql);
     }
 
     public function update(array $data): string {
@@ -114,25 +122,27 @@ class OrmQuery {
                 $sets .= ", ";
             }
             $first = false;
-            $sets .= $k . " = '" . pg_escape($v) . "'";
+            $sets .= pg_ident($k) . " = '" . pg_escape($v) . "'";
         }
         $sql = "UPDATE " . $this->table . " SET " . $sets . $this->whereClause . " RETURNING *";
-        return pg_query_json($sql);
+        return $this->runSql($sql);
     }
 
     public function increment(string $col, int $delta): string {
-        $sql = "UPDATE " . $this->table . " SET " . $col . " = " . $col . " + " . $delta . $this->whereClause;
-        return pg_query_json($sql);
+        $c = pg_ident($col);
+        $sql = "UPDATE " . $this->table . " SET " . $c . " = " . $c . " + " . $delta . $this->whereClause;
+        return $this->runSql($sql);
     }
 
     public function decrement(string $col, int $delta): string {
-        $sql = "UPDATE " . $this->table . " SET " . $col . " = GREATEST(" . $col . " - " . $delta . ", 0)" . $this->whereClause;
-        return pg_query_json($sql);
+        $c = pg_ident($col);
+        $sql = "UPDATE " . $this->table . " SET " . $c . " = GREATEST(" . $c . " - " . $delta . ", 0)" . $this->whereClause;
+        return $this->runSql($sql);
     }
 
     public function delete(): string {
         $sql = "DELETE FROM " . $this->table . $this->whereClause;
-        return pg_query_json($sql);
+        return $this->runSql($sql);
     }
 }
 

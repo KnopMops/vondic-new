@@ -423,9 +423,9 @@ inline void cache_del(const std::string& key) {
 }
 
 // ============================================================================
-// 3. Zero-Dependency PostgreSQL Wire Protocol v3 Driver (Simple Query + Trust/Cleartext)
+// 3. Zero-Dependency PostgreSQL Wire Protocol v3 Pooled Driver (4-slot Pool + Auto-Reconnect)
 // ============================================================================
-struct PgConn {
+struct PgSlot {
     std::mutex mtx;
 #ifdef _WIN32
     SOCKET fd = INVALID_SOCKET;
@@ -436,9 +436,22 @@ struct PgConn {
     std::string last_error;
 };
 
-inline PgConn& pg_global() {
-    static PgConn conn;
-    return conn;
+struct PgPool {
+    static constexpr size_t SIZE = 4;
+    PgSlot slots[SIZE];
+    std::mutex cfg_mtx;
+    std::string host;
+    int64_t port = 5432;
+    std::string user;
+    std::string password;
+    std::string dbname;
+    bool configured = false;
+    size_t rr = 0;
+};
+
+inline PgPool& pg_pool() {
+    static PgPool pool;
+    return pool;
 }
 
 inline void pg_put_u32(std::vector<uint8_t>& buf, uint32_t v) {
@@ -452,7 +465,22 @@ inline uint32_t pg_get_u32(const uint8_t* p) {
     return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | uint32_t(p[3]);
 }
 
-inline bool pg_recv_exact(PgConn& c, uint8_t* buf, size_t len) {
+inline void pg_close_slot(PgSlot& c) {
+#ifdef _WIN32
+    if (c.fd != INVALID_SOCKET) {
+        closesocket(c.fd);
+        c.fd = INVALID_SOCKET;
+    }
+#else
+    if (c.fd >= 0) {
+        close(c.fd);
+        c.fd = -1;
+    }
+#endif
+    c.connected = false;
+}
+
+inline bool pg_recv_exact(PgSlot& c, uint8_t* buf, size_t len) {
     size_t got = 0;
     while (got < len) {
         int n = recv(c.fd, reinterpret_cast<char*>(buf + got), static_cast<int>(len - got), 0);
@@ -462,9 +490,8 @@ inline bool pg_recv_exact(PgConn& c, uint8_t* buf, size_t len) {
     return true;
 }
 
-inline bool pg_connect(const std::string& host, int64_t port, const std::string& user, const std::string& password, const std::string& dbname) {
-    auto& c = pg_global();
-    std::lock_guard<std::mutex> lock(c.mtx);
+inline bool pg_connect_slot(PgSlot& c, const std::string& host, int64_t port, const std::string& user, const std::string& password, const std::string& dbname) {
+    pg_close_slot(c);
 #ifdef _WIN32
     WSADATA wsa;
     WSAStartup(MAKEWORD(2, 2), &wsa);
@@ -479,12 +506,14 @@ inline bool pg_connect(const std::string& host, int64_t port, const std::string&
     hints.ai_socktype = SOCK_STREAM;
     std::string port_str = std::to_string(port);
     if (getaddrinfo(host.c_str(), port_str.c_str(), &hints, &res) != 0 || !res) {
+        pg_close_slot(c);
         c.last_error = "resolve host failed";
         return false;
     }
     int conn_rc = connect(c.fd, res->ai_addr, static_cast<int>(res->ai_addrlen));
     freeaddrinfo(res);
     if (conn_rc < 0) {
+        pg_close_slot(c);
         c.last_error = "connect failed";
         return false;
     }
@@ -507,16 +536,15 @@ inline bool pg_connect(const std::string& host, int64_t port, const std::string&
 
     while (true) {
         uint8_t hdr[5];
-        if (!pg_recv_exact(c, hdr, 5)) return false;
+        if (!pg_recv_exact(c, hdr, 5)) { pg_close_slot(c); return false; }
         char type = static_cast<char>(hdr[0]);
         uint32_t len = pg_get_u32(hdr + 1) - 4;
         std::vector<uint8_t> payload(len);
-        if (len > 0 && !pg_recv_exact(c, payload.data(), len)) return false;
+        if (len > 0 && !pg_recv_exact(c, payload.data(), len)) { pg_close_slot(c); return false; }
 
         if (type == 'R' && len >= 4) {
             uint32_t auth = pg_get_u32(payload.data());
             if (auth == 3) {
-                // CleartextPassword
                 std::vector<uint8_t> pw;
                 pw.push_back('p');
                 pg_put_u32(pw, static_cast<uint32_t>(password.size() + 5));
@@ -529,85 +557,149 @@ inline bool pg_connect(const std::string& host, int64_t port, const std::string&
             return true;
         } else if (type == 'E') {
             c.last_error = std::string(payload.begin(), payload.end());
+            pg_close_slot(c);
             return false;
         }
     }
 }
 
+inline bool pg_connect(const std::string& host, int64_t port, const std::string& user, const std::string& password, const std::string& dbname) {
+    auto& pool = pg_pool();
+    {
+        std::lock_guard<std::mutex> lk(pool.cfg_mtx);
+        pool.host = host;
+        pool.port = port;
+        pool.user = user;
+        pool.password = password;
+        pool.dbname = dbname;
+    }
+    int ok_count = 0;
+    for (size_t i = 0; i < PgPool::SIZE; ++i) {
+        std::lock_guard<std::mutex> lock(pool.slots[i].mtx);
+        if (pg_connect_slot(pool.slots[i], host, port, user, password, dbname)) {
+            ok_count++;
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lk(pool.cfg_mtx);
+        pool.configured = ok_count > 0;
+    }
+    return ok_count > 0;
+}
+
+// Hardened SQL string literal escaper (strips NUL bytes, doubles quotes)
 inline std::string pg_escape(const std::string& s) {
     std::string out;
     out.reserve(s.size() + 4);
     for (char ch : s) {
+        if (ch == '\0') continue;
         if (ch == '\'') out += "''";
         else out += ch;
     }
     return out;
 }
 
-// Executes SQL and returns JSON array of row objects: [{"col":"val",...}, ...]
-inline std::string pg_query_json(const std::string& sql) {
-    auto& c = pg_global();
-    std::lock_guard<std::mutex> lock(c.mtx);
-    if (!c.connected) return "[]";
-
-    std::vector<uint8_t> pkt;
-    pkt.push_back('Q');
-    pg_put_u32(pkt, static_cast<uint32_t>(sql.size() + 5));
-    pkt.insert(pkt.end(), sql.begin(), sql.end());
-    pkt.push_back(0);
-    send(c.fd, reinterpret_cast<const char*>(pkt.data()), static_cast<int>(pkt.size()), 0);
-
-    std::vector<std::string> cols;
-    std::string json_rows = "[";
-    bool first_row = true;
-
-    while (true) {
-        uint8_t hdr[5];
-        if (!pg_recv_exact(c, hdr, 5)) break;
-        char type = static_cast<char>(hdr[0]);
-        uint32_t len = pg_get_u32(hdr + 1) - 4;
-        std::vector<uint8_t> payload(len);
-        if (len > 0 && !pg_recv_exact(c, payload.data(), len)) break;
-
-        if (type == 'T' && len >= 2) {
-            cols.clear();
-            uint16_t ncols = (uint16_t(payload[0]) << 8) | payload[1];
-            size_t pos = 2;
-            for (uint16_t i = 0; i < ncols && pos < len; ++i) {
-                std::string name;
-                while (pos < len && payload[pos] != 0) name.push_back(static_cast<char>(payload[pos++]));
-                pos += 19;  // null + 18 bytes field metadata
-                cols.push_back(name);
-            }
-        } else if (type == 'D' && len >= 2) {
-            uint16_t ncols = (uint16_t(payload[0]) << 8) | payload[1];
-            size_t pos = 2;
-            if (!first_row) json_rows += ",";
-            first_row = false;
-            json_rows += "{";
-            for (uint16_t i = 0; i < ncols && pos + 4 <= len; ++i) {
-                if (i > 0) json_rows += ",";
-                int32_t flen = static_cast<int32_t>(pg_get_u32(payload.data() + pos));
-                pos += 4;
-                std::string val;
-                if (flen >= 0 && pos + static_cast<size_t>(flen) <= len) {
-                    val.assign(reinterpret_cast<const char*>(payload.data() + pos), static_cast<size_t>(flen));
-                    pos += static_cast<size_t>(flen);
-                }
-                std::string cname = i < cols.size() ? cols[i] : ("col" + std::to_string(i));
-                json_rows += "\"";
-                pg_append_json_escaped(json_rows, cname);
-                json_rows += "\":\"";
-                pg_append_json_escaped(json_rows, val);
-                json_rows += "\"";
-            }
-            json_rows += "}";
-        } else if (type == 'Z') {
-            break;
+// Strict SQL identifier sanitizer (tables, columns, SELECT list) - blocks SQL injection in identifiers
+inline std::string pg_ident(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    for (char ch : s) {
+        if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+            (ch >= '0' && ch <= '9') || ch == '_' || ch == ',' || ch == ' ' || ch == '*' || ch == '.') {
+            out.push_back(ch);
         }
     }
-    json_rows += "]";
-    return json_rows;
+    return out;
+}
+
+// Executes SQL on a pooled connection (auto-reconnects on dropped socket)
+inline std::string pg_query_json(const std::string& sql) {
+    auto& pool = pg_pool();
+    size_t idx = 0;
+    std::string host, user, password, dbname;
+    int64_t port = 5432;
+    {
+        std::lock_guard<std::mutex> lk(pool.cfg_mtx);
+        if (!pool.configured) return "[]";
+        idx = pool.rr++ % PgPool::SIZE;
+        host = pool.host; port = pool.port; user = pool.user; password = pool.password; dbname = pool.dbname;
+    }
+
+    auto& c = pool.slots[idx];
+    std::lock_guard<std::mutex> lock(c.mtx);
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        if (!c.connected) {
+            if (!pg_connect_slot(c, host, port, user, password, dbname)) return "[]";
+        }
+        std::vector<uint8_t> pkt;
+        pkt.push_back('Q');
+        pg_put_u32(pkt, static_cast<uint32_t>(sql.size() + 5));
+        pkt.insert(pkt.end(), sql.begin(), sql.end());
+        pkt.push_back(0);
+        int sent = send(c.fd, reinterpret_cast<const char*>(pkt.data()), static_cast<int>(pkt.size()), 0);
+        if (sent <= 0) {
+            pg_close_slot(c);
+            continue;
+        }
+
+        std::vector<std::string> cols;
+        std::string json_rows = "[";
+        bool first_row = true;
+        bool io_ok = true;
+
+        while (true) {
+            uint8_t hdr[5];
+            if (!pg_recv_exact(c, hdr, 5)) { io_ok = false; break; }
+            char type = static_cast<char>(hdr[0]);
+            uint32_t len = pg_get_u32(hdr + 1) - 4;
+            std::vector<uint8_t> payload(len);
+            if (len > 0 && !pg_recv_exact(c, payload.data(), len)) { io_ok = false; break; }
+
+            if (type == 'T' && len >= 2) {
+                cols.clear();
+                uint16_t ncols = (uint16_t(payload[0]) << 8) | payload[1];
+                size_t pos = 2;
+                for (uint16_t i = 0; i < ncols && pos < len; ++i) {
+                    std::string name;
+                    while (pos < len && payload[pos] != 0) name.push_back(static_cast<char>(payload[pos++]));
+                    pos += 19;
+                    cols.push_back(name);
+                }
+            } else if (type == 'D' && len >= 2) {
+                uint16_t ncols = (uint16_t(payload[0]) << 8) | payload[1];
+                size_t pos = 2;
+                if (!first_row) json_rows += ",";
+                first_row = false;
+                json_rows += "{";
+                for (uint16_t i = 0; i < ncols && pos + 4 <= len; ++i) {
+                    if (i > 0) json_rows += ",";
+                    int32_t flen = static_cast<int32_t>(pg_get_u32(payload.data() + pos));
+                    pos += 4;
+                    std::string val;
+                    if (flen >= 0 && pos + static_cast<size_t>(flen) <= len) {
+                        val.assign(reinterpret_cast<const char*>(payload.data() + pos), static_cast<size_t>(flen));
+                        pos += static_cast<size_t>(flen);
+                    }
+                    std::string cname = i < cols.size() ? cols[i] : ("col" + std::to_string(i));
+                    json_rows += "\"";
+                    pg_append_json_escaped(json_rows, cname);
+                    json_rows += "\":\"";
+                    pg_append_json_escaped(json_rows, val);
+                    json_rows += "\"";
+                }
+                json_rows += "}";
+            } else if (type == 'Z') {
+                break;
+            }
+        }
+        if (!io_ok) {
+            pg_close_slot(c);
+            continue;
+        }
+        json_rows += "]";
+        return json_rows;
+    }
+    return "[]";
 }
 
 }  // namespace vphp
