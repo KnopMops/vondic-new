@@ -1,0 +1,43 @@
+<?php
+
+class VondicBot {
+    public string $token;
+    public string $apiUrl;
+
+    public function __construct(string $token, string $apiUrl) {
+        $this->token = $token;
+        $this->apiUrl = $apiUrl;
+    }
+
+    public function getMe(): string {
+        return http_get($this->apiUrl . "/bot/getMe?token=" . $this->token);
+    }
+
+    public function getUpdates(int $offset): string {
+        return http_get($this->apiUrl . "/bot/getUpdates?token=" . $this->token . "&offset=" . $offset);
+    }
+
+    public function sendMessage(string $chatId, string $text): string {
+        $body = json_encode([
+            "token" => $this->token,
+            "chat_id" => $chatId,
+            "text" => $text
+        ]);
+        return http_post_json($this->apiUrl . "/bot/sendMessage", $body);
+    }
+
+    public function sendWithInlineButtons(string $chatId, string $text, string $inlineJson): string {
+        $full = $text . "\n[bot_ui:{\"inline\":" . $inlineJson . "}]";
+        return $this->sendMessage($chatId, $full);
+    }
+
+    public function sendWithKeyboard(string $chatId, string $text, string $keyboardJson): string {
+        $full = $text . "\n[bot_ui:{\"keyboard\":" . $keyboardJson . "}]";
+        return $this->sendMessage($chatId, $full);
+    }
+
+    public function openModal(string $chatId, string $text, string $modalJson): string {
+        $full = $text . "\n[bot_ui:{\"modal\":" . $modalJson . "}]";
+        return $this->sendMessage($chatId, $full);
+    }
+}

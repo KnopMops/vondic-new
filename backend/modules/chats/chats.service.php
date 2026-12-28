@@ -122,6 +122,29 @@ function chats_service_send_message(string $token, string $chatId, string $text)
     $m = new MessageModel($mid, $chatId, $me, $text, $ts);
     $json = $m->toJson();
     ws_broadcast("{\"event\":\"message.new\",\"data\":" . $json . "}");
+
+    // Dispatch to @BotFather or any user-created bot in this DM chat
+    if (str_contains($chatId, "BotFather") && $me !== "BotFather") {
+        bots_handle_botfather($chatId, $me, $text);
+    } elseif (str_starts_with($chatId, "dm_")) {
+        $cq = orm_table("chats");
+        $cq->where("id", $chatId);
+        $cq->limit(1);
+        $chatRow = pg_first_row($cq->selectJson());
+        $members = $chatRow["members"];
+        $peer = str_replace("," . $me . ",", ",", $members);
+        $peer = str_replace(",", "", $peer);
+        if ($peer !== "" && $peer !== $me) {
+            $bq = orm_table("bots");
+            $bq->where("username", $peer);
+            $bq->limit(1);
+            $botRow = pg_first_row($bq->selectJson());
+            if ($botRow["id"] !== "") {
+                bots_enqueue_update($peer, "message", $chatId, $me, $text);
+            }
+        }
+    }
+
     return $json;
 }
 

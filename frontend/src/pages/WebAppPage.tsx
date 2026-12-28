@@ -38,6 +38,8 @@ import {
   Gauge,
   Maximize2,
   Minimize2,
+  Bot as BotIcon,
+  ExternalLink,
 } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
 import { VondicLogo } from '../components/VondicLogo';
@@ -97,6 +99,46 @@ interface FriendItem {
 interface SearchResults {
   users: { id: string; username: string; display_name: string; bio: string }[];
   channels: { slug: string; title: string; subscribers: string }[];
+}
+
+interface BotInlineBtn {
+  text: string;
+  callback_data?: string;
+  url?: string;
+  style?: 'primary' | 'secondary' | 'success' | 'danger';
+}
+
+interface BotModalDef {
+  id: string;
+  title: string;
+  submit_text?: string;
+  fields: { name: string; label: string; placeholder?: string }[];
+}
+
+interface BotUiPayload {
+  inline?: BotInlineBtn[][];
+  keyboard?: string[][];
+  modal?: BotModalDef;
+}
+
+function parseBotMessage(raw: string): { text: string; ui: BotUiPayload | null } {
+  const marker = '[bot_ui:';
+  const idx = raw.indexOf(marker);
+  if (idx === -1 || !raw.endsWith(']')) {
+    return { text: raw, ui: null };
+  }
+  const text = raw.slice(0, idx).trimEnd();
+  const jsonPart = raw.slice(idx + marker.length, -1);
+  try {
+    return { text, ui: JSON.parse(jsonPart) as BotUiPayload };
+  } catch {
+    return { text: raw, ui: null };
+  }
+}
+
+function isBotUsername(name: string): boolean {
+  const l = name.toLowerCase();
+  return l === 'botfather' || l.endsWith('_bot') || l.endsWith('bot');
 }
 
 function fmtTime(ts: string | number): string {
@@ -243,6 +285,13 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   const [inputText, setInputText] = useState('');
   const [replyTo, setReplyTo] = useState<MessageItem | null>(null);
   const [editingMsg, setEditingMsg] = useState<MessageItem | null>(null);
+  const [botKeyboard, setBotKeyboard] = useState<string[][] | null>(null);
+  const [activeBotModal, setActiveBotModal] = useState<{
+    botUsername: string;
+    chatId: string;
+    modal: BotModalDef;
+  } | null>(null);
+  const [botModalValues, setBotModalValues] = useState<Record<string, string>>({});
 
   const [createModal, setCreateModal] = useState<'chat' | 'channel' | 'call' | 'friend' | null>(null);
   const [modalValue, setModalValue] = useState('');
@@ -380,6 +429,16 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             setMessages((prev) =>
               prev.some((m) => m.id === parsed.data.id) ? prev : [...prev, parsed.data]
             );
+            const { ui } = parseBotMessage(parsed.data.text || '');
+            if (ui?.keyboard) setBotKeyboard(ui.keyboard);
+            if (ui?.modal && parsed.data.author !== active.username) {
+              setBotModalValues({});
+              setActiveBotModal({
+                botUsername: parsed.data.author,
+                chatId: parsed.data.chat_id,
+                modal: ui.modal,
+              });
+            }
           }
         }
         if (parsed.event === 'message.edited' && parsed.data) {
@@ -431,9 +490,22 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   useEffect(() => {
     if (!selectedChat) return;
     setMessages([]);
+    setBotKeyboard(null);
     fetch(`${API_BASE}/api/chats/messages?chat_id=${encodeURIComponent(selectedChat.id)}`)
       .then((r) => r.json())
-      .then((d) => Array.isArray(d) && setMessages(d))
+      .then((d) => {
+        if (Array.isArray(d)) {
+          setMessages(d);
+          // Restore latest reply keyboard if present
+          for (let i = d.length - 1; i >= 0; i--) {
+            const { ui } = parseBotMessage(d[i].text || '');
+            if (ui?.keyboard) {
+              setBotKeyboard(ui.keyboard);
+              break;
+            }
+          }
+        }
+      })
       .catch(() => {});
   }, [selectedChat?.id]);
 
@@ -986,6 +1058,42 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     });
   }
 
+  async function handleBotCallback(botUsername: string, data: string) {
+    if (!active || !selectedChat) return;
+    await fetch(`${API_BASE}/api/bots/callback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        token: active.token,
+        bot_username: botUsername,
+        chat_id: selectedChat.id,
+        data,
+      }),
+    });
+  }
+
+  async function handleBotModalSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!active || !activeBotModal) return;
+    const payload = JSON.stringify({
+      _modal_id: activeBotModal.modal.id,
+      ...botModalValues,
+    });
+    await fetch(`${API_BASE}/api/bots/modal_submit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        token: active.token,
+        bot_username: activeBotModal.botUsername,
+        chat_id: activeBotModal.chatId,
+        payload,
+      }),
+    });
+    toast.success('Форма отправлена боту');
+    setActiveBotModal(null);
+    setBotModalValues({});
+  }
+
   async function handleDeleteMessage(msgId: string) {
     if (!active) return;
     await fetch(`${API_BASE}/api/chats/messages`, {
@@ -1367,6 +1475,25 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-sm font-semibold">Избранное</div>
                       <div className={`truncate text-xs ${muted}`}>Личные заметки и медиа</div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleOpenDirectChat('BotFather')}
+                    className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left ${bgItem}`}
+                  >
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#0077FF] to-[#06B6D4] text-white">
+                      <BotIcon className="h-5 w-5" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-sm font-semibold">BotFather</span>
+                        <span className="rounded bg-[#0077FF]/20 px-1.5 py-0.5 text-[9px] font-bold text-[#3390EC]">
+                          BOT
+                        </span>
+                      </div>
+                      <div className={`truncate text-xs ${muted}`}>Создание и управление ботами</div>
                     </div>
                   </button>
 
@@ -1800,8 +1927,84 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                               : 'bg-white border border-[#DCE1E6] rounded-bl-md'
                         }`}
                       >
-                        {!mine && <div className="mb-0.5 text-[11px] font-semibold text-[#3390EC]">@{m.author}</div>}
-                        {renderMessageContent(m.text)}
+                        {!mine && (
+                          <div className="mb-0.5 flex items-center gap-1.5 text-[11px] font-semibold text-[#3390EC]">
+                            <span>@{m.author}</span>
+                            {isBotUsername(m.author) && (
+                              <span className="rounded bg-[#0077FF]/20 px-1 py-0.2 text-[9px] font-bold text-[#4F9EFF]">
+                                BOT
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        {(() => {
+                          const { text: cleanText, ui } = parseBotMessage(m.text);
+                          return (
+                            <>
+                              {cleanText && renderMessageContent(cleanText)}
+                              {ui?.inline && (
+                                <div className="mt-2.5 space-y-1.5">
+                                  {ui.inline.map((row, rIdx) => (
+                                    <div key={rIdx} className="flex flex-wrap gap-1.5">
+                                      {row.map((btn, bIdx) => {
+                                        const cls =
+                                          btn.style === 'danger'
+                                            ? 'bg-red-500 text-white hover:bg-red-600'
+                                            : btn.style === 'success'
+                                              ? 'bg-[#4BB34B] text-white hover:bg-[#52C452]'
+                                              : btn.style === 'secondary'
+                                                ? 'bg-white/10 text-white hover:bg-white/20'
+                                                : 'bg-[#0077FF] text-white hover:bg-[#1985FF]';
+                                        if (btn.url) {
+                                          return (
+                                            <a
+                                              key={bIdx}
+                                              href={btn.url}
+                                              target="_blank"
+                                              rel="noreferrer"
+                                              className={`btn-tactile inline-flex flex-1 items-center justify-center gap-1 rounded-xl px-3 py-1.5 text-xs font-medium ${cls}`}
+                                            >
+                                              <span>{btn.text}</span>
+                                              <ExternalLink className="h-3 w-3" />
+                                            </a>
+                                          );
+                                        }
+                                        return (
+                                          <button
+                                            key={bIdx}
+                                            type="button"
+                                            onClick={() =>
+                                              btn.callback_data && handleBotCallback(m.author, btn.callback_data)
+                                            }
+                                            className={`btn-tactile flex-1 rounded-xl px-3 py-1.5 text-xs font-medium ${cls}`}
+                                          >
+                                            {btn.text}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                              {ui?.modal && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setBotModalValues({});
+                                    setActiveBotModal({
+                                      botUsername: m.author,
+                                      chatId: m.chat_id,
+                                      modal: ui.modal!,
+                                    });
+                                  }}
+                                  className="btn-tactile mt-2 w-full rounded-xl bg-[#0077FF]/20 px-3 py-1.5 text-xs font-semibold text-[#4F9EFF] hover:bg-[#0077FF]/30"
+                                >
+                                  Открыть форму: {ui.modal.title}
+                                </button>
+                              )}
+                            </>
+                          );
+                        })()}
                         {m.reactions && (
                           <div className="mt-1.5 flex flex-wrap gap-1">
                             {m.reactions.split(' ').filter(Boolean).map((em, idx) => (
@@ -1959,6 +2162,32 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 </button>
               )}
             </form>
+
+            {/* Bot Reply Keyboard (Telegram-style bottom quick-reply panel) */}
+            {botKeyboard && botKeyboard.length > 0 && (
+              <div className={`shrink-0 border-t p-2.5 space-y-1.5 ${bgSurface}`}>
+                <div className="flex items-center justify-between px-1">
+                  <span className={`text-[10px] font-medium ${muted}`}>Клавиатура бота</span>
+                  <button type="button" onClick={() => setBotKeyboard(null)} className={`text-[10px] ${muted} hover:text-white`}>
+                    Скрыть
+                  </button>
+                </div>
+                {botKeyboard.map((row, rIdx) => (
+                  <div key={rIdx} className="flex gap-1.5">
+                    {row.map((label, bIdx) => (
+                      <button
+                        key={bIdx}
+                        type="button"
+                        onClick={() => sendChatText(label)}
+                        className={`btn-tactile flex-1 rounded-xl border border-white/[0.08] py-2 text-xs font-medium ${bgInput}`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            )}
           </>
         ) : !callExpanded && section === 'channels' && selectedChannel ? (
           <>
@@ -2056,6 +2285,68 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Dynamic Bot Modal Dialog triggered from chat */}
+      {activeBotModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          onClick={() => setActiveBotModal(null)}
+        >
+          <form
+            onSubmit={handleBotModalSubmit}
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-md rounded-2xl border p-6 shadow-2xl ${bgSurface}`}
+          >
+            <div className="mb-4 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <BotIcon className="h-5 w-5 text-[#0077FF]" />
+                <div>
+                  <h3 className="text-base font-bold">{activeBotModal.modal.title}</h3>
+                  <p className={`text-[11px] ${muted}`}>@{activeBotModal.botUsername}</p>
+                </div>
+              </div>
+              <button type="button" onClick={() => setActiveBotModal(null)} className={muted}>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              {activeBotModal.modal.fields.map((field) => (
+                <div key={field.name}>
+                  <label className={`mb-1 block text-xs font-medium ${muted}`}>{field.label}</label>
+                  <input
+                    type="text"
+                    required
+                    value={botModalValues[field.name] || ''}
+                    onChange={(e) =>
+                      setBotModalValues((prev) => ({ ...prev, [field.name]: e.target.value }))
+                    }
+                    placeholder={field.placeholder || ''}
+                    className={`w-full rounded-xl px-3.5 py-2.5 text-sm focus:outline-none ${bgInput}`}
+                  />
+                </div>
+              ))}
+            </div>
+
+            <div className="mt-5 flex gap-2">
+              <button
+                type="button"
+                onClick={() => setActiveBotModal(null)}
+                className={`btn-tactile flex-1 rounded-xl py-2.5 text-xs font-medium ${bgInput}`}
+              >
+                Отмена
+              </button>
+              <button
+                type="submit"
+                style={{ backgroundColor: accentColor }}
+                className="btn-tactile flex-1 rounded-xl py-2.5 text-xs font-semibold text-white"
+              >
+                {activeBotModal.modal.submit_text || 'Отправить'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

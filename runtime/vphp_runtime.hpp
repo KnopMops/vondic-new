@@ -226,6 +226,44 @@ inline std::string gen_code_6() {
     return std::to_string(100000 + v);
 }
 
+inline void sleep_ms(int64_t ms) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+}
+
+inline int64_t to_int(const std::string& s) {
+    if (s.empty()) return 0;
+    try { return std::stoll(s); } catch (...) { return 0; }
+}
+
+// Native HTTP client helpers (used by VPHP Bot SDK and webhooks)
+inline std::string http_get(const std::string& url) {
+    std::string out_file = "vphp_http_" + std::to_string(now_ms()) + ".tmp";
+    std::string cmd = "curl -s \"" + url + "\" -o \"" + out_file + "\"";
+    std::system(cmd.c_str());
+    std::ifstream in(out_file, std::ios::binary);
+    std::string res((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    in.close();
+    std::remove(out_file.c_str());
+    return res;
+}
+
+inline std::string http_post_json(const std::string& url, const std::string& json_body) {
+    std::string req_file = "vphp_req_" + std::to_string(now_ms()) + ".json";
+    std::string res_file = "vphp_res_" + std::to_string(now_ms()) + ".tmp";
+    {
+        std::ofstream f(req_file, std::ios::binary);
+        f << json_body;
+    }
+    std::string cmd = "curl -s -X POST -H \"Content-Type: application/json\" --data-binary @\"" + req_file + "\" \"" + url + "\" -o \"" + res_file + "\"";
+    std::system(cmd.c_str());
+    std::ifstream in(res_file, std::ios::binary);
+    std::string res((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    in.close();
+    std::remove(req_file.c_str());
+    std::remove(res_file.c_str());
+    return res;
+}
+
 // Thread-safe in-memory KV & list store for native PHP backends
 inline std::mutex& kv_mutex() {
     static std::mutex m;

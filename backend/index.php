@@ -22,6 +22,7 @@ require_once "modules/chats/chats.controller.php";
 require_once "modules/channels/channels.controller.php";
 require_once "modules/calls/calls.controller.php";
 require_once "modules/keys/keys.controller.php";
+require_once "modules/bots/bots.controller.php";
 require_once "modules/search/search.controller.php";
 
 function handle(string $method, string $path, string $body): string {
@@ -170,6 +171,23 @@ function handle(string $method, string $path, string $body): string {
     // Global Search Module
     if (route_is($req, "GET", "/api/search")) {
         return search_controller_global($req);
+    }
+
+    // Bot API & User Bot Interactions
+    if (route_is($req, "GET", "/bot/getMe")) {
+        return bots_controller_get_me($req);
+    }
+    if (route_is($req, "GET", "/bot/getUpdates")) {
+        return bots_controller_get_updates($req);
+    }
+    if (route_is($req, "POST", "/bot/sendMessage")) {
+        return bots_controller_send_message($req);
+    }
+    if (route_is($req, "POST", "/api/bots/callback")) {
+        return bots_controller_callback($req);
+    }
+    if (route_is($req, "POST", "/api/bots/modal_submit")) {
+        return bots_controller_modal_submit($req);
     }
 
     // Live Online Presence

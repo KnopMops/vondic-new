@@ -22,5 +22,8 @@ function db_migrate(): void {
     pg_sql("CREATE TABLE IF NOT EXISTS call_rooms (id TEXT PRIMARY KEY, title TEXT NOT NULL, codec TEXT NOT NULL DEFAULT 'opus-48khz-hd', host TEXT NOT NULL, participants INT NOT NULL DEFAULT 1, created_at BIGINT NOT NULL)");
     pg_sql("CREATE TABLE IF NOT EXISTS device_prekeys (username TEXT PRIMARY KEY, identity_key TEXT NOT NULL, signed_prekey TEXT NOT NULL, updated_at BIGINT NOT NULL)");
     pg_sql("CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id TEXT NOT NULL, username TEXT NOT NULL, device TEXT NOT NULL DEFAULT 'Vondic Web', created_at BIGINT NOT NULL)");
+    pg_sql("CREATE TABLE IF NOT EXISTS bots (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, display_name TEXT NOT NULL, owner TEXT NOT NULL, token TEXT UNIQUE NOT NULL, webhook_url TEXT NOT NULL DEFAULT '', created_at BIGINT NOT NULL)");
+    pg_sql("CREATE TABLE IF NOT EXISTS bot_updates (update_id BIGINT PRIMARY KEY, bot_username TEXT NOT NULL, kind TEXT NOT NULL, chat_id TEXT NOT NULL, from_user TEXT NOT NULL, payload TEXT NOT NULL, ts BIGINT NOT NULL)");
+    pg_sql("INSERT INTO users (id, username, display_name, password_hash, bio, setup_complete, created_at) VALUES ('sys_botfather', 'BotFather', 'BotFather', 'system_locked', 'Официальный бот для создания и управления ботами Vondic', TRUE, 1) ON CONFLICT (username) DO NOTHING");
     echo "[vondic] Миграции PostgreSQL применены\n";
 }
