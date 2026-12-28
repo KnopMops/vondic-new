@@ -193,6 +193,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
 
   const [selectedChannel, setSelectedChannel] = useState<ChannelItem | null>(null);
   const [activeCall, setActiveCall] = useState<CallItem | null>(null);
+  const [incomingCall, setIncomingCall] = useState<{ room: CallItem; from: string } | null>(null);
 
   // Media upload & voice recording state
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -346,6 +347,13 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             prev.some((c) => c.id === parsed.data.id) ? prev : [parsed.data, ...prev]
           );
         }
+        if (parsed.event === 'call.invite' && parsed.room && parsed.from !== active.username) {
+          const targetMembers: string = parsed.members || '';
+          if (!targetMembers || targetMembers.includes(`,${active.username},`)) {
+            setIncomingCall({ room: parsed.room, from: parsed.from });
+            toast.info(`Входящий звонок от @${parsed.from}`);
+          }
+        }
         if (parsed.event?.startsWith('webrtc.') && rtcRef.current) {
           rtcRef.current.handleSignal(parsed);
         }
@@ -477,8 +485,22 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     setIceState('отключён');
   }
 
-  async function handleJoinCall(room: CallItem) {
+  // Ensure <video> refs reliably attach streams once rendered
+  useEffect(() => {
+    if (!camOff && localVideoRef.current && localStreamRef.current) {
+      localVideoRef.current.srcObject = localStreamRef.current;
+    }
+  }, [camOff, activeCall]);
+
+  useEffect(() => {
+    if (screenSharing && screenVideoRef.current && screenStreamRef.current) {
+      screenVideoRef.current.srcObject = screenStreamRef.current;
+    }
+  }, [screenSharing, activeCall]);
+
+  async function handleJoinCall(room: CallItem, opts?: { withVideo?: boolean; withScreen?: boolean }) {
     if (!active) return;
+    setIncomingCall(null);
     await fetch(`${API_BASE}/api/calls/join`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -500,19 +522,71 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     );
     rtcRef.current = rtc;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: true,
+        video: Boolean(opts?.withVideo),
+      });
       localStreamRef.current = stream;
       rtc.addStream(stream);
       setMicMuted(false);
+      setCamOff(!opts?.withVideo);
     } catch {
-      toast.info('Микрофон недоступен — подключено в режиме слушателя');
+      toast.info('Микрофон/камера недоступны — подключено в режиме слушателя');
       setMicMuted(true);
+      setCamOff(true);
+    }
+    if (opts?.withScreen) {
+      try {
+        const s = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+        screenStreamRef.current = s;
+        setScreenSharing(true);
+        const vt = s.getVideoTracks()[0];
+        if (vt) {
+          vt.onended = () => setScreenSharing(false);
+          await rtc.replaceOrAddTrack(vt, s);
+        }
+      } catch {
+        // cancelled
+      }
     }
     rtc.sendJoin();
   }
 
+  async function handleStartChatCall(opts?: { withVideo?: boolean; withScreen?: boolean }) {
+    if (!active || !selectedChat) return;
+    const roomTitle = getChatDisplayTitle(selectedChat, active.username);
+    const room: CallItem = {
+      id: `call_${selectedChat.id}`,
+      title: roomTitle,
+      codec: 'opus-48khz-hd',
+      participants: '1',
+    };
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(
+        JSON.stringify({
+          event: 'call.invite',
+          from: active.username,
+          members: selectedChat.members || '',
+          room,
+        })
+      );
+    }
+    await handleJoinCall(room, opts);
+  }
+
   async function handleToggleMic() {
-    if (!localStreamRef.current) return;
+    if (!localStreamRef.current) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        localStreamRef.current = stream;
+        rtcRef.current?.addStream(stream);
+        setMicMuted(false);
+        return;
+      } catch {
+        toast.error('Нет доступа к микрофону');
+        return;
+      }
+    }
     const nextMuted = !micMuted;
     localStreamRef.current.getAudioTracks().forEach((t) => (t.enabled = !nextMuted));
     setMicMuted(nextMuted);
@@ -521,18 +595,29 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   async function handleToggleCam() {
     if (camOff) {
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: !micMuted, video: true });
-        localStreamRef.current?.getTracks().forEach((t) => t.stop());
-        localStreamRef.current = stream;
+        const camStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        const vTrack = camStream.getVideoTracks()[0];
+        if (!localStreamRef.current) {
+          localStreamRef.current = camStream;
+        } else {
+          localStreamRef.current.getVideoTracks().forEach((t) => {
+            t.stop();
+            localStreamRef.current?.removeTrack(t);
+          });
+          if (vTrack) localStreamRef.current.addTrack(vTrack);
+        }
+        if (vTrack && rtcRef.current && localStreamRef.current) {
+          await rtcRef.current.replaceOrAddTrack(vTrack, localStreamRef.current);
+        }
         setCamOff(false);
-        setTimeout(() => {
-          if (localVideoRef.current) localVideoRef.current.srcObject = stream;
-        }, 50);
       } catch {
-        toast.error('Нет доступа к камере');
+        toast.error('Нет доступа к веб-камере (проверьте HTTPS / разрешения)');
       }
     } else {
-      localStreamRef.current?.getVideoTracks().forEach((t) => t.stop());
+      localStreamRef.current?.getVideoTracks().forEach((t) => {
+        t.stop();
+        localStreamRef.current?.removeTrack(t);
+      });
       setCamOff(true);
     }
   }
@@ -544,14 +629,21 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       setScreenSharing(false);
       return;
     }
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      toast.error('Демонстрация экрана не поддерживается в этом браузере');
+      return;
+    }
     try {
       const s = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
       screenStreamRef.current = s;
       setScreenSharing(true);
-      s.getVideoTracks()[0].onended = () => setScreenSharing(false);
-      setTimeout(() => {
-        if (screenVideoRef.current) screenVideoRef.current.srcObject = s;
-      }, 50);
+      const vt = s.getVideoTracks()[0];
+      if (vt) {
+        vt.onended = () => setScreenSharing(false);
+        if (rtcRef.current) {
+          await rtcRef.current.replaceOrAddTrack(vt, s);
+        }
+      }
     } catch {
       // cancelled
     }
@@ -1243,6 +1335,30 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
 
       {/* 3. Main Content Area (strict min-h-0 flex-1 so chat never overflows screen!) */}
       <main className={`${hasDetailOpen ? 'flex' : 'hidden md:flex'} min-h-0 min-w-0 flex-1 flex-col`}>
+        {incomingCall && !activeCall && (
+          <div className="flex shrink-0 items-center justify-between border-b border-[#4BB34B]/30 bg-[#4BB34B]/15 px-4 py-2.5 text-xs">
+            <div className="flex items-center gap-2 font-medium text-white">
+              <Phone className="h-4 w-4 animate-pulse text-[#4BB34B]" />
+              <span>Входящий звонок от @{incomingCall.from} ({incomingCall.room.title})</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => handleJoinCall(incomingCall.room)}
+                className="btn-tactile rounded-lg bg-[#4BB34B] px-3 py-1.5 font-semibold text-white hover:bg-[#52C452]"
+              >
+                Принять
+              </button>
+              <button
+                type="button"
+                onClick={() => setIncomingCall(null)}
+                className="btn-tactile rounded-lg bg-red-500/80 px-3 py-1.5 font-medium text-white hover:bg-red-500"
+              >
+                Отклонить
+              </button>
+            </div>
+          </div>
+        )}
         {activeCall ? (
           <div className="flex min-h-0 flex-1 flex-col justify-between p-6">
             <div className="flex items-center justify-between">
@@ -1341,6 +1457,34 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                   </div>
                 </div>
               </div>
+              {!selectedChat.id.startsWith('saved_') && (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    title="Голосовой звонок"
+                    onClick={() => handleStartChatCall({ withVideo: false })}
+                    className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-xl ${muted} ${bgItem} hover:text-[#4BB34B]`}
+                  >
+                    <Phone className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    title="Видеозвонок (веб-камера)"
+                    onClick={() => handleStartChatCall({ withVideo: true })}
+                    className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-xl ${muted} ${bgItem} hover:text-[#0077FF]`}
+                  >
+                    <Video className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    title="Демонстрация экрана"
+                    onClick={() => handleStartChatCall({ withScreen: true })}
+                    className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-xl ${muted} ${bgItem} hover:text-[#0077FF]`}
+                  >
+                    <ScreenShare className="h-4 w-4" />
+                  </button>
+                </div>
+              )}
             </header>
 
             <div className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6 space-y-2.5">

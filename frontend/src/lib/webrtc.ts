@@ -52,9 +52,22 @@ export class VondicRtcSession {
   }
 
   addStream(stream: MediaStream) {
+    const existingTracks = this.pc.getSenders().map((s) => s.track);
     stream.getTracks().forEach((track) => {
-      this.pc.addTrack(track, stream);
+      if (!existingTracks.includes(track)) {
+        this.pc.addTrack(track, stream);
+      }
     });
+  }
+
+  async replaceOrAddTrack(track: MediaStreamTrack, stream: MediaStream) {
+    const sender = this.pc.getSenders().find((s) => s.track && s.track.kind === track.kind);
+    if (sender) {
+      await sender.replaceTrack(track);
+    } else {
+      this.pc.addTrack(track, stream);
+      await this.createOffer();
+    }
   }
 
   async createOffer() {
