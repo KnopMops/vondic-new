@@ -4,6 +4,7 @@
 #include <cctype>
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iomanip>
@@ -556,18 +557,17 @@ inline void http_serve(int64_t port, HttpHandler handler) {
         inet_ntop(AF_INET, &client_addr.sin_addr, ip_buf, sizeof(ip_buf));
         std::string client_ip(ip_buf);
 
-        std::thread([client_fd, client_ip, handler]() {
+        std::thread([client_fd, client_ip, port, handler]() {
             std::string cors_origin = env_get("CORS_ORIGIN");
             if (cors_origin.empty()) cors_origin = "*";
-            std::string sec_headers =
-                "Access-Control-Allow-Origin: " + cors_origin + "\r\n"
-                "Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS\r\n"
-                "Access-Control-Allow-Headers: Content-Type, Authorization\r\n"
-                "X-Content-Type-Options: nosniff\r\n"
-                "X-Frame-Options: DENY\r\n"
-                "Referrer-Policy: no-referrer\r\n"
-                "X-XSS-Protection: 1; mode=block\r\n"
-                "Content-Security-Policy: default-src 'self'\r\n";
+                std::string sec_headers =
+                    "Access-Control-Allow-Origin: " + cors_origin + "\r\n"
+                    "Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS\r\n"
+                    "Access-Control-Allow-Headers: Content-Type, Authorization, X-Filename\r\n"
+                    "X-Content-Type-Options: nosniff\r\n"
+                    "X-Frame-Options: DENY\r\n"
+                    "Referrer-Policy: no-referrer\r\n"
+                    "X-XSS-Protection: 1; mode=block\r\n";
 
             if (!rate_limit_allow(client_ip, 120)) {
                 std::string body = R"({"error":"rate_limited","message":"Слишком много запросов, попробуйте позже"})";
@@ -580,15 +580,23 @@ inline void http_serve(int64_t port, HttpHandler handler) {
                 send(client_fd, resp.data(), static_cast<int>(resp.size()), 0);
             } else {
                 char buf[16384];
-                int n = recv(client_fd, buf, sizeof(buf) - 1, 0);
+                int n = recv(client_fd, buf, sizeof(buf), 0);
                 if (n > 0) {
-                    std::string raw(buf, n);
-                    // Handle Expect: 100-continue (used by PowerShell / curl)
+                    std::string raw(buf, static_cast<size_t>(n));
                     if (raw.find("100-continue") != std::string::npos || raw.find("100-Continue") != std::string::npos) {
                         const char* cont = "HTTP/1.1 100 Continue\r\n\r\n";
                         send(client_fd, cont, static_cast<int>(std::strlen(cont)), 0);
                     }
-                    // Parse Content-Length and read remaining body if split across TCP packets
+                    // Parse first line quickly to know if this is a media upload (up to 10 MB)
+                    std::istringstream first_iss(raw);
+                    std::string method, path;
+                    first_iss >> method >> path;
+
+                    constexpr size_t MAX_MEDIA_BYTES = 10 * 1024 * 1024;  // 10 MB upload limit
+                    constexpr size_t MAX_API_BYTES = 64 * 1024;           // 64 KB JSON limit
+                    bool is_upload = (method == "POST" && str_starts_with(path, "/api/media/upload"));
+                    size_t max_allowed = is_upload ? MAX_MEDIA_BYTES : MAX_API_BYTES;
+
                     size_t content_len = 0;
                     auto cl_pos = raw.find("Content-Length:");
                     if (cl_pos == std::string::npos) cl_pos = raw.find("content-length:");
@@ -598,33 +606,109 @@ inline void http_serve(int64_t port, HttpHandler handler) {
                             try { content_len = std::stoul(trim(raw.substr(cl_pos + 15, nl - (cl_pos + 15)))); } catch (...) {}
                         }
                     }
-                    auto sep = raw.find("\r\n\r\n");
-                    while (sep != std::string::npos && (raw.size() - (sep + 4)) < content_len && raw.size() < 65536) {
-                        int more = recv(client_fd, buf, sizeof(buf) - 1, 0);
-                        if (more <= 0) break;
-                        raw.append(buf, more);
+
+                    if (content_len > max_allowed) {
+                        std::string err = R"json({"error":"file_too_large","message":"Превышен максимальный размер загрузки (максимум 10 МБ)"})json";
+                        std::string resp =
+                            "HTTP/1.1 413 Payload Too Large\r\n"
+                            "Content-Type: application/json; charset=utf-8\r\n" +
+                            sec_headers +
+                            "Connection: close\r\n"
+                            "Content-Length: " + std::to_string(err.size()) + "\r\n\r\n" + err;
+                        send(client_fd, resp.data(), static_cast<int>(resp.size()), 0);
+                    } else {
+                        auto sep = raw.find("\r\n\r\n");
+                        while (sep == std::string::npos && raw.size() < 16384) {
+                            int more = recv(client_fd, buf, sizeof(buf), 0);
+                            if (more <= 0) break;
+                            raw.append(buf, static_cast<size_t>(more));
+                            sep = raw.find("\r\n\r\n");
+                        }
+                        if (sep != std::string::npos && content_len > 0) {
+                            raw.reserve(sep + 4 + content_len);
+                            while ((raw.size() - (sep + 4)) < content_len && raw.size() < sep + 4 + max_allowed) {
+                                int more = recv(client_fd, buf, sizeof(buf), 0);
+                                if (more <= 0) break;
+                                raw.append(buf, static_cast<size_t>(more));
+                            }
+                        }
+
+                        std::string body = (sep != std::string::npos) ? raw.substr(sep + 4) : "";
+
+                        if (method == "OPTIONS") {
+                            std::string resp = "HTTP/1.1 204 No Content\r\n" + sec_headers + "Connection: close\r\n\r\n";
+                            send(client_fd, resp.data(), static_cast<int>(resp.size()), 0);
+                        } else if (is_upload) {
+                            std::string ext = strtolower(query_get(path, "ext"));
+                            std::string kind = "file";
+                            if (ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "webp" || ext == "gif") kind = "image";
+                            else if (ext == "mp4" || ext == "webm" || ext == "mov") kind = "video";
+                            else if (ext == "ogg" || ext == "mp3" || ext == "wav" || ext == "m4a" || ext == "audio_webm") {
+                                kind = "audio";
+                                if (ext == "audio_webm") ext = "webm";
+                            }
+                            if (kind == "file" || body.empty()) {
+                                std::string err = R"({"error":"invalid_media","message":"Неподдерживаемый формат файла или пустой файл"})";
+                                std::string resp = "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json; charset=utf-8\r\n" + sec_headers + "Connection: close\r\nContent-Length: " + std::to_string(err.size()) + "\r\n\r\n" + err;
+                                send(client_fd, resp.data(), static_cast<int>(resp.size()), 0);
+                            } else {
+                                std::filesystem::create_directories("media");
+                                std::string fname = gen_id("m") + "." + ext;
+                                std::ofstream out("media/" + fname, std::ios::binary);
+                                out.write(body.data(), static_cast<std::streamsize>(body.size()));
+                                out.close();
+                                std::string ok = "{\"url\":\"http://127.0.0.1:" + std::to_string(port) + "/media/" + fname + "\",\"type\":\"" + kind + "\",\"size\":" + std::to_string(body.size()) + "}";
+                                std::string resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\n" + sec_headers + "Connection: close\r\nContent-Length: " + std::to_string(ok.size()) + "\r\n\r\n" + ok;
+                                send(client_fd, resp.data(), static_cast<int>(resp.size()), 0);
+                            }
+                        } else if (method == "GET" && str_starts_with(path, "/media/")) {
+                            std::string fname = path_clean(str_after(path, "/media/"));
+                            bool safe = !fname.empty() && fname.find("..") == std::string::npos &&
+                                        fname.find('/') == std::string::npos && fname.find('\\') == std::string::npos;
+                            std::ifstream in(safe ? ("media/" + fname) : "", std::ios::binary);
+                            if (!safe || !in) {
+                                std::string nf = R"({"error":"not_found","message":"Файл не найден"})";
+                                std::string resp = "HTTP/1.1 404 Not Found\r\nContent-Type: application/json; charset=utf-8\r\n" + sec_headers + "Connection: close\r\nContent-Length: " + std::to_string(nf.size()) + "\r\n\r\n" + nf;
+                                send(client_fd, resp.data(), static_cast<int>(resp.size()), 0);
+                            } else {
+                                std::string fdata((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                                std::string mime = "application/octet-stream";
+                                auto dot = fname.rfind('.');
+                                if (dot != std::string::npos) {
+                                    std::string e = strtolower(fname.substr(dot + 1));
+                                    if (e == "png") mime = "image/png";
+                                    else if (e == "jpg" || e == "jpeg") mime = "image/jpeg";
+                                    else if (e == "webp") mime = "image/webp";
+                                    else if (e == "gif") mime = "image/gif";
+                                    else if (e == "mp4") mime = "video/mp4";
+                                    else if (e == "webm") mime = "video/webm";
+                                    else if (e == "ogg") mime = "audio/ogg";
+                                    else if (e == "mp3") mime = "audio/mpeg";
+                                    else if (e == "wav") mime = "audio/wav";
+                                }
+                                std::string resp = "HTTP/1.1 200 OK\r\nContent-Type: " + mime + "\r\n" + sec_headers + "Cache-Control: public, max-age=31536000\r\nConnection: close\r\nContent-Length: " + std::to_string(fdata.size()) + "\r\n\r\n";
+                                send(client_fd, resp.data(), static_cast<int>(resp.size()), 0);
+                                size_t sent = 0;
+                                while (sent < fdata.size()) {
+                                    int chunk = send(client_fd, fdata.data() + sent, static_cast<int>(std::min<size_t>(16384, fdata.size() - sent)), 0);
+                                    if (chunk <= 0) break;
+                                    sent += static_cast<size_t>(chunk);
+                                }
+                            }
+                        } else {
+                            std::string resp_body = handler(method, path, body);
+                            std::string ctype = (!resp_body.empty() && resp_body[0] == '<')
+                                ? "text/html; charset=utf-8"
+                                : "application/json; charset=utf-8";
+                            std::string resp =
+                                "HTTP/1.1 200 OK\r\n"
+                                "Content-Type: " + ctype + "\r\n" +
+                                sec_headers +
+                                "Connection: close\r\n"
+                                "Content-Length: " + std::to_string(resp_body.size()) + "\r\n\r\n" + resp_body;
+                            send(client_fd, resp.data(), static_cast<int>(resp.size()), 0);
+                        }
                     }
-
-                    std::istringstream iss(raw);
-                    std::string method, path;
-                    iss >> method >> path;
-
-                    std::string body;
-                    if (sep != std::string::npos) {
-                        body = raw.substr(sep + 4);
-                    }
-
-                    std::string resp_body = (method == "OPTIONS") ? "" : handler(method, path, body);
-                    std::string ctype = (!resp_body.empty() && resp_body[0] == '<')
-                        ? "text/html; charset=utf-8"
-                        : "application/json; charset=utf-8";
-                    std::string resp =
-                        "HTTP/1.1 200 OK\r\n"
-                        "Content-Type: " + ctype + "\r\n" +
-                        sec_headers +
-                        "Connection: close\r\n"
-                        "Content-Length: " + std::to_string(resp_body.size()) + "\r\n\r\n" + resp_body;
-                    send(client_fd, resp.data(), static_cast<int>(resp.size()), 0);
                 }
             }
 #ifdef _WIN32

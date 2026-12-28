@@ -61,6 +61,15 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
           if (u.display_name) setDisplayName(u.display_name);
           if (u.bio) setBio(u.bio);
           if (u.avatar_url) setAvatarUrl(u.avatar_url);
+          if (u.email) setEmail(u.email);
+          if (u.theme) {
+            setTheme(u.theme);
+            localStorage.setItem('vondic_theme', u.theme);
+          }
+          if (u.accent_color) {
+            setAccent(u.accent_color);
+            localStorage.setItem('vondic_accent', u.accent_color);
+          }
         }
       })
       .catch(() => {});

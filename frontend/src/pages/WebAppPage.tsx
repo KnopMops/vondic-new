@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, FormEvent } from 'react';
+import { useEffect, useRef, useState, FormEvent, ChangeEvent } from 'react';
 import {
   MessageCircle,
   Megaphone,
@@ -26,6 +26,9 @@ import {
   X,
   LogOut,
   Bell,
+  Paperclip,
+  Square,
+  Loader2,
 } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
 import { VondicLogo } from '../components/VondicLogo';
@@ -40,6 +43,7 @@ import { VondicRtcSession } from '../lib/webrtc';
 
 const API_BASE = 'http://127.0.0.1:8080';
 const WS_URL = 'ws://127.0.0.1:8081/';
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
 
 interface WebAppPageProps {
   onNavigate: (path: string) => void;
@@ -49,6 +53,7 @@ interface ChatItem {
   id: string;
   title: string;
   is_group: string;
+  members?: string;
 }
 
 interface ChannelItem {
@@ -85,10 +90,72 @@ interface SearchResults {
   channels: { slug: string; title: string; subscribers: string }[];
 }
 
-function fmtTime(ts: string): string {
+function fmtTime(ts: string | number): string {
   const n = Number(ts);
   if (!n) return '';
   return new Date(n).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+}
+
+function getDmPeer(chat: ChatItem, myUsername: string): string | null {
+  if (chat.id.startsWith('saved_')) return null;
+  if (chat.is_group === 't' || chat.is_group === 'true') return null;
+  if (chat.members) {
+    const other = chat.members
+      .split(',')
+      .map((s) => s.trim())
+      .find((u) => u && u !== myUsername);
+    if (other) return other;
+  }
+  if (chat.id.startsWith('dm_')) {
+    const parts = chat.id.slice(3).split('_');
+    const other = parts.find((p) => p && p !== myUsername);
+    if (other) return other;
+  }
+  return chat.title;
+}
+
+function getChatDisplayTitle(chat: ChatItem, myUsername: string): string {
+  if (chat.id.startsWith('saved_')) return 'Избранное';
+  const peer = getDmPeer(chat, myUsername);
+  return peer || chat.title;
+}
+
+function renderMessageContent(text: string) {
+  if (text.startsWith('[image:') && text.endsWith(']')) {
+    const url = text.slice(7, -1);
+    return (
+      <a href={url} target="_blank" rel="noreferrer" className="block">
+        <img
+          src={url}
+          alt="Фото"
+          className="max-h-72 max-w-full rounded-xl object-cover"
+        />
+      </a>
+    );
+  }
+  if (text.startsWith('[video:') && text.endsWith(']')) {
+    const url = text.slice(7, -1);
+    return (
+      <video
+        src={url}
+        controls
+        className="max-h-72 max-w-full rounded-xl bg-black"
+      />
+    );
+  }
+  if (text.startsWith('[audio:') && text.endsWith(']')) {
+    const url = text.slice(7, -1);
+    return (
+      <div className="flex items-center gap-2 py-0.5">
+        <audio src={url} controls className="h-9 max-w-[240px]" />
+      </div>
+    );
+  }
+  return (
+    <div className="whitespace-pre-wrap [overflow-wrap:anywhere] leading-relaxed">
+      {text}
+    </div>
+  );
 }
 
 export function WebAppPage({ onNavigate }: WebAppPageProps) {
@@ -96,7 +163,11 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   const accounts = getAccounts();
   const active = getActiveAccount();
 
-  const [dark, setDark] = useState(() => localStorage.getItem('vondic_theme') !== 'light');
+  const [themeMode, setThemeMode] = useState(() => localStorage.getItem('vondic_theme') || 'dark');
+  const accentColor = localStorage.getItem('vondic_accent') || '#0077FF';
+  const fontSizePx = Number(localStorage.getItem('vondic_font_size') || '14');
+  const dark = themeMode !== 'light';
+
   const [section, setSection] = useState<'chats' | 'channels' | 'calls' | 'friends'>('chats');
   const [folder, setFolder] = useState<'all' | 'direct' | 'groups'>('all');
   const [searchQ, setSearchQ] = useState('');
@@ -108,12 +179,27 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   const [calls, setCalls] = useState<CallItem[]>([]);
   const [friends, setFriends] = useState<FriendItem[]>([]);
   const [onlineUsers, setOnlineUsers] = useState<string[]>([]);
+  const [lastSeenMap, setLastSeenMap] = useState<Record<string, number>>({});
 
   const [selectedChat, setSelectedChat] = useState<ChatItem | null>(null);
+  const selectedChatRef = useRef<ChatItem | null>(null);
+  useEffect(() => {
+    selectedChatRef.current = selectedChat;
+  }, [selectedChat]);
+
   const [selectedChannel, setSelectedChannel] = useState<ChannelItem | null>(null);
   const [activeCall, setActiveCall] = useState<CallItem | null>(null);
 
-  // Real WebRTC media state
+  // Media upload & voice recording state
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [recordSec, setRecordSec] = useState(0);
+  const mediaRecRef = useRef<MediaRecorder | null>(null);
+  const recChunksRef = useRef<Blob[]>([]);
+  const recTimerRef = useRef<number | null>(null);
+
+  // WebRTC call state
   const [micMuted, setMicMuted] = useState(false);
   const [camOff, setCamOff] = useState(true);
   const [screenSharing, setScreenSharing] = useState(false);
@@ -135,12 +221,12 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
   function toggleTheme() {
-    const next = !dark;
-    setDark(next);
-    localStorage.setItem('vondic_theme', next ? 'dark' : 'light');
+    const next = dark ? 'light' : 'dark';
+    setThemeMode(next);
+    localStorage.setItem('vondic_theme', next);
   }
 
-  // Load initial lists from PostgreSQL
+  // Load initial data + presence
   useEffect(() => {
     if (!active) return;
     fetch(`${API_BASE}/api/chats?token=${encodeURIComponent(active.token)}`)
@@ -165,11 +251,14 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
 
     fetch(`${API_BASE}/api/presence`)
       .then((r) => r.json())
-      .then((d) => Array.isArray(d) && setOnlineUsers(d))
+      .then((d) => {
+        if (d && Array.isArray(d.online)) setOnlineUsers(d.online);
+        if (d && d.last_seen) setLastSeenMap(d.last_seen);
+      })
       .catch(() => {});
   }, [active?.token]);
 
-  // Live Global Search against PostgreSQL (/api/search?q=...)
+  // Global search
   useEffect(() => {
     const q = searchQ.trim();
     if (q.length < 2) {
@@ -189,7 +278,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     return () => clearTimeout(timer);
   }, [searchQ]);
 
-  // Real-time WebSocket (messages + calls + friends + presence + WebRTC signaling)
+  // Real-time WebSocket (strictly filters messages by active chat_id!)
   useEffect(() => {
     if (!active) return;
     const ws = new WebSocket(`${WS_URL}?user=${encodeURIComponent(active.username)}`);
@@ -205,6 +294,9 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 : [...prev, parsed.username]
               : prev.filter((u) => u !== parsed.username)
           );
+          if (!parsed.online && parsed.last_seen) {
+            setLastSeenMap((prev) => ({ ...prev, [parsed.username]: parsed.last_seen }));
+          }
         }
         if (parsed.event === 'chat.new' && parsed.data) {
           const members: string = parsed.data.members || '';
@@ -221,9 +313,11 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             .catch(() => {});
         }
         if (parsed.event === 'message.new' && parsed.data) {
-          setMessages((prev) =>
-            prev.some((m) => m.id === parsed.data.id) ? prev : [...prev, parsed.data]
-          );
+          if (selectedChatRef.current && parsed.data.chat_id === selectedChatRef.current.id) {
+            setMessages((prev) =>
+              prev.some((m) => m.id === parsed.data.id) ? prev : [...prev, parsed.data]
+            );
+          }
         }
         if (parsed.event === 'call.created' && parsed.data) {
           setCalls((prev) =>
@@ -246,6 +340,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
 
   useEffect(() => {
     if (!selectedChat) return;
+    setMessages([]);
     fetch(`${API_BASE}/api/chats/messages?chat_id=${encodeURIComponent(selectedChat.id)}`)
       .then((r) => r.json())
       .then((d) => Array.isArray(d) && setMessages(d))
@@ -254,11 +349,98 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
 
   useEffect(() => {
     if (!selectedChannel) return;
+    setChannelPosts([]);
     fetch(`${API_BASE}/api/channels/posts?slug=${encodeURIComponent(selectedChannel.slug)}`)
       .then((r) => r.json())
       .then((d) => Array.isArray(d) && setChannelPosts(d))
       .catch(() => {});
   }, [selectedChannel?.slug]);
+
+  async function sendChatText(text: string) {
+    if (!active || !selectedChat || !text.trim()) return;
+    const res = await fetch(`${API_BASE}/api/chats/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: active.token, chat_id: selectedChat.id, text }),
+    });
+    const data = await res.json();
+    if (data.id) {
+      setMessages((prev) => (prev.some((m) => m.id === data.id) ? prev : [...prev, data]));
+    }
+  }
+
+  async function uploadMediaBlob(blob: Blob, ext: string) {
+    if (blob.size > MAX_UPLOAD_BYTES) {
+      toast.error('Файл слишком большой (максимум 10 МБ)');
+      return;
+    }
+    setUploading(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/media/upload?ext=${encodeURIComponent(ext)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: blob,
+      });
+      const data = await res.json();
+      if (data.error) {
+        toast.error(data.message || 'Ошибка загрузки файла');
+        return;
+      }
+      if (data.url && data.type) {
+        await sendChatText(`[${data.type}:${data.url}]`);
+      }
+    } catch {
+      toast.error('Не удалось загрузить файл на сервер');
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function handleFileSelected(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const ext = file.name.split('.').pop()?.toLowerCase() || '';
+    if (!['png', 'jpg', 'jpeg', 'gif', 'webp', 'mp4', 'webm', 'mov'].includes(ext)) {
+      toast.error('Поддерживаются только фото (PNG/JPG/WEBP/GIF) и видео (MP4/WEBM)');
+      return;
+    }
+    await uploadMediaBlob(file, ext);
+  }
+
+  async function handleToggleVoiceRecord() {
+    if (recording) {
+      mediaRecRef.current?.stop();
+      setRecording(false);
+      if (recTimerRef.current) {
+        window.clearInterval(recTimerRef.current);
+        recTimerRef.current = null;
+      }
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const rec = new MediaRecorder(stream);
+      recChunksRef.current = [];
+      rec.ondataavailable = (ev) => {
+        if (ev.data.size > 0) recChunksRef.current.push(ev.data);
+      };
+      rec.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(recChunksRef.current, { type: 'audio/webm' });
+        if (blob.size > 200) {
+          await uploadMediaBlob(blob, 'audio_webm');
+        }
+      };
+      mediaRecRef.current = rec;
+      rec.start();
+      setRecordSec(0);
+      setRecording(true);
+      recTimerRef.current = window.setInterval(() => setRecordSec((s) => s + 1), 1000);
+    } catch {
+      toast.error('Нет доступа к микрофону для записи голосового');
+    }
+  }
 
   function stopAllMedia() {
     rtcRef.current?.close();
@@ -295,27 +477,15 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       await rtc.createOffer();
       setMicMuted(false);
     } catch {
-      toast.info('Микрофон недоступен — подключено в режиме слушателя (STUN)');
+      toast.info('Микрофон недоступен — подключено в режиме слушателя');
       setMicMuted(true);
     }
   }
 
   async function handleToggleMic() {
-    if (!localStreamRef.current) {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: !camOff });
-        localStreamRef.current = stream;
-        setMicMuted(false);
-        return;
-      } catch {
-        toast.error('Нет доступа к микрофону');
-        return;
-      }
-    }
+    if (!localStreamRef.current) return;
     const nextMuted = !micMuted;
-    localStreamRef.current.getAudioTracks().forEach((t) => {
-      t.enabled = !nextMuted;
-    });
+    localStreamRef.current.getAudioTracks().forEach((t) => (t.enabled = !nextMuted));
     setMicMuted(nextMuted);
   }
 
@@ -326,9 +496,9 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
         localStreamRef.current?.getTracks().forEach((t) => t.stop());
         localStreamRef.current = stream;
         setCamOff(false);
-        if (localVideoRef.current) {
-          localVideoRef.current.srcObject = stream;
-        }
+        setTimeout(() => {
+          if (localVideoRef.current) localVideoRef.current.srcObject = stream;
+        }, 50);
       } catch {
         toast.error('Нет доступа к камере');
       }
@@ -354,7 +524,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
         if (screenVideoRef.current) screenVideoRef.current.srcObject = s;
       }, 50);
     } catch {
-      // user cancelled screen picker
+      // cancelled
     }
   }
 
@@ -378,15 +548,10 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       body: JSON.stringify({ token: active.token, slug }),
     });
     setChannels((prev) =>
-      prev.map((c) =>
-        c.slug === slug ? { ...c, subscribers: String(Number(c.subscribers || 0) + 1) } : c
-      )
+      prev.map((c) => (c.slug === slug ? { ...c, subscribers: String(Number(c.subscribers || 0) + 1) } : c))
     );
     if (selectedChannel?.slug === slug) {
-      setSelectedChannel({
-        ...selectedChannel,
-        subscribers: String(Number(selectedChannel.subscribers || 0) + 1),
-      });
+      setSelectedChannel({ ...selectedChannel, subscribers: String(Number(selectedChannel.subscribers || 0) + 1) });
     }
     toast.success('Вы подписались на канал');
   }
@@ -400,6 +565,24 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     removeAccount(username);
     setAccountMenuOpen(false);
     setTick((t) => t + 1);
+  }
+
+  async function handleOpenDirectChat(peerUsername: string) {
+    if (!active) return;
+    const res = await fetch(`${API_BASE}/api/chats/direct`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: active.token, peer_username: peerUsername }),
+    });
+    const chat = await res.json();
+    if (chat.error) {
+      toast.error(chat.message || 'Не удалось открыть чат');
+      return;
+    }
+    setChats((prev) => (prev.some((c) => c.id === chat.id) ? prev : [chat, ...prev]));
+    setSection('chats');
+    setSelectedChat(chat);
+    setSearchQ('');
   }
 
   async function handleModalSubmit(e: FormEvent) {
@@ -453,34 +636,12 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       if (data.error) {
         toast.error(data.message || 'Ошибка');
       } else {
-        toast.success(`Заявка отправлена @${val}`);
-        setFriends((prev) => [
-          { id: data.id, user_name: active.username, friend_name: val, status: 'pending' },
-          ...prev,
-        ]);
+        toast.success(`Заявка отправлена @${val.replace('@', '')}`);
       }
     }
 
     setModalValue('');
     setCreateModal(null);
-  }
-
-  async function handleOpenDirectChat(peerUsername: string) {
-    if (!active) return;
-    const res = await fetch(`${API_BASE}/api/chats/direct`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token: active.token, peer_username: peerUsername }),
-    });
-    const chat = await res.json();
-    if (chat.error) {
-      toast.error(chat.message || 'Не удалось открыть чат');
-      return;
-    }
-    setChats((prev) => (prev.some((c) => c.id === chat.id) ? prev : [chat, ...prev]));
-    setSection('chats');
-    setSelectedChat(chat);
-    setSearchQ('');
   }
 
   async function handleAcceptFriend(requestId: string) {
@@ -491,7 +652,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       body: JSON.stringify({ token: active.token, request_id: requestId }),
     });
     setFriends((prev) => prev.map((f) => (f.id === requestId ? { ...f, status: 'accepted' } : f)));
-    toast.success('Заявка в друзья принята');
+    toast.success('Заявка принята');
   }
 
   async function handleSend(e: FormEvent) {
@@ -501,15 +662,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     setInputText('');
 
     if (section === 'chats' && selectedChat) {
-      const res = await fetch(`${API_BASE}/api/chats/messages`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: active.token, chat_id: selectedChat.id, text }),
-      });
-      const data = await res.json();
-      if (data.id) {
-        setMessages((prev) => (prev.some((m) => m.id === data.id) ? prev : [...prev, data]));
-      }
+      await sendChatText(text);
     } else if (section === 'channels' && selectedChannel) {
       const res = await fetch(`${API_BASE}/api/channels/posts`, {
         method: 'POST',
@@ -517,9 +670,8 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
         body: JSON.stringify({ token: active.token, slug: selectedChannel.slug, text }),
       });
       const data = await res.json();
-      if (data.id) {
-        setChannelPosts((prev) => [data, ...prev]);
-      }
+      if (data.error) toast.error(data.message);
+      else if (data.id) setChannelPosts((prev) => [data, ...prev]);
     }
   }
 
@@ -549,27 +701,59 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     );
   }
 
-  const bgMain = dark ? 'bg-[#0E1117] text-[#E1E3E6]' : 'bg-[#E6EBEE] text-[#000000]';
-  const bgSurface = dark ? 'bg-[#17191E] border-[#262932]' : 'bg-[#FFFFFF] border-[#DCE1E6]';
-  const bgItem = dark ? 'hover:bg-[#22252D]' : 'hover:bg-[#F2F4F7]';
-  const bgInput = dark ? 'bg-[#22252D] text-white placeholder-[#7C8594]' : 'bg-[#F2F4F7] text-black placeholder-[#6B7685]';
+  const bgMain =
+    themeMode === 'midnight'
+      ? 'bg-[#090B14] text-[#E8ECF5]'
+      : dark
+        ? 'bg-[#0E1117] text-[#E1E3E6]'
+        : 'bg-[#E6EBEE] text-[#000000]';
+  const bgSurface =
+    themeMode === 'midnight'
+      ? 'bg-[#111524] border-[#1E243B]'
+      : dark
+        ? 'bg-[#17191E] border-[#262932]'
+        : 'bg-[#FFFFFF] border-[#DCE1E6]';
+  const bgItem = dark ? 'hover:bg-white/[0.06]' : 'hover:bg-[#F2F4F7]';
+  const bgInput = dark ? 'bg-white/[0.06] text-white placeholder-[#7C8594]' : 'bg-[#F2F4F7] text-black placeholder-[#6B7685]';
   const muted = dark ? 'text-[#7C8594]' : 'text-[#6B7685]';
 
   const hasDetailOpen = Boolean(selectedChat || selectedChannel || activeCall);
 
   const filteredChats = chats.filter((c) => {
-    if (!c.title.toLowerCase().includes(searchQ.toLowerCase())) return false;
+    const title = getChatDisplayTitle(c, active.username);
+    if (!title.toLowerCase().includes(searchQ.toLowerCase())) return false;
     if (folder === 'groups') return c.is_group === 't' || c.is_group === 'true';
     if (folder === 'direct') return c.is_group === 'f' || c.is_group === 'false';
     return true;
   });
 
+  // Compute live status subtitle for selected chat header
+  let chatStatusText = 'Групповой чат';
+  let chatStatusOnline = false;
+  if (selectedChat) {
+    if (selectedChat.id.startsWith('saved_')) {
+      chatStatusText = 'Личные заметки';
+    } else {
+      const peer = getDmPeer(selectedChat, active.username);
+      if (peer) {
+        if (onlineUsers.includes(peer)) {
+          chatStatusText = 'Онлайн';
+          chatStatusOnline = true;
+        } else if (lastSeenMap[peer]) {
+          chatStatusText = `Был(а) в сети в ${fmtTime(lastSeenMap[peer])}`;
+        } else {
+          chatStatusText = 'Не в сети';
+        }
+      }
+    }
+  }
+
   return (
-    <div className={`flex h-screen overflow-hidden ${bgMain}`}>
+    <div className={`flex h-screen w-screen overflow-hidden ${bgMain}`}>
       <Toaster theme={dark ? 'dark' : 'light'} position="bottom-right" />
 
       {/* 1. Desktop Slim Rail */}
-      <aside className={`relative hidden w-16 flex-col items-center justify-between border-r py-3 md:flex ${bgSurface}`}>
+      <aside className={`relative hidden w-16 shrink-0 flex-col items-center justify-between border-r py-3 md:flex ${bgSurface}`}>
         <div className="flex flex-col items-center gap-3">
           <VondicLogo size={34} />
           <nav className="mt-3 flex flex-col gap-1.5">
@@ -586,8 +770,9 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 type="button"
                 title={label}
                 onClick={() => setSection(key)}
+                style={section === key ? { backgroundColor: accentColor } : undefined}
                 className={`btn-tactile flex h-11 w-11 items-center justify-center rounded-xl ${
-                  section === key ? 'bg-[#0077FF] text-white' : `${muted} ${bgItem}`
+                  section === key ? 'text-white shadow-md' : `${muted} ${bgItem}`
                 }`}
               >
                 <Icon className="h-5 w-5" />
@@ -617,13 +802,13 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             type="button"
             onClick={() => setAccountMenuOpen((v) => !v)}
             title={`@${active.username}`}
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-[#0077FF] text-xs font-bold text-white"
+            style={{ backgroundColor: accentColor }}
+            className="flex h-9 w-9 items-center justify-center rounded-full text-xs font-bold text-white"
           >
             {active.username[0]?.toUpperCase()}
           </button>
         </div>
 
-        {/* In-App Multi-Account Switcher (up to 5) */}
         {accountMenuOpen && (
           <div className={`absolute bottom-3 left-16 z-50 w-60 rounded-2xl border p-2.5 shadow-2xl ${bgSurface}`}>
             <div className={`px-2 py-1 text-[11px] font-medium ${muted}`}>
@@ -636,6 +821,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                   onClick={() => {
                     switchAccount(acc.username);
                     setAccountMenuOpen(false);
+                    setSelectedChat(null);
                     setTick((t) => t + 1);
                   }}
                   className="flex flex-1 items-center gap-2 text-left text-xs font-medium"
@@ -674,7 +860,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       </aside>
 
       {/* 2. Sidebar List */}
-      <section className={`${hasDetailOpen ? 'hidden md:flex' : 'flex'} w-full flex-col border-r md:w-80 ${bgSurface}`}>
+      <section className={`${hasDetailOpen ? 'hidden md:flex' : 'flex'} w-full shrink-0 flex-col border-r md:w-80 ${bgSurface}`}>
         <div className="flex items-center justify-between px-4 py-3">
           <h2 className="text-base font-bold">
             {section === 'chats' && 'Чаты'}
@@ -684,6 +870,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
           </h2>
           <button
             type="button"
+            style={{ backgroundColor: accentColor }}
             onClick={() =>
               setCreateModal(
                 section === 'chats'
@@ -695,13 +882,12 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                       : 'friend'
               )
             }
-            className="btn-tactile flex h-8 w-8 items-center justify-center rounded-full bg-[#0077FF] text-white hover:bg-[#1985FF]"
+            className="btn-tactile flex h-8 w-8 items-center justify-center rounded-full text-white"
           >
             {section === 'friends' ? <UserPlus className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
           </button>
         </div>
 
-        {/* Live Search */}
         <div className="px-3 pb-2.5">
           <div className={`flex items-center gap-2 rounded-full px-3.5 py-2 ${bgInput}`}>
             <Search className={`h-4 w-4 ${muted}`} />
@@ -720,9 +906,8 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
           </div>
         </div>
 
-        {/* Global Search Results from PostgreSQL */}
         {searchResults ? (
-          <div className="flex-1 overflow-y-auto px-2 pb-4 space-y-2">
+          <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4 space-y-2">
             <div className={`px-2 text-[11px] font-semibold ${muted}`}>
               Пользователи ({searchResults.users.length})
             </div>
@@ -732,22 +917,31 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                   <div className="text-xs font-semibold">{u.display_name || u.username}</div>
                   <div className={`text-[11px] ${muted}`}>@{u.username}</div>
                 </div>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const res = await fetch(`${API_BASE}/api/friends/request`, {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ token: active.token, friend_username: u.username }),
-                    });
-                    const d = await res.json();
-                    if (d.error) toast.error(d.message);
-                    else toast.success(`Заявка отправлена @${u.username}`);
-                  }}
-                  className="rounded-lg bg-[#0077FF]/15 px-2.5 py-1 text-[11px] font-medium text-[#0077FF]"
-                >
-                  + Друг
-                </button>
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleOpenDirectChat(u.username)}
+                    className="rounded-lg bg-[#0077FF]/15 px-2 py-1 text-[11px] font-medium text-[#0077FF]"
+                  >
+                    Чат
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await fetch(`${API_BASE}/api/friends/request`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ token: active.token, friend_username: u.username }),
+                      });
+                      const d = await res.json();
+                      if (d.error) toast.error(d.message);
+                      else toast.success(`Заявка отправлена @${u.username}`);
+                    }}
+                    className="rounded-lg bg-[#4BB34B]/15 px-2 py-1 text-[11px] font-medium text-[#4BB34B]"
+                  >
+                    + Друг
+                  </button>
+                </div>
               </div>
             ))}
 
@@ -788,8 +982,9 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                     key={k}
                     type="button"
                     onClick={() => setFolder(k)}
+                    style={folder === k ? { backgroundColor: accentColor } : undefined}
                     className={`rounded-full px-3 py-1 text-xs font-medium ${
-                      folder === k ? 'bg-[#0077FF] text-white' : `${muted} ${bgItem}`
+                      folder === k ? 'text-white' : `${muted} ${bgItem}`
                     }`}
                   >
                     {label}
@@ -798,7 +993,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               </div>
             )}
 
-            <div className="flex-1 overflow-y-auto px-2 pb-20 md:pb-3 space-y-0.5">
+            <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-20 md:pb-3 space-y-0.5">
               {section === 'chats' && (
                 <>
                   <button
@@ -810,35 +1005,56 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                       selectedChat?.id === `saved_${active.username}` ? 'bg-[#0077FF]/15' : bgItem
                     }`}
                   >
-                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#0077FF] text-white">
+                    <div
+                      style={{ backgroundColor: accentColor }}
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white"
+                    >
                       <Bookmark className="h-5 w-5" />
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-sm font-semibold">Избранное</div>
-                      <div className={`truncate text-xs ${muted}`}>Зашифрованные заметки</div>
+                      <div className={`truncate text-xs ${muted}`}>Личные заметки и медиа</div>
                     </div>
                   </button>
 
-                  {filteredChats.map((c) => (
-                    <button
-                      key={c.id}
-                      type="button"
-                      onClick={() => setSelectedChat(c)}
-                      className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left ${
-                        selectedChat?.id === c.id ? 'bg-[#0077FF]/15' : bgItem
-                      }`}
-                    >
-                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#0077FF]/20 text-sm font-bold text-[#0077FF]">
-                        {c.title[0]?.toUpperCase()}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-sm font-semibold">{c.title}</div>
-                        <div className={`truncate text-xs ${muted}`}>
-                          {c.is_group === 't' || c.is_group === 'true' ? 'Групповой чат' : 'Личный чат'}
+                  {filteredChats.map((c) => {
+                    const displayTitle = getChatDisplayTitle(c, active.username);
+                    const peer = getDmPeer(c, active.username);
+                    const isOnline = peer ? onlineUsers.includes(peer) : false;
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => setSelectedChat(c)}
+                        className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left ${
+                          selectedChat?.id === c.id ? 'bg-[#0077FF]/15' : bgItem
+                        }`}
+                      >
+                        <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#0077FF] to-[#7C3AED] text-sm font-bold text-white">
+                          {displayTitle[0]?.toUpperCase()}
+                          {peer && (
+                            <span
+                              className={`absolute right-0 bottom-0 h-3 w-3 rounded-full border-2 border-[#17191E] ${
+                                isOnline ? 'bg-[#4BB34B]' : 'bg-[#6B7685]'
+                              }`}
+                            />
+                          )}
                         </div>
-                      </div>
-                    </button>
-                  ))}
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-sm font-semibold">{displayTitle}</div>
+                          <div className={`truncate text-xs ${isOnline ? 'text-[#4BB34B]' : muted}`}>
+                            {peer
+                              ? isOnline
+                                ? 'Онлайн'
+                                : lastSeenMap[peer]
+                                  ? `был(а) в ${fmtTime(lastSeenMap[peer])}`
+                                  : 'Не в сети'
+                              : 'Групповой чат'}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
                 </>
               )}
 
@@ -852,7 +1068,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                       selectedChannel?.slug === ch.slug ? 'bg-[#0077FF]/15' : bgItem
                     }`}
                   >
-                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#0077FF]/20 text-[#0077FF]">
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#06B6D4] to-[#0077FF] text-white">
                       <Hash className="h-5 w-5" />
                     </div>
                     <div className="min-w-0 flex-1">
@@ -897,7 +1113,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                   return (
                     <div key={f.id} className={`flex items-center justify-between rounded-xl px-3 py-2.5 ${bgItem}`}>
                       <div className="flex items-center gap-3">
-                        <div className="relative flex h-10 w-10 items-center justify-center rounded-full bg-[#0077FF]/20 text-xs font-bold text-[#0077FF]">
+                        <div className="relative flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-[#0077FF] to-[#EC4899] text-xs font-bold text-white">
                           {other[0]?.toUpperCase()}
                           <span
                             className={`absolute right-0 bottom-0 h-2.5 w-2.5 rounded-full border-2 border-[#17191E] ${
@@ -910,8 +1126,10 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                           <div className={`text-xs ${isOnline ? 'text-[#4BB34B]' : muted}`}>
                             {f.status === 'accepted'
                               ? isOnline
-                                ? 'online'
-                                : 'offline'
+                                ? 'Онлайн'
+                                : lastSeenMap[other]
+                                  ? `был(а) в ${fmtTime(lastSeenMap[other])}`
+                                  : 'Не в сети'
                               : incoming
                                 ? 'Входящая заявка'
                                 : 'Ожидает ответа'}
@@ -944,10 +1162,10 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
         )}
       </section>
 
-      {/* 3. Main Content Area */}
-      <main className={`${hasDetailOpen ? 'flex' : 'hidden md:flex'} flex-1 flex-col`}>
+      {/* 3. Main Content Area (strict min-h-0 flex-1 so chat never overflows screen!) */}
+      <main className={`${hasDetailOpen ? 'flex' : 'hidden md:flex'} min-h-0 min-w-0 flex-1 flex-col`}>
         {activeCall ? (
-          <div className="flex flex-1 flex-col justify-between p-6">
+          <div className="flex min-h-0 flex-1 flex-col justify-between p-6">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">
                 <button type="button" onClick={() => setActiveCall(null)} className="rounded-lg p-1.5 md:hidden">
@@ -957,7 +1175,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                   <h3 className="text-base font-bold">{activeCall.title}</h3>
                   <div className="flex items-center gap-1.5 text-xs text-[#4BB34B]">
                     <span className="h-2 w-2 rounded-full bg-[#4BB34B]" />
-                    <span>HD · 48 kHz Opus · WebRTC STUN ({iceState})</span>
+                    <span>HD · 48 kHz Opus · WebRTC ({iceState})</span>
                   </div>
                 </div>
               </div>
@@ -969,7 +1187,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                   <video ref={localVideoRef} autoPlay muted playsInline className="h-full w-full rounded-xl object-cover" />
                 ) : (
                   <>
-                    <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[#0077FF] text-xl font-bold text-white ring-4 ring-[#4BB34B]/40">
+                    <div className="flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-br from-[#0077FF] to-[#7C3AED] text-xl font-bold text-white ring-4 ring-[#4BB34B]/40">
                       {active.username[0]?.toUpperCase()}
                     </div>
                     <div className="mt-3 text-sm font-semibold">@{active.username} (Вы)</div>
@@ -1023,38 +1241,47 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
           </div>
         ) : section === 'chats' && selectedChat ? (
           <>
-            <header className={`flex h-14 items-center justify-between border-b px-4 ${bgSurface}`}>
+            <header className={`flex h-14 shrink-0 items-center justify-between border-b px-4 ${bgSurface}`}>
               <div className="flex items-center gap-3">
                 <button type="button" onClick={() => setSelectedChat(null)} className="rounded-lg p-1.5 md:hidden">
                   <ArrowLeft className="h-5 w-5" />
                 </button>
-                <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#0077FF] text-xs font-bold text-white">
-                  {selectedChat.title[0]?.toUpperCase()}
+                <div
+                  style={{ backgroundColor: accentColor }}
+                  className="flex h-9 w-9 items-center justify-center rounded-full text-xs font-bold text-white"
+                >
+                  {getChatDisplayTitle(selectedChat, active.username)[0]?.toUpperCase()}
                 </div>
                 <div>
-                  <div className="text-sm font-semibold">{selectedChat.title}</div>
-                  <div className="text-[11px] text-[#4BB34B]">VProto AEAD · WebSocket</div>
+                  <div className="text-sm font-semibold">{getChatDisplayTitle(selectedChat, active.username)}</div>
+                  <div className={`text-[11px] ${chatStatusOnline ? 'text-[#4BB34B]' : muted}`}>
+                    {chatStatusText}
+                  </div>
                 </div>
               </div>
             </header>
 
-            <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-2">
+            <div className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6 space-y-2.5">
               {messages.map((m) => {
                 const mine = m.author === active.username;
                 return (
                   <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
                     <div
-                      className={`max-w-[75%] overflow-hidden rounded-2xl px-3.5 py-2 text-sm shadow-sm ${
+                      style={{
+                        fontSize: `${fontSizePx}px`,
+                        ...(mine ? { backgroundColor: accentColor } : {}),
+                      }}
+                      className={`max-w-[72%] overflow-hidden rounded-2xl px-3.5 py-2 shadow-sm ${
                         mine
-                          ? 'bg-gradient-to-br from-[#0077FF] to-[#4F7CFF] text-white rounded-br-md'
+                          ? 'text-white rounded-br-md'
                           : dark
                             ? 'bg-[#17191E] border border-[#262932] rounded-bl-md'
                             : 'bg-white border border-[#DCE1E6] rounded-bl-md'
                       }`}
                     >
                       {!mine && <div className="mb-0.5 text-[11px] font-semibold text-[#3390EC]">@{m.author}</div>}
-                      <div className="whitespace-pre-wrap break-all leading-relaxed">{m.text}</div>
-                      <div className={`mt-1 flex justify-end items-center gap-1 text-[10px] ${mine ? 'text-white/75' : muted}`}>
+                      {renderMessageContent(m.text)}
+                      <div className={`mt-1 flex items-center justify-end gap-1 text-[10px] ${mine ? 'text-white/75' : muted}`}>
                         <span>{fmtTime(m.ts)}</span>
                         {mine && <CheckCheck className="h-3 w-3" />}
                       </div>
@@ -1065,25 +1292,64 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               <div ref={bottomRef} />
             </div>
 
-            <form onSubmit={handleSend} className={`flex items-center gap-2 border-t p-3 ${bgSurface}`}>
+            <form onSubmit={handleSend} className={`flex shrink-0 items-center gap-2 border-t p-3 ${bgSurface}`}>
               <input
-                type="text"
-                value={inputText}
-                onChange={(e) => setInputText(e.target.value)}
-                placeholder="Сообщение..."
-                className={`flex-1 rounded-full px-4 py-2.5 text-sm focus:outline-none ${bgInput}`}
+                ref={fileInputRef}
+                type="file"
+                accept="image/*,video/*"
+                onChange={handleFileSelected}
+                className="hidden"
               />
               <button
-                type="submit"
-                className="btn-tactile flex h-10 w-10 items-center justify-center rounded-full bg-[#0077FF] text-white hover:bg-[#1985FF]"
+                type="button"
+                disabled={uploading}
+                onClick={() => fileInputRef.current?.click()}
+                title="Прикрепить фото или видео (до 10 МБ)"
+                className={`btn-tactile flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${muted} ${bgItem}`}
               >
-                <Send className="h-4 w-4" />
+                {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Paperclip className="h-4 w-4" />}
               </button>
+
+              {recording ? (
+                <div className="flex flex-1 items-center gap-2 rounded-full bg-red-500/15 px-4 py-2.5 text-xs font-medium text-red-400">
+                  <span className="h-2 w-2 animate-pulse rounded-full bg-red-500" />
+                  <span>Запись голосового... 0:{String(recordSec).padStart(2, '0')}</span>
+                </div>
+              ) : (
+                <input
+                  type="text"
+                  value={inputText}
+                  onChange={(e) => setInputText(e.target.value)}
+                  placeholder="Сообщение..."
+                  className={`flex-1 rounded-full px-4 py-2.5 text-sm focus:outline-none ${bgInput}`}
+                />
+              )}
+
+              {inputText.trim() ? (
+                <button
+                  type="submit"
+                  style={{ backgroundColor: accentColor }}
+                  className="btn-tactile flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white"
+                >
+                  <Send className="h-4 w-4" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleToggleVoiceRecord}
+                  title={recording ? 'Остановить и отправить' : 'Записать голосовое'}
+                  className={`btn-tactile flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white ${
+                    recording ? 'bg-red-500' : 'bg-[#0077FF]'
+                  }`}
+                >
+                  {recording ? <Square className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+                </button>
+              )}
             </form>
           </>
         ) : section === 'channels' && selectedChannel ? (
           <>
-            <header className={`flex h-14 items-center justify-between border-b px-4 ${bgSurface}`}>
+            <header className={`flex h-14 shrink-0 items-center justify-between border-b px-4 ${bgSurface}`}>
               <div className="flex items-center gap-3">
                 <button type="button" onClick={() => setSelectedChannel(null)} className="rounded-lg p-1.5 md:hidden">
                   <ArrowLeft className="h-5 w-5" />
@@ -1096,24 +1362,25 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               <button
                 type="button"
                 onClick={() => handleSubscribeChannel(selectedChannel.slug)}
-                className="btn-tactile inline-flex items-center gap-1.5 rounded-xl bg-[#0077FF] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#1985FF]"
+                style={{ backgroundColor: accentColor }}
+                className="btn-tactile inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium text-white"
               >
                 <Bell className="h-3.5 w-3.5" />
                 <span>Подписаться</span>
               </button>
             </header>
 
-            <div className="flex-1 overflow-y-auto p-5 space-y-3">
+            <div className="min-h-0 flex-1 overflow-y-auto p-5 space-y-3">
               {channelPosts.map((p) => (
                 <div key={p.id} className={`max-w-2xl rounded-2xl border p-4 shadow-sm ${bgSurface}`}>
                   <div className="mb-1 text-xs font-semibold text-[#0077FF]">{selectedChannel.title}</div>
-                  <p className="text-sm leading-relaxed">{p.text}</p>
+                  <p className="whitespace-pre-wrap [overflow-wrap:anywhere] text-sm leading-relaxed">{p.text}</p>
                 </div>
               ))}
             </div>
 
             {!selectedChannel.owner || selectedChannel.owner === active.username ? (
-              <form onSubmit={handleSend} className={`flex items-center gap-2 border-t p-3 ${bgSurface}`}>
+              <form onSubmit={handleSend} className={`flex shrink-0 items-center gap-2 border-t p-3 ${bgSurface}`}>
                 <input
                   type="text"
                   value={inputText}
@@ -1123,13 +1390,14 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 />
                 <button
                   type="submit"
-                  className="btn-tactile flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-r from-[#0077FF] to-[#4F7CFF] text-white"
+                  style={{ backgroundColor: accentColor }}
+                  className="btn-tactile flex h-10 w-10 items-center justify-center rounded-full text-white"
                 >
                   <Send className="h-4 w-4" />
                 </button>
               </form>
             ) : (
-              <div className={`border-t py-3 text-center text-xs ${bgSurface} ${muted}`}>
+              <div className={`shrink-0 border-t py-3 text-center text-xs ${bgSurface} ${muted}`}>
                 Публиковать посты в этот канал может только владелец (@{selectedChannel.owner})
               </div>
             )}
@@ -1179,7 +1447,8 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             />
             <button
               type="submit"
-              className="btn-tactile mt-4 w-full rounded-xl bg-[#0077FF] py-2.5 text-sm font-medium text-white hover:bg-[#1985FF]"
+              style={{ backgroundColor: accentColor }}
+              className="btn-tactile mt-4 w-full rounded-xl py-2.5 text-sm font-medium text-white"
             >
               Создать
             </button>

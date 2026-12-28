@@ -13,7 +13,12 @@ function users_service_get_profile(string $username): string {
         "username" => $u["username"],
         "display_name" => $u["display_name"],
         "bio" => $u["bio"],
-        "avatar_url" => $u["avatar_url"]
+        "avatar_url" => $u["avatar_url"],
+        "email" => $u["email"],
+        "theme" => $u["theme"],
+        "accent_color" => $u["accent_color"],
+        "two_fa_enabled" => $u["two_fa_enabled"],
+        "setup_complete" => $u["setup_complete"]
     ]);
 }
 
@@ -44,20 +49,27 @@ function users_service_complete_setup(
     if ($username === "") {
         return json_error("unauthorized", "Требуется авторизация");
     }
+    $finalName = $displayName;
+    if ($finalName === "") {
+        $finalName = $username;
+    }
+    $finalTheme = $theme;
+    if ($finalTheme === "") {
+        $finalTheme = "dark";
+    }
+    $finalAccent = $accentColor;
+    if ($finalAccent === "") {
+        $finalAccent = "#0077FF";
+    }
     $q = orm_table("users");
     $q->where("username", $username);
     $q->update([
-        "display_name" => $displayName,
+        "display_name" => $finalName,
         "bio" => $bio,
         "avatar_url" => $avatarUrl,
-        "theme" => $theme,
-        "accent_color" => $accentColor,
+        "theme" => $finalTheme,
+        "accent_color" => $finalAccent,
         "setup_complete" => "true"
     ]);
-    return json_ok([
-        "username" => $username,
-        "setup_complete" => "true",
-        "theme" => $theme,
-        "accent_color" => $accentColor
-    ]);
+    return users_service_get_profile($username);
 }

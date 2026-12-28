@@ -84,6 +84,7 @@ struct WsHub {
     std::vector<WsSock> clients;
     std::unordered_map<WsSock, std::string> sock_users;
     std::unordered_map<std::string, int> user_conns;
+    std::unordered_map<std::string, int64_t> last_seen;
 };
 
 inline WsHub& hub() {
@@ -123,7 +124,7 @@ inline void ws_broadcast(const std::string& message) {
 inline std::string ws_online_users() {
     auto& h = ws_internal::hub();
     std::lock_guard<std::mutex> lock(h.mtx);
-    std::string out = "[";
+    std::string out = "{\"online\":[";
     bool first = true;
     for (const auto& [u, cnt] : h.user_conns) {
         if (cnt > 0) {
@@ -132,7 +133,14 @@ inline std::string ws_online_users() {
             out += "\"" + u + "\"";
         }
     }
-    out += "]";
+    out += "],\"last_seen\":{";
+    first = true;
+    for (const auto& [u, ts] : h.last_seen) {
+        if (!first) out += ",";
+        first = false;
+        out += "\"" + u + "\":" + std::to_string(ts);
+    }
+    out += "}}";
     return out;
 }
 
@@ -253,6 +261,7 @@ inline void ws_start(int64_t port) {
                 }
 
                 bool went_offline = false;
+                int64_t offline_ts = 0;
                 {
                     auto& h = ws_internal::hub();
                     std::lock_guard<std::mutex> lock(h.mtx);
@@ -263,12 +272,16 @@ inline void ws_start(int64_t port) {
                         h.sock_users.erase(it);
                         if (--h.user_conns[u] <= 0) {
                             h.user_conns.erase(u);
+                            offline_ts = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                std::chrono::system_clock::now().time_since_epoch()
+                            ).count();
+                            h.last_seen[u] = offline_ts;
                             went_offline = true;
                         }
                     }
                 }
                 if (went_offline && !ws_user.empty()) {
-                    ws_broadcast("{\"event\":\"presence.update\",\"username\":\"" + ws_user + "\",\"online\":false}");
+                    ws_broadcast("{\"event\":\"presence.update\",\"username\":\"" + ws_user + "\",\"online\":false,\"last_seen\":" + std::to_string(offline_ts) + "}");
                 }
 #ifdef _WIN32
                 closesocket(client_fd);
