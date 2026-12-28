@@ -3,11 +3,15 @@
 require_once "bots.service.php";
 
 function bots_controller_get_me(Request $req): string {
-    return bots_service_get_me($req->query("token"));
+    return bots_service_get_me($req->token());
 }
 
 function bots_controller_get_updates(Request $req): string {
-    return bots_service_get_updates($req->query("token"), to_int($req->query("offset")));
+    $off = $req->param("offset");
+    if ($off === "") {
+        $off = $req->query("offset");
+    }
+    return bots_service_get_updates($req->token(), to_int($off));
 }
 
 function bots_controller_send_message(Request $req): string {

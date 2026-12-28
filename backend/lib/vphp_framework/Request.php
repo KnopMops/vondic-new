@@ -38,6 +38,18 @@ class Request {
         return $data[$key];
     }
 
+    public function token(): string {
+        $t = trim($this->param("token"));
+        if ($t !== "") {
+            return $t;
+        }
+        $hdr = trim(req_auth_token());
+        if ($hdr !== "") {
+            return $hdr;
+        }
+        return "";
+    }
+
     public function query(string $key): string {
         return query_get($this->rawPath, $key);
     }

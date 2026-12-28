@@ -321,7 +321,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
 
   const [createModal, setCreateModal] = useState<'chat' | 'channel' | 'call' | 'friend' | null>(null);
   const [modalValue, setModalValue] = useState('');
-  const [vpnBanner, setVpnBanner] = useState<{ country: string; city: string; ip: string } | null>(null);
+  const [vpnBanner, setVpnBanner] = useState(false);
 
   const wsRef = useRef<WebSocket | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -336,13 +336,9 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       .then((r) => r.json())
       .then((d) => {
         if (d && (d.vpn_warning === 'true' || d.is_russia === 'false')) {
-          setVpnBanner({
-            country: d.country || 'Неизвестно',
-            city: d.city || '',
-            ip: d.ip || '',
-          });
+          setVpnBanner(true);
         } else {
-          setVpnBanner(null);
+          setVpnBanner(false);
         }
         if (d && d.security_alert === 'true') {
           toast.warning('Обнаружен вход с нового IP или страны — предупреждение отправлено на вашу почту');
@@ -357,10 +353,13 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     localStorage.setItem('vondic_theme', next);
   }
 
-  // Load initial data + presence
+  // Load initial data + presence (all authenticated calls pass token in raw JSON body)
   useEffect(() => {
     if (!active) return;
-    fetch(`${API_BASE}/api/chats?token=${encodeURIComponent(active.token)}`)
+    const authBody = JSON.stringify({ token: active.token });
+    const postJson = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: authBody };
+
+    fetch(`${API_BASE}/api/chats/list`, postJson)
       .then((r) => r.json())
       .then((d) => Array.isArray(d) && setChats(d))
       .catch(() => {});
@@ -375,7 +374,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       .then((d) => Array.isArray(d) && setCalls(d))
       .catch(() => {});
 
-    fetch(`${API_BASE}/api/friends?token=${encodeURIComponent(active.token)}`)
+    fetch(`${API_BASE}/api/friends/list`, postJson)
       .then((r) => r.json())
       .then((d) => Array.isArray(d) && setFriends(d))
       .catch(() => {});
@@ -389,7 +388,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       .catch(() => {});
 
     // Load saved user personalization from PostgreSQL
-    fetch(`${API_BASE}/api/users/me?token=${encodeURIComponent(active.token)}`)
+    fetch(`${API_BASE}/api/users/me`, postJson)
       .then((r) => r.json())
       .then((u) => {
         if (u && !u.error) {
@@ -408,7 +407,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       .catch(() => {});
 
     // Restore any active incoming call even after page reload!
-    fetch(`${API_BASE}/api/calls/incoming?token=${encodeURIComponent(active.token)}`)
+    fetch(`${API_BASE}/api/calls/incoming`, postJson)
       .then((r) => r.json())
       .then((d) => {
         if (d && d.room_id && d.from && d.from !== active.username) {
@@ -487,7 +486,11 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             }
           }
           if (parsed.event === 'friend.update') {
-            fetch(`${API_BASE}/api/friends?token=${encodeURIComponent(active.token)}`)
+            fetch(`${API_BASE}/api/friends/list`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ token: active.token }),
+            })
               .then((r) => r.json())
               .then((d) => Array.isArray(d) && setFriends(d))
               .catch(() => {});
@@ -1258,15 +1261,9 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-[#000000] p-6 text-white">
         {vpnBanner && (
-          <div className="mb-6 flex max-w-md items-start gap-2.5 rounded-2xl border border-amber-500/35 bg-amber-500/15 px-4 py-3 text-left text-xs text-amber-200">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-            <div>
-              <div className="font-semibold text-amber-300">Отключите VPN для корректной работы Vondic</div>
-              <div className="mt-0.5 text-[11px] opacity-85">
-                Местоположение: {vpnBanner.country}
-                {vpnBanner.city ? `, ${vpnBanner.city}` : ''} ({vpnBanner.ip})
-              </div>
-            </div>
+          <div className="mb-6 flex max-w-md items-center gap-2.5 rounded-2xl border border-amber-500/35 bg-amber-500/15 px-4 py-3 text-left text-xs font-semibold text-amber-300">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+            <span>Отключите VPN для корректной работы Vondic</span>
           </div>
         )}
         <VondicLogo size={54} />
@@ -1350,18 +1347,14 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       <Toaster theme={dark ? 'dark' : 'light'} position="bottom-right" />
 
       {vpnBanner && (
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-amber-500/30 bg-amber-500/15 px-4 py-2 text-xs text-amber-200">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-amber-500/30 bg-amber-500/15 px-4 py-2 text-xs font-semibold text-amber-300">
           <div className="flex items-center gap-2 min-w-0">
             <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
-            <span className="truncate">
-              <strong className="text-amber-300">Отключите VPN для корректной работы Vondic</strong>
-              {' — '}определено: {vpnBanner.country}
-              {vpnBanner.city ? `, ${vpnBanner.city}` : ''} ({vpnBanner.ip})
-            </span>
+            <span className="truncate">Отключите VPN для корректной работы Vondic</span>
           </div>
           <button
             type="button"
-            onClick={() => setVpnBanner(null)}
+            onClick={() => setVpnBanner(false)}
             className="shrink-0 rounded-md p-1 text-amber-300 hover:bg-amber-500/20"
             title="Скрыть уведомление"
           >

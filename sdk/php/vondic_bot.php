@@ -10,11 +10,13 @@ class VondicBot {
     }
 
     public function getMe(): string {
-        return http_get($this->apiUrl . "/bot/getMe?token=" . $this->token);
+        $body = json_encode(["token" => $this->token]);
+        return http_post_json($this->apiUrl . "/bot/getMe", $body);
     }
 
     public function getUpdates(int $offset): string {
-        return http_get($this->apiUrl . "/bot/getUpdates?token=" . $this->token . "&offset=" . $offset);
+        $body = json_encode(["token" => $this->token, "offset" => $offset]);
+        return http_post_json($this->apiUrl . "/bot/getUpdates", $body);
     }
 
     public function sendMessage(string $chatId, string $text): string {

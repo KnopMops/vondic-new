@@ -35,8 +35,11 @@ export function OAuthAuthorizePage({ onNavigate }: OAuthAuthorizePageProps) {
     setError('');
     setLoading(true);
     try {
-      const url = `${API_BASE}/oauth/authorize?client_id=${encodeURIComponent(clientId)}&token=${encodeURIComponent(selectedAccount.token)}`;
-      const res = await fetch(url);
+      const res = await fetch(`${API_BASE}/oauth/authorize`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ client_id: clientId, token: selectedAccount.token }),
+      });
       const data = await res.json();
       if (data.error) {
         setError(data.message || 'Ошибка авторизации OAuth');

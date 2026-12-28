@@ -11,9 +11,9 @@ function tracker_service_visit(string $token, string $page): string {
             // Check against user's other active sessions (throttled per IP/country for 1h)
             $securityAlert = auth_check_session_anomaly($username, $info, $token, false);
 
-            // Bind/refresh IP, GeoIP, device, browser & last_active on current session
+            // Bind/refresh IP, GeoIP, device, browser & last_active on current hashed session
             $u = orm_table("sessions");
-            $u->where("token", $token);
+            $u->where("token", auth_hash_token($token));
             $u->update([
                 "ip" => $info["ip"],
                 "country" => $info["country"],

@@ -34,12 +34,12 @@ class Bot:
             return json.loads(raw) if raw else {}
 
     async def get_me(self) -> Dict[str, Any]:
-        qs = urllib.parse.urlencode({"token": self.token})
-        return await asyncio.to_thread(self._request_sync, "GET", f"/bot/getMe?{qs}")
+        return await asyncio.to_thread(self._request_sync, "POST", "/bot/getMe", {"token": self.token})
 
     async def get_updates(self, offset: int = 0) -> List[Dict[str, Any]]:
-        qs = urllib.parse.urlencode({"token": self.token, "offset": offset})
-        res = await asyncio.to_thread(self._request_sync, "GET", f"/bot/getUpdates?{qs}")
+        res = await asyncio.to_thread(
+            self._request_sync, "POST", "/bot/getUpdates", {"token": self.token, "offset": str(offset)}
+        )
         return res if isinstance(res, list) else []
 
     async def send_message(

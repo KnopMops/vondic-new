@@ -11,7 +11,7 @@ function chats_controller_direct(Request $req): string {
 }
 
 function chats_controller_list(Request $req): string {
-    return chats_service_list($req->query("token"));
+    return chats_service_list($req->token());
 }
 
 function chats_controller_send_message(Request $req): string {

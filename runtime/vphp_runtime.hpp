@@ -585,6 +585,7 @@ inline bool rate_limit_allow(const std::string& ip, int max_per_min = 120) {
 struct ReqContext {
     std::string ip = "127.0.0.1";
     std::string ua;
+    std::string auth;
 };
 
 inline std::mutex& req_ctx_mutex() {
@@ -599,9 +600,9 @@ inline std::unordered_map<std::thread::id, ReqContext>& req_ctx_map() {
 
 struct ReqContextGuard {
     std::thread::id tid;
-    ReqContextGuard(std::string ip, std::string ua) : tid(std::this_thread::get_id()) {
+    ReqContextGuard(std::string ip, std::string ua, std::string auth) : tid(std::this_thread::get_id()) {
         std::lock_guard<std::mutex> lk(req_ctx_mutex());
-        req_ctx_map()[tid] = ReqContext{std::move(ip), std::move(ua)};
+        req_ctx_map()[tid] = ReqContext{std::move(ip), std::move(ua), std::move(auth)};
     }
     ~ReqContextGuard() {
         std::lock_guard<std::mutex> lk(req_ctx_mutex());
@@ -619,6 +620,17 @@ inline std::string req_user_agent() {
     std::lock_guard<std::mutex> lk(req_ctx_mutex());
     auto it = req_ctx_map().find(std::this_thread::get_id());
     return it == req_ctx_map().end() ? "" : it->second.ua;
+}
+
+inline std::string req_auth_token() {
+    std::lock_guard<std::mutex> lk(req_ctx_mutex());
+    auto it = req_ctx_map().find(std::this_thread::get_id());
+    if (it == req_ctx_map().end()) return "";
+    std::string a = trim(it->second.auth);
+    if (a.size() > 7 && strtolower(a.substr(0, 7)) == "bearer ") {
+        return trim(a.substr(7));
+    }
+    return a;
 }
 
 inline std::string req_device() {
@@ -762,8 +774,8 @@ inline bool is_backend_api_path(const std::string& full_path, const std::string&
     if (str_starts_with(clean_path, "/bot/") || clean_path == "/graphql") return true;
     if (str_starts_with(clean_path, "/media/")) return true;
     if (str_starts_with(clean_path, "/oauth/")) {
-        // Browser navigation to /oauth/authorize (without ?token=) renders the React consent page
-        if (clean_path == "/oauth/authorize" && full_path.find("token=") == std::string::npos) {
+        // GET /oauth/authorize always renders the React consent page; POST /oauth/authorize hits the API
+        if (clean_path == "/oauth/authorize") {
             return false;
         }
         return true;
@@ -920,7 +932,11 @@ inline void http_serve(int64_t port, HttpHandler handler) {
                             std::string xri = extract_http_header(hdr_block, "x-real-ip");
                             if (!xri.empty()) real_ip = xri;
                         }
-                        ReqContextGuard _req_ctx_guard(real_ip, extract_http_header(hdr_block, "user-agent"));
+                        ReqContextGuard _req_ctx_guard(
+                            real_ip,
+                            extract_http_header(hdr_block, "user-agent"),
+                            extract_http_header(hdr_block, "authorization")
+                        );
 
                         if (method == "OPTIONS") {
                             std::string resp = "HTTP/1.1 204 No Content\r\n" + sec_headers + "Connection: close\r\n\r\n";

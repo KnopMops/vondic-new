@@ -3,7 +3,7 @@
 require_once "users.service.php";
 
 function users_controller_me(Request $req): string {
-    $username = auth_get_user($req->query("token"));
+    $username = auth_get_user($req->token());
     if ($username === "") {
         return json_error("unauthorized", "Требуется авторизация");
     }

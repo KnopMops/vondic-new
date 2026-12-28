@@ -88,21 +88,23 @@ function auth_service_sessions(string $token): string {
     $q->where("username", $me);
     $q->orderBy("created_at", "DESC");
     $q->limit(30);
-    return $q->selectJson();
+    $rows = $q->selectJson();
+    $curHash = auth_hash_token($token);
+    return "{\"current_hash\":\"" . $curHash . "\",\"sessions\":" . $rows . "}";
 }
 
-function auth_service_revoke_session(string $token, string $targetToken): string {
+function auth_service_revoke_session(string $token, string $targetHash): string {
     $me = auth_get_user($token);
     if ($me === "") {
         return json_error("unauthorized", "Требуется авторизация");
     }
-    if ($targetToken === "") {
-        return json_error("validation_error", "Укажите токен сессии");
+    if ($targetHash === "") {
+        return json_error("validation_error", "Укажите хэш сессии");
     }
-    jwt_revoke($targetToken);
+    jwt_revoke_hash($targetHash);
     $q = orm_table("sessions");
     $q->where("username", $me);
-    $q->where("token", $targetToken);
+    $q->where("token", $targetHash);
     $q->delete();
     return json_ok(["revoked" => "true"]);
 }

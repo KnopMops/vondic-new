@@ -143,6 +143,18 @@ inline std::string base64url_decode(const std::string& in) {
 
 }  // namespace crypto
 
+inline std::string sha256_hex(const std::string& input) {
+    static constexpr char hex[] = "0123456789abcdef";
+    auto bytes = crypto::sha256_bytes(reinterpret_cast<const uint8_t*>(input.data()), input.size());
+    std::string out;
+    out.reserve(64);
+    for (uint8_t b : bytes) {
+        out.push_back(hex[(b >> 4) & 0xF]);
+        out.push_back(hex[b & 0xF]);
+    }
+    return out;
+}
+
 inline std::string jwt_sign(const std::string& payload_json, const std::string& secret) {
     std::string header = R"({"alg":"HS256","typ":"JWT"})";
     std::string h64 = crypto::base64url_encode(reinterpret_cast<const uint8_t*>(header.data()), header.size());

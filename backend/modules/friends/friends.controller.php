@@ -15,5 +15,5 @@ function friends_controller_remove(Request $req): string {
 }
 
 function friends_controller_list(Request $req): string {
-    return friends_service_list($req->query("token"));
+    return friends_service_list($req->token());
 }

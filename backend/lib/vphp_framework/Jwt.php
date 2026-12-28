@@ -18,8 +18,9 @@ function jwt_create(string $userId, string $username, int $ttlSec): string {
         "exp" => $exp
     ]);
     $token = jwt_sign($payload, jwt_secret());
-    // Cache verified payload in sharded LRU+TTL cache for O(1) hot-path auth
-    cache_set("jwt:" . $token, $payload, $ttlSec);
+    $th = sha256_hex($token);
+    // Cache verified payload in sharded LRU+TTL cache keyed by SHA-256 hash
+    cache_set("jwt:" . $th, $payload, $ttlSec);
     return $token;
 }
 
@@ -27,8 +28,9 @@ function jwt_parse(string $token): array {
     if ($token === "") {
         return [];
     }
+    $th = sha256_hex($token);
     // 1. Check sharded LRU+TTL cache first
-    $cached = cache_get("jwt:" . $token);
+    $cached = cache_get("jwt:" . $th);
     if ($cached !== "") {
         return json_decode($cached);
     }
@@ -37,15 +39,28 @@ function jwt_parse(string $token): array {
     if ($payload === "") {
         return [];
     }
-    cache_set("jwt:" . $token, $payload, 300);
+    cache_set("jwt:" . $th, $payload, 300);
     return json_decode($payload);
 }
 
+function jwt_revoke_hash(string $tokenHash): void {
+    if ($tokenHash === "") {
+        return;
+    }
+    cache_del("jwt:" . $tokenHash);
+    cache_set("jwt_blacklist:" . $tokenHash, "1", 86400);
+}
+
 function jwt_revoke(string $token): void {
-    cache_del("jwt:" . $token);
-    cache_set("jwt_blacklist:" . $token, "1", 86400);
+    if ($token === "") {
+        return;
+    }
+    jwt_revoke_hash(sha256_hex($token));
 }
 
 function jwt_is_revoked(string $token): bool {
-    return cache_get("jwt_blacklist:" . $token) === "1";
+    if ($token === "") {
+        return false;
+    }
+    return cache_get("jwt_blacklist:" . sha256_hex($token)) === "1";
 }

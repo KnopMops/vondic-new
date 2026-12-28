@@ -26,7 +26,7 @@ async function rpcGet<T>(path: string): Promise<T> {
 // Typed tRPC-style procedure client
 export const trpc = {
   chats: {
-    list: { query: (token: string) => rpcGet<any[]>(`/api/chats?token=${encodeURIComponent(token)}`) },
+    list: { query: (token: string) => rpcPost<any[]>('/api/chats/list', { token }) },
     create: { mutate: (input: { token: string; title: string; is_group: string }) => rpcPost<any>('/api/chats', input) },
     messages: { query: (chatId: string) => rpcGet<any[]>(`/api/chats/messages?chat_id=${encodeURIComponent(chatId)}`) },
     send: { mutate: (input: { token: string; chat_id: string; text: string }) => rpcPost<any>('/api/chats/messages', input) },
@@ -45,7 +45,7 @@ export const trpc = {
     leave: { mutate: (input: { token: string; room_id: string }) => rpcPost<any>('/api/calls/leave', input) },
   },
   users: {
-    me: { query: (token: string) => rpcGet<any>(`/api/users/me?token=${encodeURIComponent(token)}`) },
+    me: { query: (token: string) => rpcPost<any>('/api/users/me', { token }) },
     setup: { mutate: (input: Record<string, string>) => rpcPut<any>('/api/users/setup', input) },
   },
   auth: {

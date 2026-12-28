@@ -29,7 +29,7 @@ function calls_controller_invite(Request $req): string {
 }
 
 function calls_controller_incoming(Request $req): string {
-    return calls_service_incoming($req->query("token"));
+    return calls_service_incoming($req->token());
 }
 
 function calls_controller_decline(Request $req): string {

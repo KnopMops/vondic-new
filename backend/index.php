@@ -40,7 +40,7 @@ function handle(string $method, string $path, string $body): string {
     if (route_is($req, "POST", "/api/auth/login")) {
         return auth_controller_login($req);
     }
-    if (route_is($req, "GET", "/api/auth/me")) {
+    if (route_is($req, "POST", "/api/auth/me") || route_is($req, "GET", "/api/auth/me")) {
         return auth_controller_me($req);
     }
     if (route_is($req, "POST", "/api/auth/logout")) {
@@ -52,7 +52,7 @@ function handle(string $method, string $path, string $body): string {
     if (route_is($req, "POST", "/api/auth/2fa/verify")) {
         return auth_controller_2fa_verify($req);
     }
-    if (route_is($req, "GET", "/api/auth/sessions")) {
+    if (route_is($req, "POST", "/api/auth/sessions") || route_is($req, "GET", "/api/auth/sessions")) {
         return auth_controller_sessions($req);
     }
     if (route_is($req, "POST", "/api/auth/sessions/revoke")) {
@@ -68,18 +68,18 @@ function handle(string $method, string $path, string $body): string {
     if (route_is($req, "POST", "/oauth/clients")) {
         return oauth_controller_register_client($req);
     }
-    if (route_is($req, "GET", "/oauth/authorize")) {
+    if (route_is($req, "POST", "/oauth/authorize")) {
         return oauth_controller_authorize($req);
     }
     if (route_is($req, "POST", "/oauth/token")) {
         return oauth_controller_token($req);
     }
-    if (route_is($req, "GET", "/oauth/userinfo")) {
+    if (route_is($req, "POST", "/oauth/userinfo") || route_is($req, "GET", "/oauth/userinfo")) {
         return oauth_controller_userinfo($req);
     }
 
     // Users Module
-    if (route_is($req, "GET", "/api/users/me")) {
+    if (route_is($req, "POST", "/api/users/me") || route_is($req, "GET", "/api/users/me")) {
         return users_controller_me($req);
     }
     if (route_is($req, "PUT", "/api/users/me")) {
@@ -102,7 +102,7 @@ function handle(string $method, string $path, string $body): string {
     if (route_is($req, "POST", "/api/friends/remove")) {
         return friends_controller_remove($req);
     }
-    if (route_is($req, "GET", "/api/friends")) {
+    if (route_is($req, "POST", "/api/friends/list") || route_is($req, "GET", "/api/friends")) {
         return friends_controller_list($req);
     }
 
@@ -113,7 +113,7 @@ function handle(string $method, string $path, string $body): string {
     if (route_is($req, "POST", "/api/chats/direct")) {
         return chats_controller_direct($req);
     }
-    if (route_is($req, "GET", "/api/chats")) {
+    if (route_is($req, "POST", "/api/chats/list") || route_is($req, "GET", "/api/chats")) {
         return chats_controller_list($req);
     }
     if (route_is($req, "POST", "/api/chats/messages")) {
@@ -165,7 +165,7 @@ function handle(string $method, string $path, string $body): string {
     if (route_is($req, "POST", "/api/calls/invite")) {
         return calls_controller_invite($req);
     }
-    if (route_is($req, "GET", "/api/calls/incoming")) {
+    if (route_is($req, "POST", "/api/calls/incoming") || route_is($req, "GET", "/api/calls/incoming")) {
         return calls_controller_incoming($req);
     }
     if (route_is($req, "POST", "/api/calls/decline")) {
@@ -186,10 +186,10 @@ function handle(string $method, string $path, string $body): string {
     }
 
     // Bot API & User Bot Interactions
-    if (route_is($req, "GET", "/bot/getMe")) {
+    if (route_is($req, "POST", "/bot/getMe") || route_is($req, "GET", "/bot/getMe")) {
         return bots_controller_get_me($req);
     }
-    if (route_is($req, "GET", "/bot/getUpdates")) {
+    if (route_is($req, "POST", "/bot/getUpdates") || route_is($req, "GET", "/bot/getUpdates")) {
         return bots_controller_get_updates($req);
     }
     if (route_is($req, "POST", "/bot/sendMessage")) {

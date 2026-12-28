@@ -18,10 +18,7 @@ function auth_controller_login(Request $req): string {
 }
 
 function auth_controller_me(Request $req): string {
-    $token = $req->query("token");
-    if ($token === "") {
-        $token = $req->param("token");
-    }
+    $token = $req->token();
     $username = auth_get_user($token);
     if ($username === "") {
         return json_error("unauthorized", "Недействительный или просроченный JWT-токен");
@@ -33,7 +30,7 @@ function auth_controller_me(Request $req): string {
 }
 
 function auth_controller_logout(Request $req): string {
-    $token = $req->param("token");
+    $token = $req->token();
     if ($token !== "") {
         auth_revoke_token($token);
     }
@@ -41,21 +38,21 @@ function auth_controller_logout(Request $req): string {
 }
 
 function auth_controller_2fa_send(Request $req): string {
-    return auth_service_2fa_send($req->param("token"), trim($req->param("email")));
+    return auth_service_2fa_send($req->token(), trim($req->param("email")));
 }
 
 function auth_controller_2fa_verify(Request $req): string {
-    return auth_service_2fa_verify($req->param("token"), trim($req->param("code")));
+    return auth_service_2fa_verify($req->token(), trim($req->param("code")));
 }
 
 function auth_controller_sessions(Request $req): string {
-    $token = $req->query("token");
-    if ($token === "") {
-        $token = $req->param("token");
-    }
-    return auth_service_sessions($token);
+    return auth_service_sessions($req->token());
 }
 
 function auth_controller_revoke_session(Request $req): string {
-    return auth_service_revoke_session($req->param("token"), trim($req->param("session_token")));
+    $targetHash = trim($req->param("session_hash"));
+    if ($targetHash === "") {
+        $targetHash = trim($req->param("session_token"));
+    }
+    return auth_service_revoke_session($req->token(), $targetHash);
 }

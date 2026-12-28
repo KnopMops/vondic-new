@@ -115,15 +115,9 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
               )}
 
               {tracker?.vpnWarning && (
-                <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/12 px-3.5 py-2.5 text-left text-xs text-amber-300">
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                  <div>
-                    <div className="font-semibold">Отключите VPN для корректной работы</div>
-                    <div className="mt-0.5 text-[11px] text-amber-200/80">
-                      Определён регион за пределами РФ ({tracker.country}
-                      {tracker.city ? `, ${tracker.city}` : ''}).
-                    </div>
-                  </div>
+                <div className="flex items-center gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/12 px-3.5 py-2.5 text-left text-xs font-semibold text-amber-300">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  <span>Отключите VPN для корректной работы Vondic</span>
                 </div>
               )}
 

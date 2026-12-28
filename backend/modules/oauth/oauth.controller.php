@@ -10,10 +10,11 @@ function oauth_controller_register_client(Request $req): string {
 }
 
 function oauth_controller_authorize(Request $req): string {
-    return oauth_service_authorize(
-        $req->query("client_id"),
-        $req->query("token")
-    );
+    $cid = trim($req->param("client_id"));
+    if ($cid === "") {
+        $cid = $req->query("client_id");
+    }
+    return oauth_service_authorize($cid, $req->token());
 }
 
 function oauth_controller_token(Request $req): string {
@@ -25,5 +26,5 @@ function oauth_controller_token(Request $req): string {
 }
 
 function oauth_controller_userinfo(Request $req): string {
-    return oauth_service_userinfo($req->query("token"));
+    return oauth_service_userinfo($req->token());
 }

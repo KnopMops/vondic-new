@@ -33,11 +33,19 @@ function auth_collect_tracker_info(): array {
     ];
 }
 
+function auth_hash_token(string $token): string {
+    return sha256_hex($token);
+}
+
 function auth_check_session_anomaly(string $username, array $info, string $excludeToken, bool $forceSend): string {
     $newIp = $info["ip"];
     $newCc = $info["country_code"];
     if ($newIp === "") {
         return "false";
+    }
+    $excludeHash = "";
+    if ($excludeToken !== "") {
+        $excludeHash = auth_hash_token($excludeToken);
     }
 
     // Check if account already has any other tracked session with an IP
@@ -45,8 +53,8 @@ function auth_check_session_anomaly(string $username, array $info, string $exclu
     $qPrev->select("token, ip, country, country_code, city, device, browser");
     $qPrev->where("username", $username);
     $qPrev->whereNeq("ip", "");
-    if ($excludeToken !== "") {
-        $qPrev->whereNeq("token", $excludeToken);
+    if ($excludeHash !== "") {
+        $qPrev->whereNeq("token", $excludeHash);
     }
     $qPrev->orderBy("created_at", "DESC");
     $qPrev->limit(1);
@@ -63,8 +71,8 @@ function auth_check_session_anomaly(string $username, array $info, string $exclu
     if ($newCc !== "") {
         $qMatch->where("country_code", $newCc);
     }
-    if ($excludeToken !== "") {
-        $qMatch->whereNeq("token", $excludeToken);
+    if ($excludeHash !== "") {
+        $qMatch->whereNeq("token", $excludeHash);
     }
     $qMatch->limit(1);
     $matched = pg_first_row($qMatch->selectJson());
@@ -102,12 +110,13 @@ function auth_check_session_anomaly(string $username, array $info, string $exclu
 }
 
 function auth_issue_token_with_info(string $userId, string $username, array $info): string {
-    // 10-year persistent session (Telegram-style, valid until explicit logout)
+    // 10-year persistent session (Telegram-style, stored as SHA-256 hash in PostgreSQL!)
     $token = jwt_create($userId, $username, 315360000);
+    $tokenHash = auth_hash_token($token);
     $now = now_ms();
     $ins = orm_table("sessions");
     $ins->insert([
-        "token" => $token,
+        "token" => $tokenHash,
         "user_id" => $userId,
         "username" => $username,
         "device" => $info["device"],
@@ -139,7 +148,7 @@ function auth_get_user(string $token): string {
 function auth_revoke_token(string $token): void {
     jwt_revoke($token);
     $q = orm_table("sessions");
-    $q->where("token", $token);
+    $q->where("token", auth_hash_token($token));
     $q->delete();
 }
 

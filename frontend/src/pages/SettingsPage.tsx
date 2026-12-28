@@ -62,6 +62,7 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
   const [code, setCode] = useState('');
   const [codeSent, setCodeSent] = useState(false);
   const [sessions, setSessions] = useState<TrackedSession[]>([]);
+  const [currentSessionHash, setCurrentSessionHash] = useState('');
 
   const [stunUrl, setStunUrl] = useState(
     () => localStorage.getItem('vondic_stun_url') || 'stun:stun.l.google.com:19302'
@@ -91,10 +92,19 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
       })
       .catch(() => {});
 
-    fetch(`${API_BASE}/api/auth/sessions?token=${encodeURIComponent(active.token)}`)
+    fetch(`${API_BASE}/api/auth/sessions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: active.token }),
+    })
       .then((r) => r.json())
       .then((d) => {
-        if (Array.isArray(d)) setSessions(d);
+        if (d && Array.isArray(d.sessions)) {
+          setSessions(d.sessions);
+          setCurrentSessionHash(d.current_hash || '');
+        } else if (Array.isArray(d)) {
+          setSessions(d);
+        }
       })
       .catch(() => {});
   }, [active?.token]);
@@ -360,7 +370,7 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
                     </div>
                   ) : (
                     sessions.map((s) => {
-                      const isCurrent = s.token === active.token;
+                      const isCurrent = s.token === currentSessionHash;
                       return (
                         <div
                           key={s.token}
@@ -397,7 +407,7 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
                                 await fetch(`${API_BASE}/api/auth/sessions/revoke`, {
                                   method: 'POST',
                                   headers: { 'Content-Type': 'application/json' },
-                                  body: JSON.stringify({ token: active.token, session_token: s.token }),
+                                  body: JSON.stringify({ token: active.token, session_hash: s.token }),
                                 }).catch(() => {});
                                 setSessions((prev) => prev.filter((x) => x.token !== s.token));
                                 toast.success('Сессия завершена');
