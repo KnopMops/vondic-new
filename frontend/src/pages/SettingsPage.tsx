@@ -118,9 +118,23 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
     else toast.success('2FA успешно включена!');
   }
 
+  const isLight = theme === 'light';
+  const pageBg =
+    theme === 'midnight'
+      ? 'bg-[#090B14] text-[#F3F5F8]'
+      : isLight
+        ? 'bg-[#EDEEF0] text-[#000000]'
+        : 'bg-[#0D1017] text-[#F3F5F8]';
+  const cardBg =
+    theme === 'midnight'
+      ? 'bg-[#111524] border-[#1E243B]'
+      : isLight
+        ? 'bg-[#FFFFFF] border-[#DCE1E6]'
+        : 'bg-[#151821] border-white/[0.08]';
+
   return (
-    <div className="min-h-screen bg-[#0D1017] text-[#F3F5F8]">
-      <Toaster theme="dark" position="bottom-right" />
+    <div className={`min-h-screen transition-colors ${pageBg}`}>
+      <Toaster theme={isLight ? 'light' : 'dark'} position="bottom-right" />
 
       <div className="mx-auto max-w-5xl px-4 py-8">
         <div className="mb-6 flex items-center justify-between">
@@ -137,7 +151,7 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
 
         <div className="grid gap-5 md:grid-cols-[240px_1fr]">
           {/* Sidebar */}
-          <aside className="space-y-1 rounded-2xl border border-white/[0.08] bg-[#151821] p-2.5 h-fit">
+          <aside className={`h-fit space-y-1 rounded-2xl border p-2.5 ${cardBg}`}>
             {(
               [
                 ['profile', User, 'Профиль'],
@@ -151,10 +165,13 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
                 key={k}
                 type="button"
                 onClick={() => setTab(k)}
+                style={tab === k ? { backgroundColor: accent } : undefined}
                 className={`flex w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-left text-xs font-medium transition-colors ${
                   tab === k
-                    ? 'bg-gradient-to-r from-[#0077FF] to-[#4F7CFF] text-white'
-                    : 'text-[#A3ACBC] hover:bg-white/[0.05] hover:text-white'
+                    ? 'text-white'
+                    : isLight
+                      ? 'text-[#626D7A] hover:bg-[#F2F3F5] hover:text-black'
+                      : 'text-[#A3ACBC] hover:bg-white/[0.05] hover:text-white'
                 }`}
               >
                 <Icon className="h-4 w-4" />
@@ -164,7 +181,7 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
           </aside>
 
           {/* Content */}
-          <section className="rounded-2xl border border-white/[0.08] bg-[#151821] p-6">
+          <section className={`rounded-2xl border p-6 ${cardBg}`}>
             {tab === 'profile' && (
               <div className="space-y-4">
                 <h2 className="text-lg font-semibold">Профиль</h2>

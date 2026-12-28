@@ -13,6 +13,66 @@ export interface RtcConnectionStats {
   packetsLost: number;
 }
 
+// Enhance SDP Opus parameters for Discord-grade 48kHz audio (or low-bitrate Data Saver)
+function tuneOpusSdp(sdp: string, dataSaver: boolean): string {
+  const targetBitrate = dataSaver ? 28000 : 128000;
+  const stereo = dataSaver ? 0 : 1;
+  return sdp.replace(/a=fmtp:(\d+) (.*minptime=10.*)/g, (_m, pt, rest) => {
+    const cleaned = rest
+      .replace(/;?maxaveragebitrate=\d+/g, '')
+      .replace(/;?stereo=\d+/g, '')
+      .replace(/;?sprop-stereo=\d+/g, '')
+      .replace(/;?usedtx=\d+/g, '');
+    return `a=fmtp:${pt} ${cleaned};stereo=${stereo};sprop-stereo=${stereo};maxaveragebitrate=${targetBitrate};usedtx=1;useinbandfec=1`;
+  });
+}
+
+// Real-time Web Audio API DSP Noise Suppression (High-Pass 85Hz + Compressor)
+export class AudioDspProcessor {
+  private ctx: AudioContext | null = null;
+  private dest: MediaStreamAudioDestinationNode | null = null;
+
+  process(rawStream: MediaStream, enabled: boolean): MediaStreamTrack | null {
+    const rawTrack = rawStream.getAudioTracks()[0] || null;
+    if (!rawTrack || !enabled) return rawTrack;
+    try {
+      const ctx = new AudioContext({ sampleRate: 48000 });
+      const src = ctx.createMediaStreamSource(new MediaStream([rawTrack]));
+
+      // Cut low-frequency rumble, desk thumps, and fan hum (< 85 Hz)
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 85;
+      hp.Q.value = 0.7;
+
+      // Gentle voice clarity compressor
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -28;
+      comp.knee.value = 24;
+      comp.ratio.value = 4;
+      comp.attack.value = 0.005;
+      comp.release.value = 0.15;
+
+      const dest = ctx.createMediaStreamDestination();
+      src.connect(hp);
+      hp.connect(comp);
+      comp.connect(dest);
+
+      this.ctx = ctx;
+      this.dest = dest;
+      return dest.stream.getAudioTracks()[0] || rawTrack;
+    } catch {
+      return rawTrack;
+    }
+  }
+
+  close() {
+    this.ctx?.close().catch(() => {});
+    this.ctx = null;
+    this.dest = null;
+  }
+}
+
 export class VondicRtcSession {
   public pc: RTCPeerConnection;
   private ws: WebSocket | null;
@@ -26,6 +86,7 @@ export class VondicRtcSession {
   private prevAudioBytes = 0;
   private prevVideoBytes = 0;
   private prevStatsTs = 0;
+  public dataSaver = false;
 
   constructor(
     roomId: string,
@@ -46,7 +107,6 @@ export class VondicRtcSession {
 
     this.pc = new RTCPeerConnection({ iceServers });
 
-    // Pre-allocate both audio and video transceivers so mid-call camera & screen share work cleanly
     this.audioTransceiver = this.pc.addTransceiver('audio', { direction: 'sendrecv' });
     this.videoTransceiver = this.pc.addTransceiver('video', { direction: 'sendrecv' });
 
@@ -80,7 +140,6 @@ export class VondicRtcSession {
 
     this.pc.ontrack = (ev) => {
       const track = ev.track;
-      // Avoid duplicates
       if (!this.remoteStream.getTracks().some((t) => t.id === track.id)) {
         this.remoteStream.addTrack(track);
       }
@@ -99,7 +158,6 @@ export class VondicRtcSession {
       checkVideo();
     };
 
-    // Poll real WebRTC stats every 1 second
     this.statsTimer = window.setInterval(async () => {
       if (this.pc.connectionState === 'closed') return;
       try {
@@ -164,17 +222,48 @@ export class VondicRtcSession {
           packetsLost,
         });
       } catch {
-        // ignore stats error
+        // ignore
       }
     }, 1000);
   }
 
-  async setAudioTrack(track: MediaStreamTrack | null) {
-    await this.audioTransceiver.sender.replaceTrack(track);
+  async applyBitrateProfile(isScreenShare = false) {
+    try {
+      const aParams = this.audioTransceiver.sender.getParameters();
+      if (!aParams.encodings || aParams.encodings.length === 0) aParams.encodings = [{}];
+      aParams.encodings[0].maxBitrate = this.dataSaver ? 28_000 : 128_000;
+      await this.audioTransceiver.sender.setParameters(aParams);
+
+      const vParams = this.videoTransceiver.sender.getParameters();
+      if (!vParams.encodings || vParams.encodings.length === 0) vParams.encodings = [{}];
+      vParams.encodings[0].maxBitrate = this.dataSaver
+        ? 450_000
+        : isScreenShare
+          ? 2_800_000
+          : 1_800_000;
+      vParams.encodings[0].maxFramerate = this.dataSaver ? 15 : isScreenShare ? 60 : 30;
+      await this.videoTransceiver.sender.setParameters(vParams);
+    } catch {
+      // browser may restrict dynamic setParameters before negotiation
+    }
   }
 
-  async setVideoTrack(track: MediaStreamTrack | null) {
+  async setDataSaver(enabled: boolean, isScreenShare = false) {
+    this.dataSaver = enabled;
+    await this.applyBitrateProfile(isScreenShare);
+  }
+
+  async setAudioTrack(track: MediaStreamTrack | null) {
+    await this.audioTransceiver.sender.replaceTrack(track);
+    await this.applyBitrateProfile();
+  }
+
+  async setVideoTrack(track: MediaStreamTrack | null, isScreenShare = false) {
+    if (track && 'contentHint' in track) {
+      track.contentHint = isScreenShare ? 'detail' : 'motion';
+    }
     await this.videoTransceiver.sender.replaceTrack(track);
+    await this.applyBitrateProfile(isScreenShare);
     if (this.pc.signalingState === 'stable') {
       await this.createOffer();
     }
@@ -194,6 +283,7 @@ export class VondicRtcSession {
 
   async createOffer() {
     const offer = await this.pc.createOffer();
+    if (offer.sdp) offer.sdp = tuneOpusSdp(offer.sdp, this.dataSaver);
     await this.pc.setLocalDescription(offer);
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(
@@ -229,6 +319,7 @@ export class VondicRtcSession {
       }
       this.pendingIce = [];
       const answer = await this.pc.createAnswer();
+      if (answer.sdp) answer.sdp = tuneOpusSdp(answer.sdp, this.dataSaver);
       await this.pc.setLocalDescription(answer);
       if (this.ws?.readyState === WebSocket.OPEN) {
         this.ws.send(

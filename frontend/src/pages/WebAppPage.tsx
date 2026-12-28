@@ -34,6 +34,10 @@ import {
   Trash2,
   Copy,
   Wifi,
+  Sparkles,
+  Gauge,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
 import { VondicLogo } from '../components/VondicLogo';
@@ -44,7 +48,7 @@ import {
   removeAccount,
   MAX_ACCOUNTS,
 } from '../lib/accounts';
-import { VondicRtcSession, RtcConnectionStats } from '../lib/webrtc';
+import { VondicRtcSession, RtcConnectionStats, AudioDspProcessor } from '../lib/webrtc';
 import { API_BASE, WS_URL, resolveMediaUrl } from '../lib/config';
 
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
@@ -169,8 +173,8 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   const active = getActiveAccount();
 
   const [themeMode, setThemeMode] = useState(() => localStorage.getItem('vondic_theme') || 'dark');
-  const accentColor = localStorage.getItem('vondic_accent') || '#0077FF';
-  const fontSizePx = Number(localStorage.getItem('vondic_font_size') || '14');
+  const [accentColor, setAccentColor] = useState(() => localStorage.getItem('vondic_accent') || '#0077FF');
+  const [fontSizePx, setFontSizePx] = useState(() => Number(localStorage.getItem('vondic_font_size') || '14'));
   const dark = themeMode !== 'light';
 
   const [section, setSection] = useState<'chats' | 'channels' | 'calls' | 'friends'>('chats');
@@ -194,8 +198,13 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
 
   const [selectedChannel, setSelectedChannel] = useState<ChannelItem | null>(null);
   const [activeCall, setActiveCall] = useState<CallItem | null>(null);
+  const [callExpanded, setCallExpanded] = useState(false);
+  const [callCollapsed, setCallCollapsed] = useState(false);
+  const [dspEnabled, setDspEnabled] = useState(true);
+  const [dataSaver, setDataSaver] = useState(false);
+  const dspRef = useRef<AudioDspProcessor | null>(null);
   const [incomingCall, setIncomingCall] = useState<{ room: CallItem; from: string; withVideo?: boolean } | null>(null);
-  const [showConnInfo, setShowConnInfo] = useState(true);
+  const [showConnInfo, setShowConnInfo] = useState(false);
   const [rtcStats, setRtcStats] = useState<RtcConnectionStats>({
     iceState: 'new',
     connState: 'connecting',
@@ -275,6 +284,25 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       .then((d) => {
         if (d && Array.isArray(d.online)) setOnlineUsers(d.online);
         if (d && d.last_seen) setLastSeenMap(d.last_seen);
+      })
+      .catch(() => {});
+
+    // Load saved user personalization from PostgreSQL
+    fetch(`${API_BASE}/api/users/me?token=${encodeURIComponent(active.token)}`)
+      .then((r) => r.json())
+      .then((u) => {
+        if (u && !u.error) {
+          if (u.theme) {
+            setThemeMode(u.theme);
+            localStorage.setItem('vondic_theme', u.theme);
+          }
+          if (u.accent_color) {
+            setAccentColor(u.accent_color);
+            localStorage.setItem('vondic_accent', u.accent_color);
+          }
+          const savedFs = Number(localStorage.getItem('vondic_font_size') || '14');
+          setFontSizePx(savedFs);
+        }
       })
       .catch(() => {});
 
@@ -507,6 +535,8 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   function stopAllMedia() {
     rtcRef.current?.close();
     rtcRef.current = null;
+    dspRef.current?.close();
+    dspRef.current = null;
     localStreamRef.current?.getTracks().forEach((t) => t.stop());
     localStreamRef.current = null;
     screenStreamRef.current?.getTracks().forEach((t) => t.stop());
@@ -514,6 +544,8 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     setCamOff(true);
     setScreenSharing(false);
     setHasRemoteVideo(false);
+    setCallExpanded(false);
+    setCallCollapsed(false);
     remoteStreamRef.current = null;
     setRtcStats({
       iceState: 'closed',
@@ -561,6 +593,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       body: JSON.stringify({ token: active.token, room_id: room.id }),
     });
     setActiveCall(room);
+    setCallCollapsed(false);
 
     const rtc = new VondicRtcSession(
       room.id,
@@ -579,6 +612,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
         }
       }
     );
+    rtc.dataSaver = dataSaver;
     rtcRef.current = rtc;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -586,14 +620,22 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
           echoCancellation: true,
           noiseSuppression: true,
           autoGainControl: true,
+          sampleRate: 48000,
+          channelCount: dataSaver ? 1 : 2,
         },
-        video: Boolean(opts?.withVideo),
+        video: opts?.withVideo
+          ? dataSaver
+            ? { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 15 } }
+            : { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }
+          : false,
       });
       localStreamRef.current = stream;
-      const aTrack = stream.getAudioTracks()[0] || null;
+      dspRef.current?.close();
+      dspRef.current = new AudioDspProcessor();
+      const processedAudio = dspRef.current.process(stream, dspEnabled);
       const vTrack = stream.getVideoTracks()[0] || null;
-      await rtc.setAudioTrack(aTrack);
-      if (vTrack) await rtc.setVideoTrack(vTrack);
+      await rtc.setAudioTrack(processedAudio);
+      if (vTrack) await rtc.setVideoTrack(vTrack, false);
       setMicMuted(false);
       setCamOff(!opts?.withVideo);
     } catch {
@@ -603,7 +645,12 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     }
     if (opts?.withScreen && navigator.mediaDevices?.getDisplayMedia) {
       try {
-        const s = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+        const s = await navigator.mediaDevices.getDisplayMedia({
+          video: dataSaver
+            ? { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 15 } }
+            : { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 60 } },
+          audio: false,
+        });
         screenStreamRef.current = s;
         setScreenSharing(true);
         const vt = s.getVideoTracks()[0];
@@ -612,13 +659,32 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             setScreenSharing(false);
             rtc.setVideoTrack(null);
           };
-          await rtc.setVideoTrack(vt);
+          await rtc.setVideoTrack(vt, true);
         }
       } catch {
         // cancelled
       }
     }
     rtc.sendJoin();
+  }
+
+  async function handleToggleDsp() {
+    const next = !dspEnabled;
+    setDspEnabled(next);
+    if (localStreamRef.current && rtcRef.current) {
+      dspRef.current?.close();
+      dspRef.current = new AudioDspProcessor();
+      const track = dspRef.current.process(localStreamRef.current, next);
+      await rtcRef.current.setAudioTrack(track);
+    }
+    toast.success(next ? 'Шумоподавление DSP (85Hz + компрессор) включено' : 'Шумоподавление DSP выключено');
+  }
+
+  async function handleToggleDataSaver() {
+    const next = !dataSaver;
+    setDataSaver(next);
+    await rtcRef.current?.setDataSaver(next, screenSharing);
+    toast.info(next ? 'Экономия трафика: 28 kbps аудио / 450 kbps видео' : 'Высокое качество: Opus 128 kbps / HD 60 FPS');
   }
 
   async function handleDeclineIncoming() {
@@ -639,12 +705,29 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     if (!active || !selectedChat) return;
     const peer = getDmPeer(selectedChat, active.username) || '';
     const roomTitle = getChatDisplayTitle(selectedChat, active.username);
-    const room: CallItem = {
+
+    // Register room in PostgreSQL so it appears in "Звонки HD" tab!
+    let room: CallItem = {
       id: `call_${selectedChat.id}`,
       title: roomTitle,
       codec: 'opus-48khz-hd',
       participants: '1',
     };
+    try {
+      const createdRes = await fetch(`${API_BASE}/api/calls/create`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: active.token, title: roomTitle }),
+      });
+      const created = await createdRes.json();
+      if (created && created.id) {
+        room = created;
+        setCalls((prev) => (prev.some((c) => c.id === created.id) ? prev : [created, ...prev]));
+      }
+    } catch {
+      // fallback to deterministic id
+    }
+
     if (peer) {
       await fetch(`${API_BASE}/api/calls/invite`, {
         method: 'POST',
@@ -665,11 +748,13 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     if (!localStreamRef.current) {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, sampleRate: 48000 },
           video: false,
         });
         localStreamRef.current = stream;
-        await rtcRef.current?.setAudioTrack(stream.getAudioTracks()[0] || null);
+        dspRef.current?.close();
+        dspRef.current = new AudioDspProcessor();
+        await rtcRef.current?.setAudioTrack(dspRef.current.process(stream, dspEnabled));
         setMicMuted(false);
         return;
       } catch {
@@ -685,7 +770,12 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   async function handleToggleCam() {
     if (camOff) {
       try {
-        const camStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        const camStream = await navigator.mediaDevices.getUserMedia({
+          video: dataSaver
+            ? { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 15 } }
+            : { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+          audio: false,
+        });
         const vTrack = camStream.getVideoTracks()[0];
         if (!localStreamRef.current) {
           localStreamRef.current = camStream;
@@ -697,7 +787,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
           if (vTrack) localStreamRef.current.addTrack(vTrack);
         }
         if (vTrack && rtcRef.current) {
-          await rtcRef.current.setVideoTrack(vTrack);
+          await rtcRef.current.setVideoTrack(vTrack, false);
         }
         setScreenSharing(false);
         setCamOff(false);
@@ -709,7 +799,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
         t.stop();
         localStreamRef.current?.removeTrack(t);
       });
-      await rtcRef.current?.setVideoTrack(null);
+      await rtcRef.current?.setVideoTrack(null, false);
       setCamOff(true);
     }
   }
@@ -718,7 +808,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     if (screenSharing) {
       screenStreamRef.current?.getTracks().forEach((t) => t.stop());
       screenStreamRef.current = null;
-      await rtcRef.current?.setVideoTrack(null);
+      await rtcRef.current?.setVideoTrack(null, false);
       setScreenSharing(false);
       return;
     }
@@ -727,7 +817,12 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       return;
     }
     try {
-      const s = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      const s = await navigator.mediaDevices.getDisplayMedia({
+        video: dataSaver
+          ? { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 15 } }
+          : { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 60 } },
+        audio: false,
+      });
       screenStreamRef.current = s;
       setCamOff(true);
       setScreenSharing(true);
@@ -735,9 +830,9 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       if (vt) {
         vt.onended = () => {
           setScreenSharing(false);
-          rtcRef.current?.setVideoTrack(null);
+          rtcRef.current?.setVideoTrack(null, false);
         };
-        await rtcRef.current?.setVideoTrack(vt);
+        await rtcRef.current?.setVideoTrack(vt, true);
       }
     } catch {
       // cancelled
@@ -1426,132 +1521,217 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             </div>
           </>
         )}
-      </section>
-
-      {/* 3. Main Content Area (strict min-h-0 flex-1 so chat never overflows screen!) */}
-      <main className={`${hasDetailOpen ? 'flex' : 'hidden md:flex'} min-h-0 min-w-0 flex-1 flex-col`}>
-        {activeCall ? (
-          <div className="flex min-h-0 flex-1 flex-col justify-between p-6">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <button type="button" onClick={() => setActiveCall(null)} className="rounded-lg p-1.5 md:hidden">
-                  <ArrowLeft className="h-5 w-5" />
-                </button>
-                <div>
-                  <h3 className="text-base font-bold">{activeCall.title}</h3>
-                  <div className="flex items-center gap-1.5 text-xs text-[#4BB34B]">
-                    <span className={`h-2 w-2 rounded-full ${rtcStats.iceState === 'connected' || rtcStats.iceState === 'completed' ? 'bg-[#4BB34B]' : 'bg-amber-400 animate-pulse'}`} />
-                    <span>
-                      {rtcStats.iceState === 'connected' || rtcStats.iceState === 'completed'
-                        ? `Соединение установлено · ${rtcStats.rttMs ?? '—'} мс`
-                        : `Подключение (${rtcStats.iceState})...`}
-                    </span>
-                  </div>
+        {/* Sidebar Mini Active Call Bar (when call is collapsed) */}
+        {activeCall && callCollapsed && (
+          <div className="m-2 flex items-center justify-between rounded-xl border border-[#4BB34B]/30 bg-[#4BB34B]/12 px-3 py-2">
+            <button
+              type="button"
+              onClick={() => setCallCollapsed(false)}
+              className="flex min-w-0 flex-1 items-center gap-2 text-left"
+            >
+              <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[#4BB34B]" />
+              <div className="min-w-0">
+                <div className="truncate text-xs font-semibold text-white">{activeCall.title}</div>
+                <div className="text-[10px] text-[#4BB34B]">
+                  {rtcStats.rttMs !== null ? `${rtcStats.rttMs} мс · ` : ''}Нажмите, чтобы развернуть
                 </div>
               </div>
+            </button>
+            <button
+              type="button"
+              onClick={handleLeaveCall}
+              className="rounded-lg bg-red-500 p-1.5 text-white hover:bg-red-600"
+            >
+              <PhoneOff className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+      </section>
 
-              <button
-                type="button"
-                onClick={() => setShowConnInfo((v) => !v)}
-                className={`btn-tactile inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-medium ${bgSurface}`}
-              >
-                <Wifi className={`h-3.5 w-3.5 ${rtcStats.iceState === 'connected' || rtcStats.iceState === 'completed' ? 'text-[#4BB34B]' : 'text-amber-400'}`} />
-                <span>Инфо о соединении</span>
-              </button>
+      {/* 3. Main Content Area (Workspace Split-Pane: Compact Call Panel + Chat simultaneously!) */}
+      <main className={`${hasDetailOpen ? 'flex' : 'hidden md:flex'} min-h-0 min-w-0 flex-1 flex-col`}>
+        {/* Always mounted remote audio element so audio never cuts out when collapsing call */}
+        <audio ref={remoteAudioRef} autoPlay />
+
+        {activeCall && !callCollapsed && (
+          <div
+            className={`flex shrink-0 flex-col justify-between border-b p-3.5 transition-all ${
+              callExpanded ? 'flex-1' : 'h-[280px] sm:h-[300px]'
+            } ${dark ? 'border-[#262932] bg-[#0B0D12]' : 'border-[#DCE1E6] bg-[#14171F] text-white'}`}
+          >
+            {/* Compact Call Header */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    rtcStats.iceState === 'connected' || rtcStats.iceState === 'completed'
+                      ? 'bg-[#4BB34B]'
+                      : 'animate-pulse bg-amber-400'
+                  }`}
+                />
+                <span className="text-xs font-semibold text-white">{activeCall.title}</span>
+                <span className="rounded-md bg-white/[0.07] px-2 py-0.5 text-[10px] text-[#A3ACBC]">
+                  {dataSaver ? 'Экономия' : 'Opus 128k HD'}
+                  {rtcStats.rttMs !== null ? ` · ${rtcStats.rttMs} мс` : ''}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowConnInfo((v) => !v)}
+                  title="Информация о соединении"
+                  className={`btn-tactile inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] ${
+                    showConnInfo ? 'bg-[#0077FF]/25 text-[#4F9EFF]' : 'bg-white/[0.06] text-[#A3ACBC] hover:text-white'
+                  }`}
+                >
+                  <Wifi className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Связь</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCallExpanded((v) => !v)}
+                  title={callExpanded ? 'Компактный вид' : 'На весь экран'}
+                  className="btn-tactile rounded-lg bg-white/[0.06] p-1.5 text-[#A3ACBC] hover:text-white"
+                >
+                  {callExpanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCallCollapsed(true)}
+                  title="Свернуть в панель"
+                  className="btn-tactile rounded-lg bg-white/[0.06] px-2 py-1 text-[11px] text-[#A3ACBC] hover:text-white"
+                >
+                  Свернуть
+                </button>
+              </div>
             </div>
 
             {showConnInfo && (
-              <div className={`mt-3 grid grid-cols-2 gap-2 rounded-2xl border p-3 text-xs sm:grid-cols-5 ${bgSurface}`}>
+              <div className="mt-2 grid grid-cols-5 gap-2 rounded-xl border border-white/[0.08] bg-white/[0.04] px-3 py-2 text-[11px]">
                 <div>
-                  <div className={`text-[10px] ${muted}`}>ICE / DTLS</div>
-                  <div className="font-semibold">{rtcStats.iceState}</div>
+                  <span className="block text-[9px] text-[#8A94A6]">ICE</span>
+                  <span className="font-semibold text-white">{rtcStats.iceState}</span>
                 </div>
                 <div>
-                  <div className={`text-[10px] ${muted}`}>Маршрут</div>
-                  <div className="font-semibold">{rtcStats.candidateType}</div>
+                  <span className="block text-[9px] text-[#8A94A6]">Маршрут</span>
+                  <span className="font-semibold text-white">{rtcStats.candidateType}</span>
                 </div>
                 <div>
-                  <div className={`text-[10px] ${muted}`}>Пинг (RTT)</div>
-                  <div className="font-semibold text-[#4BB34B]">{rtcStats.rttMs !== null ? `${rtcStats.rttMs} мс` : '—'}</div>
+                  <span className="block text-[9px] text-[#8A94A6]">Пинг</span>
+                  <span className="font-semibold text-[#4BB34B]">{rtcStats.rttMs !== null ? `${rtcStats.rttMs} мс` : '—'}</span>
                 </div>
                 <div>
-                  <div className={`text-[10px] ${muted}`}>Битрейт (Аудио / Видео)</div>
-                  <div className="font-semibold">{rtcStats.audioKbps} / {rtcStats.videoKbps} kbps</div>
+                  <span className="block text-[9px] text-[#8A94A6]">Аудио / Видео</span>
+                  <span className="font-semibold text-white">{rtcStats.audioKbps}/{rtcStats.videoKbps}k</span>
                 </div>
                 <div>
-                  <div className={`text-[10px] ${muted}`}>Потери пакетов</div>
-                  <div className="font-semibold">{rtcStats.packetsLost}</div>
+                  <span className="block text-[9px] text-[#8A94A6]">Потери</span>
+                  <span className="font-semibold text-white">{rtcStats.packetsLost}</span>
                 </div>
               </div>
             )}
 
-            <div className="my-auto mx-auto grid w-full max-w-3xl gap-4 md:grid-cols-2">
-              <div className={`relative flex min-h-[240px] flex-col items-center justify-center overflow-hidden rounded-2xl border p-4 ${bgSurface}`}>
+            {/* Compact Video / Participant Tiles */}
+            <div className="my-2 grid min-h-0 flex-1 grid-cols-2 gap-2.5">
+              <div className="relative flex min-h-0 flex-col items-center justify-center overflow-hidden rounded-xl border border-white/[0.08] bg-[#151821]">
                 {screenSharing ? (
-                  <video ref={screenVideoRef} autoPlay muted playsInline className="max-h-72 w-full rounded-xl object-contain" />
+                  <video ref={screenVideoRef} autoPlay muted playsInline className="h-full w-full object-contain" />
                 ) : !camOff ? (
-                  <video ref={localVideoRef} autoPlay muted playsInline className="max-h-72 w-full rounded-xl object-cover" />
+                  <video ref={localVideoRef} autoPlay muted playsInline className="h-full w-full object-cover" />
                 ) : (
-                  <>
-                    <div className="flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-br from-[#0077FF] to-[#7C3AED] text-xl font-bold text-white ring-4 ring-[#4BB34B]/40">
+                  <div className="flex flex-col items-center">
+                    <div
+                      style={{ backgroundColor: accentColor }}
+                      className="flex h-12 w-12 items-center justify-center rounded-full text-base font-bold text-white ring-4 ring-[#4BB34B]/30"
+                    >
                       {active.username[0]?.toUpperCase()}
                     </div>
-                    <div className="mt-3 text-sm font-semibold">@{active.username} (Вы)</div>
-                    <div className={`text-xs ${muted}`}>{micMuted ? 'Микрофон выкл.' : 'Микрофон активен'}</div>
-                  </>
+                    <span className="mt-2 text-xs font-medium text-white">@{active.username}</span>
+                  </div>
                 )}
+                <span className="absolute bottom-2 left-2 rounded-md bg-black/60 px-2 py-0.5 text-[10px] text-white">
+                  Вы {micMuted ? '(выкл.)' : dspEnabled ? '· DSP' : ''}
+                </span>
               </div>
 
-              <div className={`relative flex min-h-[240px] flex-col items-center justify-center overflow-hidden rounded-2xl border p-4 ${bgSurface}`}>
-                {/* Dedicated audio element (video element below is strictly muted to prevent echo!) */}
-                <audio ref={remoteAudioRef} autoPlay />
+              <div className="relative flex min-h-0 flex-col items-center justify-center overflow-hidden rounded-xl border border-white/[0.08] bg-[#151821]">
                 {hasRemoteVideo ? (
-                  <video ref={remoteVideoRef} autoPlay muted playsInline className="max-h-72 w-full rounded-xl object-contain bg-black" />
+                  <video ref={remoteVideoRef} autoPlay muted playsInline className="h-full w-full bg-black object-contain" />
                 ) : (
-                  <>
-                    <Headphones className={`h-8 w-8 ${rtcStats.iceState === 'connected' ? 'text-[#4BB34B]' : muted}`} />
-                    <div className={`mt-2 text-xs ${muted}`}>
+                  <div className="flex flex-col items-center">
+                    <Headphones className={`h-7 w-7 ${rtcStats.iceState === 'connected' ? 'text-[#4BB34B]' : 'text-[#7C8594]'}`} />
+                    <span className="mt-2 text-xs text-[#A3ACBC]">
                       {rtcStats.iceState === 'connected' || rtcStats.iceState === 'completed'
-                        ? 'Собеседник на связи (аудио)'
-                        : 'Ожидание собеседника...'}
-                    </div>
-                  </>
+                        ? 'Собеседник на связи'
+                        : 'Ожидание...'}
+                    </span>
+                  </div>
                 )}
               </div>
             </div>
 
-            <div className="mx-auto flex items-center gap-3 rounded-2xl border border-white/10 bg-[#17191E] p-2.5 shadow-xl">
+            {/* Compact Floating Pill Controls */}
+            <div className="mx-auto flex flex-wrap items-center justify-center gap-1.5 rounded-2xl border border-white/10 bg-[#171A23] px-2.5 py-1.5 shadow-lg">
               <button
                 type="button"
+                title="Микрофон"
                 onClick={handleToggleMic}
-                className={`btn-tactile rounded-xl p-3 ${micMuted ? 'bg-red-500/20 text-red-400' : 'bg-white/10 text-white'}`}
+                className={`btn-tactile rounded-xl p-2 ${micMuted ? 'bg-red-500/20 text-red-400' : 'bg-white/10 text-white'}`}
               >
-                {micMuted ? <MicOff className="h-5 w-5" /> : <Mic className="h-5 w-5" />}
+                {micMuted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
               </button>
               <button
                 type="button"
+                title="Веб-камера (720p)"
                 onClick={handleToggleCam}
-                className={`btn-tactile rounded-xl p-3 ${camOff ? 'bg-white/10 text-white' : 'bg-[#0077FF] text-white'}`}
+                className={`btn-tactile rounded-xl p-2 ${camOff ? 'bg-white/10 text-white' : 'bg-[#0077FF] text-white'}`}
               >
-                {camOff ? <VideoOff className="h-5 w-5" /> : <Video className="h-5 w-5" />}
+                {camOff ? <VideoOff className="h-4 w-4" /> : <Video className="h-4 w-4" />}
               </button>
               <button
                 type="button"
+                title="Демонстрация экрана (1080p 60FPS)"
                 onClick={handleToggleScreen}
-                className={`btn-tactile rounded-xl p-3 ${screenSharing ? 'bg-[#4BB34B] text-white' : 'bg-white/10 text-white'}`}
+                className={`btn-tactile rounded-xl p-2 ${screenSharing ? 'bg-[#4BB34B] text-white' : 'bg-white/10 text-white'}`}
               >
-                <ScreenShare className="h-5 w-5" />
+                <ScreenShare className="h-4 w-4" />
               </button>
               <button
                 type="button"
-                onClick={handleLeaveCall}
-                className="btn-tactile rounded-xl bg-red-500 p-3 text-white hover:bg-red-600"
+                title="Шумоподавление DSP"
+                onClick={handleToggleDsp}
+                className={`btn-tactile inline-flex items-center gap-1 rounded-xl px-2.5 py-2 text-[11px] font-medium ${
+                  dspEnabled ? 'bg-[#4BB34B]/20 text-[#4BB34B]' : 'bg-white/10 text-[#A3ACBC]'
+                }`}
               >
-                <PhoneOff className="h-5 w-5" />
+                <Sparkles className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Шумодав</span>
+              </button>
+              <button
+                type="button"
+                title="Экономия трафика"
+                onClick={handleToggleDataSaver}
+                className={`btn-tactile inline-flex items-center gap-1 rounded-xl px-2.5 py-2 text-[11px] font-medium ${
+                  dataSaver ? 'bg-amber-500/20 text-amber-400' : 'bg-white/10 text-[#A3ACBC]'
+                }`}
+              >
+                <Gauge className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Экономия</span>
+              </button>
+              <button
+                type="button"
+                title="Завершить звонок"
+                onClick={handleLeaveCall}
+                className="btn-tactile rounded-xl bg-red-500 p-2 text-white hover:bg-red-600"
+              >
+                <PhoneOff className="h-4 w-4" />
               </button>
             </div>
           </div>
-        ) : section === 'chats' && selectedChat ? (
+        )}
+
+        {!callExpanded && section === 'chats' && selectedChat ? (
           <>
             <header className={`flex h-14 shrink-0 items-center justify-between border-b px-4 ${bgSurface}`}>
               <div className="flex items-center gap-3">
@@ -1780,7 +1960,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               )}
             </form>
           </>
-        ) : section === 'channels' && selectedChannel ? (
+        ) : !callExpanded && section === 'channels' && selectedChannel ? (
           <>
             <header className={`flex h-14 shrink-0 items-center justify-between border-b px-4 ${bgSurface}`}>
               <div className="flex items-center gap-3">
@@ -1835,7 +2015,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               </div>
             )}
           </>
-        ) : (
+        ) : !callExpanded ? (
           <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
             <VondicLogo size={52} />
             <h3 className="mt-4 text-base font-semibold">Выберите чат, канал или звонок</h3>
@@ -1843,7 +2023,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               Нажмите «+» в списке слева, чтобы создать новый диалог.
             </p>
           </div>
-        )}
+        ) : null}
       </main>
 
       {/* Persistent Incoming Call Modal (survives page reload!) */}
