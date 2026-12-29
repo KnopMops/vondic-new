@@ -32,7 +32,19 @@ function channels_controller_publish(Request $req): string {
 }
 
 function channels_controller_posts(Request $req): string {
-    return channels_service_posts($req->query("slug"));
+    $beforeStr = trim($req->query("before_ts"));
+    $limitStr = trim($req->query("limit"));
+    $beforeTs = ($beforeStr !== "") ? to_int($beforeStr) : 0;
+    $lim = ($limitStr !== "") ? to_int($limitStr) : 25;
+    return channels_service_posts($req->query("slug"), $beforeTs, $lim);
+}
+
+function channels_controller_news_feed(Request $req): string {
+    $beforeStr = trim($req->param("before_ts"));
+    $limitStr = trim($req->param("limit"));
+    $beforeTs = ($beforeStr !== "") ? to_int($beforeStr) : 0;
+    $lim = ($limitStr !== "") ? to_int($limitStr) : 20;
+    return channels_service_news_feed($req->token(), $beforeTs, $lim);
 }
 
 function channels_controller_update(Request $req): string {

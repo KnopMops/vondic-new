@@ -1,5 +1,13 @@
 import { useState, FormEvent } from 'react';
-import { Loader2, ArrowLeft, CheckCircle2, AlertTriangle, ShieldAlert, Globe } from 'lucide-react';
+import {
+  Loader2,
+  CheckCircle2,
+  AlertTriangle,
+  ShieldAlert,
+  Globe,
+  Sun,
+  Moon,
+} from 'lucide-react';
 import { VondicLogo } from '../components/VondicLogo';
 import { addAccount } from '../lib/accounts';
 import { API_BASE } from '../lib/config';
@@ -19,6 +27,13 @@ interface LoginTrackerInfo {
 }
 
 export function LoginPage({ onNavigate }: LoginPageProps) {
+  const [theme, setTheme] = useState<'light' | 'dark'>(() =>
+    localStorage.getItem('vondic_theme') === 'dark' || localStorage.getItem('vondic_theme') === 'midnight'
+      ? 'dark'
+      : 'light'
+  );
+  const dark = theme === 'dark';
+
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [twoFaRequired, setTwoFaRequired] = useState(false);
@@ -28,6 +43,12 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
   const [error, setError] = useState('');
   const [doneUser, setDoneUser] = useState('');
   const [tracker, setTracker] = useState<LoginTrackerInfo | null>(null);
+
+  function toggleTheme() {
+    const next: 'light' | 'dark' = dark ? 'light' : 'dark';
+    setTheme(next);
+    localStorage.setItem('vondic_theme', next);
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -76,69 +97,134 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
         }
       }
     } catch {
-      setError('Не удалось подключиться к серверу Vondic (127.0.0.1:8080)');
+      setError('Не удалось подключиться к серверу Vondic');
     } finally {
       setLoading(false);
     }
   }
 
+  const inputCls = dark
+    ? 'border-[#2E3C4E] bg-[#1F2C39] text-[#F5F7FA] placeholder-[#7F91A4] focus:border-[#2AABEE]'
+    : 'border-[#DCE1E8] bg-[#F8FAFC] text-[#222222] placeholder-[#8C95A2] focus:border-[#0088CC] focus:bg-white';
+  const muted = dark ? 'text-[#8B9EB0]' : 'text-[#8C8C8C]';
+  const brand = dark ? 'text-[#2AABEE]' : 'text-[#0088CC]';
+
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-[#141414] px-5 py-12 text-[#F2F3F5]">
-      <div className="w-full max-w-md">
-        <button
-          type="button"
-          onClick={() => onNavigate('/')}
-          className="mb-6 inline-flex items-center gap-1.5 text-xs text-[#8E9299] hover:text-white"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          На главную
-        </button>
+    <div
+      className={`flex min-h-screen flex-col transition-colors duration-200 selection:bg-[#0088CC]/20 ${
+        dark ? 'bg-[#17212B] text-[#F5F7FA]' : 'bg-[#FFFFFF] text-[#222222]'
+      }`}
+    >
+      {/* Minimal Top Navigation (matching LandingPage) */}
+      <header className={`border-b ${dark ? 'border-[#232E3C]' : 'border-[#EAECEF]'}`}>
+        <div className="mx-auto flex h-12 max-w-4xl items-center justify-between px-5 text-[14px]">
+          <nav className="flex items-center gap-6">
+            <button
+              type="button"
+              onClick={() => onNavigate('/')}
+              className={`transition-colors ${
+                dark ? 'text-[#8B9EB0] hover:text-[#2AABEE]' : 'text-[#555555] hover:text-[#0088CC]'
+              }`}
+            >
+              Главная
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('/web')}
+              className={`transition-colors ${
+                dark ? 'text-[#8B9EB0] hover:text-[#2AABEE]' : 'text-[#555555] hover:text-[#0088CC]'
+              }`}
+            >
+              Web-версия
+            </button>
+          </nav>
 
-        <div className="rounded-2xl border border-white/[0.08] bg-[#1E1F22] p-7 shadow-2xl">
-          <div className="mb-5 flex items-center gap-3">
-            <VondicLogo size={36} />
-            <div>
-              <h1 className="text-xl font-semibold tracking-tight text-white">Вход в Vondic</h1>
-              <p className="text-xs text-[#8E9299]">Единый аккаунт для мессенджера и сервисов</p>
-            </div>
+          <div className="flex items-center gap-3.5 text-[13px]">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              title={dark ? 'Светлая тема' : 'Тёмная тема'}
+              className={`btn-tactile flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
+                dark
+                  ? 'text-[#8B9EB0] hover:bg-[#232E3C] hover:text-[#F5F7FA]'
+                  : 'text-[#6B7685] hover:bg-[#F2F4F7] hover:text-[#222222]'
+              }`}
+            >
+              {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('/register')}
+              className={dark ? 'text-[#8B9EB0] hover:text-[#2AABEE]' : 'text-[#555555] hover:text-[#0088CC]'}
+            >
+              Регистрация
+            </button>
           </div>
+        </div>
+      </header>
 
+      <main className="mx-auto flex w-full max-w-sm flex-1 flex-col justify-center px-5 py-12">
+        <div className="flex flex-col items-center text-center">
+          <VondicLogo size={68} />
+          <h1 className="mt-4 text-[26px] font-semibold tracking-tight">Вход в Vondic</h1>
+          <p className={`mt-1 text-[14px] ${muted}`}>
+            Введите логин и пароль вашего аккаунта
+          </p>
+        </div>
+
+        <div className="mt-8">
           {doneUser ? (
-            <div className="space-y-3.5 py-4 text-center">
-              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#4BB34B]/15 text-[#4BB34B]">
+            <div className="space-y-4 text-center">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#22A06B]/15 text-[#22A06B]">
                 <CheckCircle2 className="h-6 w-6" />
               </div>
-              <p className="text-base font-semibold text-white">Вы вошли как @{doneUser}</p>
+              <p className="text-base font-semibold">Вы вошли как @{doneUser}</p>
 
               {tracker && (
-                <div className="rounded-xl border border-white/[0.08] bg-[#141414] px-3.5 py-2.5 text-left text-[11px] text-[#B5BAC1] space-y-1">
-                  <div className="flex items-center gap-1.5 font-medium text-white">
-                    <Globe className="h-3.5 w-3.5 text-[#3390EC]" />
+                <div
+                  className={`rounded-2xl border px-4 py-3 text-left text-xs space-y-1 ${
+                    dark ? 'border-[#232E3C] bg-[#1F2C39]' : 'border-[#EAECEF] bg-[#F8FAFC]'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 font-medium">
+                    <Globe className={`h-3.5 w-3.5 ${brand}`} />
                     <span>
                       {tracker.country || 'Не определено'}
                       {tracker.city ? `, ${tracker.city}` : ''} · {tracker.ip || '—'}
                     </span>
                   </div>
-                  <div className="text-[#8E9299]">
+                  <div className={muted}>
                     {tracker.device} · {tracker.browser}
                   </div>
                 </div>
               )}
 
               {tracker?.vpnWarning && (
-                <div className="flex items-center gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/12 px-3.5 py-2.5 text-left text-xs font-semibold text-amber-300">
-                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                <div
+                  className={`flex items-center gap-2.5 rounded-2xl border px-4 py-2.5 text-left text-xs font-medium ${
+                    dark
+                      ? 'border-amber-500/30 bg-amber-500/12 text-amber-300'
+                      : 'border-amber-200 bg-amber-50 text-amber-800'
+                  }`}
+                >
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" />
                   <span>Отключите VPN для корректной работы Vondic</span>
                 </div>
               )}
 
               {tracker?.securityAlert && (
-                <div className="flex items-start gap-2.5 rounded-xl border border-red-500/30 bg-red-500/12 px-3.5 py-2.5 text-left text-xs text-red-300">
-                  <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+                <div
+                  className={`flex items-start gap-2.5 rounded-2xl border px-4 py-2.5 text-left text-xs ${
+                    dark
+                      ? 'border-red-500/30 bg-red-500/12 text-red-300'
+                      : 'border-red-200 bg-red-50 text-red-700'
+                  }`}
+                >
+                  <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-red-500" />
                   <div>
                     <div className="font-semibold">Новый IP-адрес или страна</div>
-                    <div className="mt-0.5 text-[11px] text-red-200/80">
-                      Уведомление о возможном взломе отправлено на привязанную почту.
+                    <div className="mt-0.5 text-[11px] opacity-85">
+                      Уведомление отправлено на привязанную почту.
                     </div>
                   </div>
                 </div>
@@ -147,9 +233,9 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
               <button
                 type="button"
                 onClick={() => onNavigate('/web')}
-                className="btn-tactile mt-2 w-full rounded-xl bg-[#2D81E0] py-2.5 text-sm font-medium text-white hover:bg-[#3390EC]"
+                className="btn-tactile w-full rounded-full bg-[#0088CC] py-2.5 text-sm font-medium text-white hover:bg-[#0077B5]"
               >
-                Перейти в мессенджер
+                Открыть Vondic Web
               </button>
             </div>
           ) : (
@@ -157,39 +243,48 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
               {!twoFaRequired ? (
                 <>
                   <div>
-                    <label className="mb-1.5 block text-xs font-medium text-[#B5BAC1]">
-                      Имя пользователя (@username)
+                    <label className={`mb-1.5 block text-xs font-medium ${muted}`}>
+                      Имя пользователя
                     </label>
                     <input
                       type="text"
                       required
+                      autoFocus
                       value={username}
                       onChange={(e) => setUsername(e.target.value)}
-                      placeholder="andrew"
-                      className="w-full rounded-xl border border-white/[0.08] bg-[#141414] px-3.5 py-2.5 text-sm text-white placeholder-[#5C616B] focus:border-[#2D81E0] focus:outline-none"
+                      placeholder="username"
+                      className={`w-full rounded-xl border px-4 py-2.5 text-sm transition-colors focus:outline-none ${inputCls}`}
                     />
                   </div>
 
                   <div>
-                    <label className="mb-1.5 block text-xs font-medium text-[#B5BAC1]">Пароль</label>
+                    <label className={`mb-1.5 block text-xs font-medium ${muted}`}>Пароль</label>
                     <input
                       type="password"
                       required
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="••••••••"
-                      className="w-full rounded-xl border border-white/[0.08] bg-[#141414] px-3.5 py-2.5 text-sm text-white placeholder-[#5C616B] focus:border-[#2D81E0] focus:outline-none"
+                      className={`w-full rounded-xl border px-4 py-2.5 text-sm transition-colors focus:outline-none ${inputCls}`}
                     />
                   </div>
                 </>
               ) : (
                 <div className="space-y-3">
-                  <div className="rounded-xl border border-[#2D81E0]/30 bg-[#2D81E0]/10 px-3.5 py-2.5 text-xs text-[#A9D1FF]">
+                  <div
+                    className={`rounded-2xl border px-4 py-3 text-xs leading-relaxed ${
+                      dark
+                        ? 'border-[#2AABEE]/30 bg-[#2AABEE]/10 text-[#A9DCFF]'
+                        : 'border-[#0088CC]/25 bg-[#E8F6FE] text-[#006699]'
+                    }`}
+                  >
                     Двухфакторная защита (2FA) активна. Введите 6-значный код, отправленный на{' '}
-                    <span className="font-semibold text-white">{twoFaEmail || 'привязанную почту'}</span>.
+                    <span className="font-semibold">{twoFaEmail || 'привязанную почту'}</span>.
                   </div>
                   <div>
-                    <label className="mb-1.5 block text-xs font-medium text-[#B5BAC1]">Код подтверждения 2FA</label>
+                    <label className={`mb-1.5 block text-xs font-medium ${muted}`}>
+                      Код подтверждения 2FA
+                    </label>
                     <input
                       type="text"
                       inputMode="numeric"
@@ -199,10 +294,10 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
                       value={twoFaCode}
                       onChange={(e) => setTwoFaCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                       placeholder="123456"
-                      className="w-full rounded-xl border border-white/[0.08] bg-[#141414] px-3.5 py-3 text-center font-mono text-lg tracking-[0.4em] text-white placeholder-[#5C616B] focus:border-[#2D81E0] focus:outline-none"
+                      className={`w-full rounded-xl border px-4 py-3 text-center font-mono text-lg tracking-[0.4em] transition-colors focus:outline-none ${inputCls}`}
                     />
                   </div>
-                  <div className="flex items-center justify-between text-[11px]">
+                  <div className="flex items-center justify-between text-xs">
                     <button
                       type="button"
                       onClick={() => {
@@ -210,7 +305,7 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
                         setTwoFaCode('');
                         setError('');
                       }}
-                      className="text-[#8E9299] hover:text-white"
+                      className={`${muted} hover:underline`}
                     >
                       ← Изменить логин
                     </button>
@@ -224,16 +319,22 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
                           body: JSON.stringify({ username, password }),
                         });
                       }}
-                      className="text-[#3390EC] hover:underline"
+                      className={`${brand} hover:underline`}
                     >
-                      Отправить код повторно
+                      Отправить код снова
                     </button>
                   </div>
                 </div>
               )}
 
               {error && (
-                <div className="rounded-xl border border-red-500/20 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-400">
+                <div
+                  className={`rounded-xl border px-3.5 py-2.5 text-xs ${
+                    dark
+                      ? 'border-red-500/25 bg-red-500/10 text-red-400'
+                      : 'border-red-200 bg-red-50 text-red-600'
+                  }`}
+                >
                   {error}
                 </div>
               )}
@@ -241,26 +342,26 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
               <button
                 type="submit"
                 disabled={loading}
-                className="btn-tactile flex w-full items-center justify-center gap-2 rounded-xl bg-[#2D81E0] py-2.5 text-sm font-medium text-white hover:bg-[#3390EC] disabled:opacity-60"
+                className="btn-tactile flex w-full items-center justify-center gap-2 rounded-full bg-[#0088CC] py-2.5 text-sm font-medium text-white hover:bg-[#0077B5] disabled:opacity-60"
               >
                 {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-                {twoFaRequired ? 'Подтвердить 2FA и войти' : 'Войти'}
+                {twoFaRequired ? 'Подтвердить и войти' : 'Войти'}
               </button>
             </form>
           )}
 
-          <div className="mt-5 text-center text-xs text-[#8E9299]">
+          <div className={`mt-6 text-center text-[13px] ${muted}`}>
             Нет аккаунта?{' '}
             <button
               type="button"
               onClick={() => onNavigate('/register')}
-              className="font-medium text-[#3390EC] hover:underline"
+              className={`font-medium hover:underline ${brand}`}
             >
-              Зарегистрироваться
+              Создать аккаунт
             </button>
           </div>
         </div>
-      </div>
+      </main>
     </div>
   );
 }

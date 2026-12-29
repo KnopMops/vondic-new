@@ -66,6 +66,9 @@ import {
   EyeOff,
   Eraser,
   ChevronRight,
+  Newspaper,
+  RefreshCw,
+  CheckCircle2,
 } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
 import { VondicLogo } from '../components/VondicLogo';
@@ -167,12 +170,22 @@ interface ChannelItem {
 
 interface ChannelPostItem {
   id: string;
+  channel_slug?: string;
   author: string;
   text: string;
   views?: string;
   reactions?: string;
   comments_count?: string;
   created_at?: string;
+}
+
+function shuffleArray<T>(arr: T[]): T[] {
+  const copy = arr.slice();
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
 }
 
 interface MessageItem {
@@ -363,7 +376,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   const [fontSizePx, setFontSizePx] = useState(() => Number(localStorage.getItem('vondic_font_size') || '14'));
   const dark = themeMode !== 'light';
 
-  const [section, setSection] = useState<'chats' | 'channels' | 'calls' | 'friends'>('chats');
+  const [section, setSection] = useState<'chats' | 'channels' | 'news' | 'calls' | 'friends'>('chats');
   const [folder, setFolder] = useState<'all' | 'direct' | 'groups'>('all');
   const [searchQ, setSearchQ] = useState('');
   const [searchResults, setSearchResults] = useState<SearchResults | null>(null);
@@ -482,6 +495,40 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   const [allPinsModalOpen, setAllPinsModalOpen] = useState(false);
   const pinnedEntriesRef = useRef<Array<{ msg: MessageItem; scope: 'all' | 'self'; pinnedBy: string }>>([]);
   const [channelPosts, setChannelPosts] = useState<ChannelPostItem[]>([]);
+  const [hasMoreChannelPosts, setHasMoreChannelPosts] = useState(false);
+  const [loadingOlderChannelPosts, setLoadingOlderChannelPosts] = useState(false);
+  const channelListRef = useRef<HTMLDivElement | null>(null);
+  const channelBottomRef = useRef<HTMLDivElement | null>(null);
+  const skipChannelAutoScrollRef = useRef(false);
+
+  // News Feed state (shuffled unseen posts + "Вы всё просмотрели" + "Посмотреть ещё раз" + dynamic pagination)
+  const [newsPosts, setNewsPosts] = useState<ChannelPostItem[]>([]);
+  const [newsLoading, setNewsLoading] = useState(false);
+  const [newsHasMore, setNewsHasMore] = useState(false);
+  const [newsOldestTs, setNewsOldestTs] = useState<number>(0);
+  const [newsReplayMode, setNewsReplayMode] = useState(false);
+  const [newsAllSeen, setNewsAllSeen] = useState(false);
+  const [newsLoadedOnce, setNewsLoadedOnce] = useState(false);
+  const newsViewedStorageKey = active ? `vondic_news_viewed_${active.username}` : 'vondic_news_viewed';
+  const readNewsViewedSet = (): Set<string> => {
+    try {
+      const raw = localStorage.getItem(newsViewedStorageKey);
+      const arr = raw ? JSON.parse(raw) : [];
+      return new Set(Array.isArray(arr) ? arr : []);
+    } catch {
+      return new Set();
+    }
+  };
+  const markNewsViewedBatch = (ids: string[]) => {
+    if (ids.length === 0) return;
+    const set = readNewsViewedSet();
+    ids.forEach((id) => set.add(id));
+    try {
+      localStorage.setItem(newsViewedStorageKey, JSON.stringify(Array.from(set).slice(-1500)));
+    } catch {
+      // ignore quota
+    }
+  };
   const [decryptedMap, setDecryptedMap] = useState<Record<string, string>>({});
 
   // Step 2: Custom folders, polls & channel comments
@@ -1009,7 +1056,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             const np = parsed.data;
             const slug: string = np.channel_slug || '';
             if (selectedChannelRef.current && selectedChannelRef.current.slug === slug) {
-              setChannelPosts((prev) => (prev.some((p) => p.id === np.id) ? prev : [np, ...prev]));
+              setChannelPosts((prev) => (prev.some((p) => p.id === np.id) ? prev : [...prev, np]));
             }
             if (np.author !== active.username && subscribedChannelsRef.current.includes(slug)) {
               const title = np.channel_title || slug;
@@ -1035,6 +1082,9 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
           }
           if (parsed.event === 'channel.post_reacted' && parsed.data) {
             setChannelPosts((prev) =>
+              prev.map((p) => (p.id === parsed.data.id ? { ...p, reactions: parsed.data.reactions } : p))
+            );
+            setNewsPosts((prev) =>
               prev.map((p) => (p.id === parsed.data.id ? { ...p, reactions: parsed.data.reactions } : p))
             );
           }
@@ -1344,13 +1394,19 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   useEffect(() => {
     if (!selectedChannel) return;
     setChannelPosts([]);
-    fetch(`${API_BASE}/api/channels/posts?slug=${encodeURIComponent(selectedChannel.slug)}`)
+    setHasMoreChannelPosts(false);
+    setComposerMenuOpen(false);
+    setPickerOpen(false);
+    fetch(`${API_BASE}/api/channels/posts?slug=${encodeURIComponent(selectedChannel.slug)}&limit=25`)
       .then((r) => r.json())
       .then((d) => {
         if (Array.isArray(d)) {
-          setChannelPosts(d);
+          // Order oldest -> newest so new posts appear at the bottom (like Telegram)
+          const ordered = d.slice().sort((a, b) => Number(a.created_at || 0) - Number(b.created_at || 0));
+          setChannelPosts(ordered);
+          setHasMoreChannelPosts(d.length >= 25);
           if (active) {
-            d.slice(0, 10).forEach((post: ChannelPostItem) => {
+            ordered.slice(-10).forEach((post: ChannelPostItem) => {
               fetch(`${API_BASE}/api/channels/posts/view`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -1376,6 +1432,138 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
         .catch(() => {});
     }
   }, [selectedChannel?.slug, active?.token]);
+
+  useEffect(() => {
+    if (!selectedChannel) return;
+    if (skipChannelAutoScrollRef.current) {
+      skipChannelAutoScrollRef.current = false;
+      return;
+    }
+    channelBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [channelPosts.length, selectedChannel?.slug]);
+
+  async function loadOlderChannelPosts() {
+    if (!selectedChannel || loadingOlderChannelPosts || !hasMoreChannelPosts || channelPosts.length === 0) return;
+    const oldestTs = channelPosts[0]?.created_at;
+    if (!oldestTs) return;
+    setLoadingOlderChannelPosts(true);
+    const listEl = channelListRef.current;
+    const prevScrollHeight = listEl ? listEl.scrollHeight : 0;
+    try {
+      const res = await fetch(
+        `${API_BASE}/api/channels/posts?slug=${encodeURIComponent(selectedChannel.slug)}&before_ts=${encodeURIComponent(String(oldestTs))}&limit=25`
+      );
+      const d = await res.json();
+      if (Array.isArray(d) && d.length > 0) {
+        const older = d.slice().sort((a, b) => Number(a.created_at || 0) - Number(b.created_at || 0));
+        skipChannelAutoScrollRef.current = true;
+        setChannelPosts((prev) => {
+          const existing = new Set(prev.map((x) => x.id));
+          return [...older.filter((x) => !existing.has(x.id)), ...prev];
+        });
+        setHasMoreChannelPosts(d.length >= 25);
+        window.requestAnimationFrame(() => {
+          if (listEl) {
+            listEl.scrollTop = listEl.scrollHeight - prevScrollHeight;
+          }
+        });
+      } else {
+        setHasMoreChannelPosts(false);
+      }
+    } finally {
+      setLoadingOlderChannelPosts(false);
+    }
+  }
+
+  async function loadNewsFeed(opts?: { reset?: boolean; replay?: boolean }) {
+    if (!active || newsLoading) return;
+    const isReset = Boolean(opts?.reset);
+    const isReplay = opts?.replay !== undefined ? opts.replay : newsReplayMode;
+    const cursor = isReset ? 0 : newsOldestTs;
+    setNewsLoading(true);
+    try {
+      const body: Record<string, string> = { token: active.token, limit: '20' };
+      if (cursor > 0) body.before_ts = String(cursor);
+      const res = await fetch(`${API_BASE}/api/channels/feed`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const d = await res.json();
+      if (Array.isArray(d)) {
+        const hasMoreBatch = d.length >= 20;
+        const minTs = d.reduce((acc, item) => {
+          const t = Number(item.created_at || 0);
+          return t > 0 && (acc === 0 || t < acc) ? t : acc;
+        }, 0);
+        if (minTs > 0) setNewsOldestTs(minTs);
+        setNewsHasMore(hasMoreBatch);
+
+        const viewedSet = readNewsViewedSet();
+        const filtered = isReplay ? d : d.filter((p: ChannelPostItem) => !viewedSet.has(p.id));
+        const mixed = shuffleArray(filtered);
+
+        if (isReset) {
+          setNewsPosts(mixed);
+          setNewsAllSeen(mixed.length === 0 && !hasMoreBatch);
+        } else {
+          setNewsPosts((prev) => {
+            const seen = new Set(prev.map((x) => x.id));
+            const added = mixed.filter((x) => !seen.has(x.id));
+            if (added.length === 0 && !hasMoreBatch && prev.length === 0) {
+              setNewsAllSeen(true);
+            }
+            return [...prev, ...added];
+          });
+        }
+
+        if (mixed.length > 0) {
+          markNewsViewedBatch(mixed.map((p) => p.id));
+          mixed.slice(0, 12).forEach((p) => {
+            fetch(`${API_BASE}/api/channels/posts/view`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ token: active.token, post_id: p.id }),
+            }).catch(() => {});
+          });
+        }
+        setNewsLoadedOnce(true);
+      }
+    } catch {
+      // ignore
+    } finally {
+      setNewsLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (section === 'news' && active && !newsLoadedOnce) {
+      loadNewsFeed({ reset: true, replay: false });
+    }
+  }, [section, active?.token]);
+
+  async function publishChannelPost(text: string) {
+    if (!active || !selectedChannel || !text.trim()) return;
+    const res = await fetch(`${API_BASE}/api/channels/posts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: active.token, slug: selectedChannel.slug, text }),
+    });
+    const data = await res.json();
+    if (data.error) {
+      toast.error(data.message || 'Не удалось опубликовать пост');
+    } else if (data.id) {
+      setChannelPosts((prev) => (prev.some((p) => p.id === data.id) ? prev : [...prev, data]));
+    }
+  }
+
+  async function sendToActiveTarget(text: string) {
+    if (section === 'channels' && selectedChannel) {
+      await publishChannelPost(text);
+    } else {
+      await sendChatText(text);
+    }
+  }
 
   async function sendChatText(
     text: string,
@@ -1472,9 +1660,9 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       const data = await uploadSingleBlob(blob, ext, origFilename);
       if (data) {
         if (data.type === 'document') {
-          await sendChatText(`[file:${data.url}|${origFilename || data.name || 'document'}|${data.size || blob.size}]`);
+          await sendToActiveTarget(`[file:${data.url}|${origFilename || data.name || 'document'}|${data.size || blob.size}]`);
         } else {
-          await sendChatText(`[${data.type}:${data.url}]`);
+          await sendToActiveTarget(`[${data.type}:${data.url}]`);
         }
       }
     } catch {
@@ -1502,9 +1690,9 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
           if (up?.url) urls.push(up.url);
         }
         if (urls.length > 1) {
-          await sendChatText(`[album:${urls.join(',')}]`);
+          await sendToActiveTarget(`[album:${urls.join(',')}]`);
         } else if (urls.length === 1) {
-          await sendChatText(`[image:${urls[0]}]`);
+          await sendToActiveTarget(`[image:${urls[0]}]`);
         }
       } finally {
         setUploading(false);
@@ -2399,14 +2587,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       setReplyTo(null);
       await sendChatText(text, { replyTo: curReply });
     } else if (section === 'channels' && selectedChannel) {
-      const res = await fetch(`${API_BASE}/api/channels/posts`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: active.token, slug: selectedChannel.slug, text }),
-      });
-      const data = await res.json();
-      if (data.error) toast.error(data.message);
-      else if (data.id) setChannelPosts((prev) => [data, ...prev]);
+      await publishChannelPost(text);
     }
   }
 
@@ -2491,7 +2672,12 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   const hoverText = dark ? 'hover:text-[#F5F7FA]' : 'hover:text-[#222222]';
   const brandText = dark ? 'text-[#2AABEE]' : 'text-[#0088CC]';
 
-  const hasDetailOpen = Boolean(selectedChat || selectedChannel || activeCall);
+  const hasDetailOpen = Boolean(selectedChat || selectedChannel || activeCall || section === 'news');
+
+  // Show ONLY channels the user owns or subscribed to in the Channels sidebar
+  const myChannels = channels.filter(
+    (ch) => ch.owner === active.username || subscribedChannels.includes(ch.slug)
+  );
 
   const filteredChats = chats.filter((c) => {
     const title = getChatDisplayTitle(c, active.username);
@@ -2568,6 +2754,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             {(
               [
                 ['chats', MessageCircle, 'Чаты'],
+                ['news', Newspaper, 'Новости'],
                 ['channels', Megaphone, 'Каналы'],
                 ['calls', Phone, 'Звонки'],
                 ['friends', Users, 'Контакты'],
@@ -2577,7 +2764,13 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 key={key}
                 type="button"
                 title={label}
-                onClick={() => setSection(key)}
+                onClick={() => {
+                  setSection(key);
+                  if (key === 'news') {
+                    setNewsReplayMode(false);
+                    loadNewsFeed({ reset: true, replay: false });
+                  }
+                }}
                 className={`btn-tactile flex w-full flex-col items-center justify-center gap-1 rounded-xl py-2 transition-colors ${
                   section === key
                     ? dark
@@ -2672,12 +2865,12 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
         )}
       </aside>
 
-      {/* 2. Sidebar List */}
-      <section className={`${hasDetailOpen ? 'hidden md:flex' : 'flex'} w-full shrink-0 flex-col border-r md:w-80 ${bgSurface}`}>
+      {/* 2. Sidebar List (hidden in full-width News feed mode) */}
+      <section className={`${section === 'news' ? 'hidden' : hasDetailOpen ? 'hidden md:flex' : 'flex'} w-full shrink-0 flex-col border-r md:w-80 ${bgSurface}`}>
         <div className="flex items-center justify-between px-4 py-3">
           <h2 className="text-base font-bold">
             {section === 'chats' && 'Чаты'}
-            {section === 'channels' && 'Каналы'}
+            {section === 'channels' && 'Мои каналы'}
             {section === 'calls' && 'Звонки HD'}
             {section === 'friends' && 'Контакты'}
           </h2>
@@ -3103,27 +3296,37 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               )}
 
               {section === 'channels' &&
-                channels.map((ch) => (
-                  <button
-                    key={ch.slug}
-                    type="button"
-                    onClick={() => setSelectedChannel(ch)}
-                    className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ${
-                      selectedChannel?.slug === ch.slug ? bgActive : bgItem
-                    }`}
-                  >
-                    <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#0088CC] text-white">
-                      {ch.avatar_url ? (
-                        <SecureAvatarImg url={ch.avatar_url} alt={ch.title} className="h-11 w-11 rounded-full object-cover" />
-                      ) : (
-                        <Hash className="h-5 w-5" />
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-semibold">{ch.title}</div>
-                      <div className={`text-xs ${muted}`}>{ch.subscribers} подписчиков</div>
-                    </div>
-                  </button>
+                (myChannels.length === 0 ? (
+                  <div className={`px-4 py-8 text-center text-xs ${muted}`}>
+                    <Megaphone className="mx-auto mb-2 h-7 w-7 opacity-40" />
+                    <div className="font-medium">У вас пока нет подписок</div>
+                    <p className="mt-1 leading-relaxed">
+                      Найдите канал через глобальный поиск выше и нажмите «Подписаться», либо создайте свой кнопкой «+».
+                    </p>
+                  </div>
+                ) : (
+                  myChannels.map((ch) => (
+                    <button
+                      key={ch.slug}
+                      type="button"
+                      onClick={() => setSelectedChannel(ch)}
+                      className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ${
+                        selectedChannel?.slug === ch.slug ? bgActive : bgItem
+                      }`}
+                    >
+                      <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#0088CC] text-white">
+                        {ch.avatar_url ? (
+                          <SecureAvatarImg url={ch.avatar_url} alt={ch.title} className="h-11 w-11 rounded-full object-cover" />
+                        ) : (
+                          <Hash className="h-5 w-5" />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-sm font-semibold">{ch.title}</div>
+                        <div className={`text-xs ${muted}`}>{ch.subscribers} подписчиков</div>
+                      </div>
+                    </button>
+                  ))
                 ))}
 
               {section === 'calls' &&
@@ -3876,7 +4079,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             <div
               ref={msgListRef}
               onScroll={(e) => {
-                if (e.currentTarget.scrollTop < 60 && hasMoreMessages && !loadingOlder) {
+                if (e.currentTarget.scrollTop < 120 && hasMoreMessages && !loadingOlder) {
                   loadOlderMessages();
                 }
                 syncActivePinFromScroll();
@@ -4530,6 +4733,208 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               </div>
             )}
           </>
+        ) : !callExpanded && section === 'news' ? (
+          <>
+            <header className={`flex h-14 shrink-0 items-center justify-between border-b px-5 ${bgSurface}`}>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setSection('chats')}
+                  className="rounded-lg p-1.5 md:hidden"
+                >
+                  <ArrowLeft className="h-5 w-5" />
+                </button>
+                <Newspaper className={`h-5 w-5 ${brandText}`} />
+                <div>
+                  <div className="text-sm font-semibold">Новости</div>
+                  <div className={`text-[11px] ${muted}`}>
+                    {newsReplayMode ? 'Повторный просмотр всех постов' : 'Новые посты каналов вперемешку'}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={newsLoading}
+                onClick={() => {
+                  setNewsReplayMode(false);
+                  loadNewsFeed({ reset: true, replay: false });
+                }}
+                className={`btn-tactile inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium ${dividerBorder} ${muted} ${bgItem} ${hoverText}`}
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${newsLoading ? 'animate-spin' : ''}`} />
+                <span>Обновить</span>
+              </button>
+            </header>
+
+            <div
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                if (el.scrollHeight - el.scrollTop - el.clientHeight < 220 && newsHasMore && !newsLoading) {
+                  loadNewsFeed({ reset: false, replay: newsReplayMode });
+                }
+              }}
+              className="min-h-0 flex-1 overflow-y-auto p-5 space-y-4"
+            >
+              {newsPosts.map((p) => {
+                const ch = channels.find((c) => c.slug === p.channel_slug);
+                const chTitle = ch?.title || p.channel_slug || 'Канал';
+                const isOwner = ch?.owner === active.username;
+                const isSub = isOwner || (p.channel_slug ? subscribedChannels.includes(p.channel_slug) : false);
+                const postRx = parseReactions(p.reactions, active.username);
+                return (
+                  <article
+                    key={p.id}
+                    className={`mx-auto max-w-2xl rounded-2xl border p-4 shadow-xs ${
+                      dark ? 'border-[#232E3C] bg-[#17212B]' : 'border-[#EAECEF] bg-white'
+                    }`}
+                  >
+                    <div className="mb-2.5 flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (ch) {
+                            setSection('channels');
+                            setSelectedChannel(ch);
+                          }
+                        }}
+                        className="flex min-w-0 items-center gap-2.5 text-left"
+                      >
+                        <div
+                          style={{ backgroundColor: accentColor }}
+                          className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full text-xs font-semibold text-white"
+                        >
+                          {ch?.avatar_url ? (
+                            <SecureAvatarImg url={ch.avatar_url} alt={chTitle} className="h-8 w-8 rounded-full object-cover" />
+                          ) : (
+                            chTitle[0]?.toUpperCase()
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <div className={`truncate text-xs font-semibold hover:underline ${dark ? 'text-[#F5F7FA]' : 'text-[#222222]'}`}>
+                            {chTitle}
+                          </div>
+                          <div className={`text-[10px] ${muted}`}>
+                            @{p.author}{p.created_at ? ` · ${fmtTime(p.created_at)}` : ''}
+                          </div>
+                        </div>
+                      </button>
+
+                      {ch && !isOwner && (
+                        <button
+                          type="button"
+                          onClick={() => handleToggleChannelSubscription(ch)}
+                          style={!isSub ? { backgroundColor: accentColor } : undefined}
+                          className={`btn-tactile shrink-0 rounded-full px-3 py-1 text-[11px] font-medium transition-colors ${
+                            isSub
+                              ? dark
+                                ? 'border border-[#2E3C4E] bg-[#1F2C39] text-[#8B9EB0]'
+                                : 'border border-[#D8DDE3] bg-white text-[#6B7685]'
+                              : 'text-white'
+                          }`}
+                        >
+                          {isSub ? 'Вы подписаны' : 'Подписаться'}
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="text-sm leading-relaxed">
+                      <RichMessageText
+                        text={p.text}
+                        mine={false}
+                        token={active.token}
+                        onOpenLightbox={(item) => setLightboxItem(item)}
+                        onMentionClick={(uname) => handleOpenDirectChat(uname)}
+                      />
+                    </div>
+
+                    <div className={`mt-3 flex flex-wrap items-center justify-between gap-2 border-t ${dividerBorder} pt-2.5`}>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {['🔥', '👍', '❤️', '👏'].map((em) => {
+                          const cnt = postRx.counts[em] || 0;
+                          const isMine = Boolean(postRx.mineMap[em]);
+                          return (
+                            <button
+                              key={em}
+                              type="button"
+                              onClick={async () => {
+                                await fetch(`${API_BASE}/api/channels/posts/react`, {
+                                  method: 'POST',
+                                  headers: { 'Content-Type': 'application/json' },
+                                  body: JSON.stringify({ token: active.token, post_id: p.id, emoji: em }),
+                                });
+                              }}
+                              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition-colors ${
+                                isMine
+                                  ? dark
+                                    ? 'border-[#2AABEE]/50 bg-[#2AABEE]/20 text-[#2AABEE]'
+                                    : 'border-[#0088CC]/40 bg-[#E8F6FE] text-[#0088CC]'
+                                  : dark
+                                    ? 'border-[#232E3C] bg-[#202B36] hover:bg-[#2B3947]'
+                                    : 'border-[#EAECEF] bg-[#F5F7FA] hover:bg-[#E8F6FE]'
+                              }`}
+                            >
+                              <span>{em}</span>
+                              {cnt > 0 ? <span className={`text-[11px] font-medium ${isMine ? '' : muted}`}>{cnt}</span> : null}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className={`flex items-center gap-3 text-xs ${muted}`}>
+                        <span className="inline-flex items-center gap-1">
+                          <Eye className="h-3.5 w-3.5" />
+                          <span>{p.views || '1'}</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenPostComments(p)}
+                          className={`inline-flex items-center gap-1 ${brandText} hover:underline`}
+                        >
+                          <MessageSquare className="h-3.5 w-3.5" />
+                          <span>{p.comments_count || '0'} коммент.</span>
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+
+              {newsLoading && (
+                <div className={`flex items-center justify-center gap-2 py-6 text-xs ${muted}`}>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>Загрузка ленты…</span>
+                </div>
+              )}
+
+              {!newsLoading && !newsHasMore && (newsPosts.length === 0 || newsAllSeen || !newsReplayMode) && (
+                <div
+                  className={`mx-auto max-w-md rounded-2xl border p-8 text-center ${
+                    dark ? 'border-[#232E3C] bg-[#17212B]' : 'border-[#EAECEF] bg-white'
+                  }`}
+                >
+                  <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-[#22A06B]/15 text-[#22A06B]">
+                    <CheckCircle2 className="h-6 w-6" />
+                  </div>
+                  <h3 className="text-base font-semibold">Вы всё просмотрели</h3>
+                  <p className={`mt-1 text-xs ${muted}`}>
+                    Новых постов пока нет. Можно посмотреть ленту ещё раз в новом порядке.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewsReplayMode(true);
+                      setNewsAllSeen(false);
+                      loadNewsFeed({ reset: true, replay: true });
+                    }}
+                    style={{ backgroundColor: accentColor }}
+                    className="btn-tactile mt-4 inline-flex items-center gap-1.5 rounded-full px-5 py-2 text-xs font-medium text-white"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    <span>Посмотреть ещё раз</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </>
         ) : !callExpanded && section === 'channels' && selectedChannel ? (
           <>
             <header className={`flex h-14 shrink-0 items-center justify-between border-b px-4 ${bgSurface}`}>
@@ -4567,16 +4972,6 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 </button>
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                {(!selectedChannel.owner || selectedChannel.owner === active.username) && (
-                  <button
-                    type="button"
-                    onClick={() => setCreatePollTarget({ id: selectedChannel.slug, type: 'channel' })}
-                    className={`btn-tactile inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium ${dividerBorder} ${muted} ${bgItem} ${hoverText}`}
-                  >
-                    <BarChart3 className={`h-3.5 w-3.5 ${brandText}`} />
-                    <span>Опрос</span>
-                  </button>
-                )}
                 <button
                   type="button"
                   title="Настройки канала"
@@ -4609,7 +5004,33 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               </div>
             </header>
 
-            <div className="min-h-0 flex-1 overflow-y-auto p-5 space-y-4">
+            <div
+              ref={channelListRef}
+              onScroll={(e) => {
+                if (e.currentTarget.scrollTop < 120 && hasMoreChannelPosts && !loadingOlderChannelPosts) {
+                  loadOlderChannelPosts();
+                }
+              }}
+              className="min-h-0 flex-1 overflow-y-auto p-5 space-y-4"
+            >
+              {hasMoreChannelPosts && (
+                <div className="flex justify-center pb-1">
+                  <button
+                    type="button"
+                    disabled={loadingOlderChannelPosts}
+                    onClick={loadOlderChannelPosts}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[11px] font-medium transition-colors ${
+                      dark
+                        ? 'border-[#232E3C] bg-[#17212B]/90 text-[#8B9EB0] hover:text-[#F5F7FA]'
+                        : 'border-[#EAECEF] bg-white/95 text-[#6B7685] shadow-xs hover:text-[#222222]'
+                    }`}
+                  >
+                    {loadingOlderChannelPosts && <Loader2 className="h-3 w-3 animate-spin" />}
+                    <span>{loadingOlderChannelPosts ? 'Загрузка ранних постов…' : 'Загрузить ранние посты'}</span>
+                  </button>
+                </div>
+              )}
+
               {polls
                 .filter((pl) => pl.target_id === selectedChannel.slug)
                 .map((pl) => (
@@ -4652,7 +5073,9 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                           {selectedChannel.title}
                         </span>
                       </div>
-                      <span className={`text-[11px] ${muted}`}>@{p.author}</span>
+                      <span className={`text-[11px] ${muted}`}>
+                        @{p.author}{p.created_at ? ` · ${fmtTime(p.created_at)}` : ''}
+                      </span>
                     </div>
                     <div className="text-sm leading-relaxed">
                       <RichMessageText
@@ -4714,28 +5137,185 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                   </article>
                 );
               })}
+              <div ref={channelBottomRef} />
             </div>
 
             {!selectedChannel.owner || selectedChannel.owner === active.username ? (
-              <form onSubmit={handleSend} className={`flex shrink-0 items-center gap-2 border-t p-3 ${bgSurface}`}>
-                <input
-                  ref={channelInputRef}
-                  type="text"
-                  value={inputText}
-                  onContextMenu={(e) => handleInputContextMenu(e, 'channel')}
-                  onChange={(e) => setInputText(e.target.value)}
-                  placeholder="Опубликовать пост… (выделите текст + ПКМ для форматирования)"
-                  className={`flex-1 rounded-full px-4 py-2.5 text-sm focus:outline-none ${bgInput}`}
-                />
-                <button
-                  type="submit"
-                  disabled={!inputText.trim()}
-                  style={{ backgroundColor: accentColor }}
-                  className="btn-tactile flex h-10 w-10 items-center justify-center rounded-full text-white disabled:opacity-40"
+              <div className={`relative shrink-0 border-t ${bgSurface}`}>
+                {pickerOpen && (
+                  <div className="absolute bottom-full left-3 z-30 mb-2">
+                    <EmojiStickerPicker
+                      onSelectEmoji={(em) => setInputText((prev) => prev + em)}
+                      onSelectSticker={async (payload) => {
+                        setPickerOpen(false);
+                        await publishChannelPost(payload);
+                      }}
+                    />
+                  </div>
+                )}
+
+                {recording && recordMode === 'videonote' && (
+                  <div className="absolute bottom-full right-4 z-30 mb-3 flex flex-col items-center rounded-2xl border border-white/10 bg-[#141821]/95 p-3 shadow-2xl">
+                    <div className="h-36 w-36 overflow-hidden rounded-full border-2 border-red-500 bg-black">
+                      <video ref={videoNotePreviewRef} autoPlay muted playsInline className="h-full w-full scale-x-[-1] object-cover" />
+                    </div>
+                    <span className="mt-1.5 text-[11px] font-semibold text-red-400">
+                      Кружочек · 0:{String(recordSec).padStart(2, '0')}
+                    </span>
+                  </div>
+                )}
+
+                {composerMenuOpen && (
+                  <div
+                    className={`absolute bottom-full left-3 z-30 mb-2 w-56 rounded-2xl border p-1.5 shadow-xl ${bgSurface}`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setComposerMenuOpen(false);
+                        setCreatePollTarget({ id: selectedChannel.slug, type: 'channel' });
+                      }}
+                      className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium ${bgItem}`}
+                    >
+                      <BarChart3 className={`h-4 w-4 ${brandText}`} />
+                      <span>Создать опрос</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setComposerMenuOpen(false);
+                        handleToggleMediaRecord('voice');
+                      }}
+                      className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium ${bgItem}`}
+                    >
+                      <Mic className="h-4 w-4 text-[#22A06B]" />
+                      <span>Голосовое (ГС)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setComposerMenuOpen(false);
+                        handleToggleMediaRecord('videonote');
+                      }}
+                      className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium ${bgItem}`}
+                    >
+                      <CircleDot className="h-4 w-4 text-[#7C5CFF]" />
+                      <span>Видеокружочек</span>
+                    </button>
+                  </div>
+                )}
+
+                <form
+                  onSubmit={(e) => {
+                    if (recording) {
+                      e.preventDefault();
+                      handleToggleMediaRecord();
+                      return;
+                    }
+                    handleSend(e);
+                  }}
+                  className="flex items-center gap-1.5 p-3"
                 >
-                  <Send className="h-4 w-4" />
-                </button>
-              </form>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    multiple
+                    accept="image/*,video/*,.pdf,.zip,.rar,.7z,.txt,.md,.csv,.json,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.fig"
+                    onChange={handleFileSelected}
+                    className="hidden"
+                  />
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPickerOpen(false);
+                      setComposerMenuOpen((o) => !o);
+                    }}
+                    title="Опрос, голосовое (ГС), видеокружочек"
+                    className={`btn-tactile flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${
+                      composerMenuOpen
+                        ? dark
+                          ? 'bg-[#2AABEE]/20 text-[#2AABEE]'
+                          : 'bg-[#E8F6FE] text-[#0088CC]'
+                        : `${muted} ${bgItem} ${hoverText}`
+                    }`}
+                  >
+                    <Menu className="h-4 w-4" />
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={uploading}
+                    onClick={() => {
+                      setComposerMenuOpen(false);
+                      fileInputRef.current?.click();
+                    }}
+                    title="Прикрепить фото, видео или документ (до 10 МБ)"
+                    className={`btn-tactile flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${muted} ${bgItem} ${hoverText}`}
+                  >
+                    {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Paperclip className="h-4 w-4" />}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setComposerMenuOpen(false);
+                      setPickerOpen((o) => !o);
+                    }}
+                    title="Эмодзи, стикеры и GIF"
+                    className={`btn-tactile flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${
+                      pickerOpen
+                        ? dark
+                          ? 'bg-[#2AABEE]/20 text-[#2AABEE]'
+                          : 'bg-[#E8F6FE] text-[#0088CC]'
+                        : `${muted} ${bgItem} ${hoverText}`
+                    }`}
+                  >
+                    <Smile className="h-4 w-4" />
+                  </button>
+
+                  {recording ? (
+                    <div className="flex flex-1 items-center justify-between gap-2 rounded-full bg-red-500/15 px-4 py-2 text-xs font-medium text-red-500">
+                      <div className="flex items-center gap-2">
+                        <span className="h-2 w-2 animate-pulse rounded-full bg-red-500" />
+                        <span>
+                          {recordMode === 'videonote' ? 'Запись видеокружочка…' : 'Запись голосового…'} 0:{String(recordSec).padStart(2, '0')}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={cancelMediaRecord}
+                        className="rounded-full px-2 py-0.5 text-[11px] font-medium text-red-500 hover:bg-red-500/15"
+                      >
+                        Отмена
+                      </button>
+                    </div>
+                  ) : (
+                    <input
+                      ref={channelInputRef}
+                      type="text"
+                      value={inputText}
+                      onFocus={() => setComposerMenuOpen(false)}
+                      onContextMenu={(e) => handleInputContextMenu(e, 'channel')}
+                      onChange={(e) => setInputText(e.target.value)}
+                      placeholder="Опубликовать пост… (выделите текст + ПКМ для форматирования)"
+                      className={`flex-1 rounded-full px-4 py-2.5 text-sm focus:outline-none ${bgInput}`}
+                    />
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={!recording && !inputText.trim()}
+                    title={recording ? 'Остановить и отправить запись' : 'Опубликовать'}
+                    style={recording ? undefined : { backgroundColor: accentColor }}
+                    className={`btn-tactile flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white transition-opacity disabled:opacity-40 ${
+                      recording ? 'bg-red-500 hover:bg-red-600' : ''
+                    }`}
+                  >
+                    <Send className="h-4 w-4" />
+                  </button>
+                </form>
+              </div>
             ) : (
               <div className={`shrink-0 border-t py-3 text-center text-xs ${bgSurface} ${muted}`}>
                 Публиковать посты в этот канал может только владелец (@{selectedChannel.owner})
@@ -4882,7 +5462,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
         />
       )}
 
-      {commentsPost && selectedChannel && (
+      {commentsPost && (selectedChannel || commentsPost.channel_slug) && (
         <ChannelCommentsModal
           post={commentsPost}
           comments={postComments}
@@ -4893,7 +5473,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               body: JSON.stringify({
                 token: active.token,
                 post_id: commentsPost.id,
-                slug: selectedChannel.slug,
+                slug: selectedChannel?.slug || commentsPost.channel_slug || '',
                 text: txt,
               }),
             });

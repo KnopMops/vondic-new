@@ -24,6 +24,9 @@ function channels_routes(Request $req): string {
     if (route_is($req, "GET", "/api/channels/posts")) {
         return channels_controller_posts($req);
     }
+    if (route_is($req, "POST", "/api/channels/feed")) {
+        return channels_controller_news_feed($req);
+    }
     if (route_is($req, "PUT", "/api/channels/update")) {
         return channels_controller_update($req);
     }

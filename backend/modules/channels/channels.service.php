@@ -197,18 +197,42 @@ function channels_service_publish(string $token, string $slug, string $text): st
     return $out;
 }
 
-function channels_service_posts(string $slug): string {
+function channels_service_posts(string $slug, int $beforeTs = 0, int $limit = 25): string {
+    $lim = ($limit > 0 && $limit <= 100) ? $limit : 25;
+    if ($beforeTs > 0) {
+        $q = orm_table("channel_posts");
+        $q->where("channel_slug", $slug);
+        $q->whereLt("created_at", $beforeTs);
+        $q->orderBy("created_at", "DESC");
+        $q->limit($lim);
+        return vproto_decrypt_json($q->selectJson(), vproto_key());
+    }
     $cacheKey = "ch_posts:" . $slug;
     $raw = cache_get($cacheKey);
     if ($raw === "") {
         $q = orm_table("channel_posts");
         $q->where("channel_slug", $slug);
         $q->orderBy("created_at", "DESC");
-        $q->limit(50);
+        $q->limit($lim);
         $raw = $q->selectJson();
         cache_set($cacheKey, $raw, 60);
     }
     return vproto_decrypt_json($raw, vproto_key());
+}
+
+function channels_service_news_feed(string $token, int $beforeTs = 0, int $limit = 20): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $lim = ($limit > 0 && $limit <= 60) ? $limit : 20;
+    $q = orm_table("channel_posts");
+    if ($beforeTs > 0) {
+        $q->whereLt("created_at", $beforeTs);
+    }
+    $q->orderBy("created_at", "DESC");
+    $q->limit($lim);
+    return vproto_decrypt_json($q->selectJson(), vproto_key());
 }
 
 function channels_service_update(
