@@ -90,6 +90,13 @@ import {
 } from '../components/EcosystemOverlays';
 import { ensureE2eeKeypair, e2eeEncrypt, e2eeDecrypt } from '../lib/e2ee';
 import { notifyIncomingMessage } from '../lib/notifications';
+import { useSecureMedia } from '../lib/mediaLoader';
+
+function SecureAvatarImg({ url, alt, className }: { url: string; alt: string; className: string }) {
+  const src = useSecureMedia(url);
+  if (!src) return null;
+  return <img src={src} alt={alt} className={className} />;
+}
 import {
   getAccounts,
   getActiveAccount,
@@ -2586,7 +2593,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                       >
                         <div className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-sm font-bold text-white ${isBot ? 'bg-gradient-to-br from-[#0077FF] to-[#06B6D4]' : 'bg-gradient-to-br from-[#0077FF] to-[#7C3AED]'}`}>
                           {c.avatar_url ? (
-                            <img src={resolveMediaUrl(c.avatar_url)} alt={displayTitle} className="h-11 w-11 rounded-full object-cover" />
+                            <SecureAvatarImg url={c.avatar_url} alt={displayTitle} className="h-11 w-11 rounded-full object-cover" />
                           ) : isBot ? (
                             <BotIcon className="h-5 w-5" />
                           ) : (
@@ -3143,8 +3150,8 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                   className="flex min-w-0 items-center gap-3 rounded-xl px-1.5 py-1 text-left transition-colors hover:bg-white/[0.05]"
                 >
                   {selectedChat.avatar_url ? (
-                    <img
-                      src={resolveMediaUrl(selectedChat.avatar_url)}
+                    <SecureAvatarImg
+                      url={selectedChat.avatar_url}
                       alt={getChatDisplayTitle(selectedChat, active.username)}
                       className="h-9 w-9 shrink-0 rounded-full object-cover"
                     />

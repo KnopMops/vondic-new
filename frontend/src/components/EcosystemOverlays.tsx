@@ -14,8 +14,33 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { API_BASE, resolveMediaUrl } from '../lib/config';
+import { API_BASE } from '../lib/config';
 import { safeExternalUrl } from '../lib/security';
+import { useSecureMedia } from '../lib/mediaLoader';
+
+function SecureStoryImg({ url, alt, className }: { url: string; alt: string; className: string }) {
+  const src = useSecureMedia(url);
+  if (!src) return null;
+  return <img src={src} alt={alt} className={className} />;
+}
+
+function SecureStoryVideo({
+  url,
+  muted,
+  loop,
+  onEnded,
+  className,
+}: {
+  url: string;
+  muted: boolean;
+  loop?: boolean;
+  onEnded?: () => void;
+  className: string;
+}) {
+  const src = useSecureMedia(url);
+  if (!src) return null;
+  return <video src={src} autoPlay playsInline muted={muted} loop={loop} onEnded={onEnded} className={className} />;
+}
 
 const MAX_STORY_BYTES = 10 * 1024 * 1024;
 
@@ -78,7 +103,7 @@ export function StoriesStrip({
               className="flex h-11 w-11 items-center justify-center overflow-hidden rounded-full border-2 border-[#151821] text-xs font-bold text-white"
             >
               {st.media_url && !isVideoMediaUrl(st.media_url) ? (
-                <img src={resolveMediaUrl(st.media_url)} alt={st.author} className="h-full w-full object-cover" />
+                <SecureStoryImg url={st.media_url} alt={st.author} className="h-full w-full object-cover" />
               ) : st.media_url && isVideoMediaUrl(st.media_url) ? (
                 <Film className="h-4 w-4 text-white" />
               ) : (
@@ -138,17 +163,15 @@ export function StoryViewerModal({
         className="relative flex h-[540px] w-full max-w-[340px] flex-col justify-between overflow-hidden rounded-3xl border border-white/15 p-4 shadow-2xl"
       >
         {story.media_url && isVideo ? (
-          <video
-            src={resolveMediaUrl(story.media_url)}
-            autoPlay
-            playsInline
+          <SecureStoryVideo
+            url={story.media_url}
             muted={muted}
             onEnded={onClose}
             className="absolute inset-0 h-full w-full bg-black object-cover"
           />
         ) : story.media_url ? (
-          <img
-            src={resolveMediaUrl(story.media_url)}
+          <SecureStoryImg
+            url={story.media_url}
             alt=""
             className="pointer-events-none absolute inset-0 h-full w-full object-cover"
           />
@@ -304,17 +327,15 @@ export function CreateStoryModal({
           className="relative flex h-48 items-center justify-center overflow-hidden rounded-2xl p-4 text-center text-sm font-semibold text-white"
         >
           {mediaUrl && mediaKind === 'video' ? (
-            <video
-              src={resolveMediaUrl(mediaUrl)}
-              autoPlay
+            <SecureStoryVideo
+              url={mediaUrl}
               muted
               loop
-              playsInline
               className="absolute inset-0 h-full w-full bg-black object-cover"
             />
           ) : mediaUrl ? (
-            <img
-              src={resolveMediaUrl(mediaUrl)}
+            <SecureStoryImg
+              url={mediaUrl}
               alt="Превью истории"
               className="absolute inset-0 h-full w-full object-cover"
             />

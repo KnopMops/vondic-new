@@ -31,7 +31,7 @@ function isProtectedBackendUrl(urlStr: string): boolean {
     const parsed = new URL(urlStr, window.location.origin);
     const p = parsed.pathname;
     if (p === '/api/csrf') return false;
-    return p.startsWith('/api/') || p === '/api' || p === '/graphql' || p === '/oauth/authorize';
+    return p.startsWith('/api/') || p === '/api' || p.startsWith('/media/') || p === '/graphql' || p === '/oauth/authorize';
   } catch {
     return false;
   }

@@ -23,6 +23,13 @@ import {
 import { toast } from 'sonner';
 import { API_BASE, resolveMediaUrl } from '../lib/config';
 import { exportChatHistory } from './EcosystemOverlays';
+import { useSecureMedia, downloadSecureMedia } from '../lib/mediaLoader';
+
+function SecureThumb({ rawUrl, className }: { rawUrl: string; className: string }) {
+  const src = useSecureMedia(rawUrl);
+  if (!src) return <div className={`${className} bg-white/5`} />;
+  return <img src={src} alt="" className={className} />;
+}
 
 export interface EditableChat {
   id: string;
@@ -294,9 +301,8 @@ export function ChatSettingsModal({
         <div className="flex items-center justify-between border-b border-white/[0.07] px-5 py-4">
           <div className="flex items-center gap-3 min-w-0">
             {avatarUrl ? (
-              <img
-                src={resolveMediaUrl(avatarUrl)}
-                alt={displayTitle}
+              <SecureThumb
+                rawUrl={avatarUrl}
                 className="h-11 w-11 shrink-0 rounded-full object-cover ring-2 ring-white/10"
               />
             ) : (
@@ -665,9 +671,14 @@ export function ChatSettingsModal({
                             ? m.text.slice(7, -1).split(',')[0]
                             : '';
                         return raw ? (
-                          <a key={m.id} href={resolveMediaUrl(raw)} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-xl bg-black/30">
-                            <img src={resolveMediaUrl(raw)} alt="" className="h-24 w-full object-cover" />
-                          </a>
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => downloadSecureMedia(raw)}
+                            className="block overflow-hidden rounded-xl bg-black/30"
+                          >
+                            <SecureThumb rawUrl={raw} className="h-24 w-full object-cover" />
+                          </button>
                         ) : (
                           <div key={m.id} className="flex h-24 items-center justify-center rounded-xl bg-white/5 text-[11px]">🎬 Видео</div>
                         );
@@ -684,16 +695,15 @@ export function ChatSettingsModal({
                       {docs.map((m) => {
                         const [u, nm] = m.text.slice(6, -1).split('|');
                         return (
-                          <a
+                          <button
                             key={m.id}
-                            href={resolveMediaUrl(u || '')}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-white/[0.03] px-3 py-2 text-xs hover:bg-white/[0.07]"
+                            type="button"
+                            onClick={() => downloadSecureMedia(u || '', nm || 'document')}
+                            className="flex w-full items-center justify-between rounded-xl border border-white/[0.06] bg-white/[0.03] px-3 py-2 text-left text-xs hover:bg-white/[0.07]"
                           >
                             <span className="truncate font-medium">📎 {nm || 'Документ'}</span>
                             <Download className="h-3.5 w-3.5 text-[#4F9EFF]" />
-                          </a>
+                          </button>
                         );
                       })}
                     </div>

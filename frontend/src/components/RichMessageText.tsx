@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Copy, Check, FileText, Download, Play, Volume2, VolumeX, ExternalLink, Maximize2, PhoneCall, PhoneMissed } from 'lucide-react';
 import { API_BASE } from '../lib/config';
 import { safeExternalUrl } from '../lib/security';
+import { useSecureMedia, downloadSecureMedia } from '../lib/mediaLoader';
 
 export interface LightboxItem {
   url: string;
@@ -89,6 +90,7 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
 }
 
 function VideoNoteCircle({ src }: { src: string }) {
+  const blobSrc = useSecureMedia(src);
   const vref = useRef<HTMLVideoElement | null>(null);
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
@@ -125,21 +127,23 @@ function VideoNoteCircle({ src }: { src: string }) {
         onClick={togglePlay}
         className="relative h-[200px] w-[200px] cursor-pointer overflow-hidden rounded-full bg-black shadow-lg"
       >
-        <video
-          ref={vref}
-          src={src}
-          muted={muted}
-          playsInline
-          onEnded={() => {
-            setPlaying(false);
-            setProgress(0);
-          }}
-          onTimeUpdate={(e) => {
-            const v = e.currentTarget;
-            if (v.duration > 0) setProgress(v.currentTime / v.duration);
-          }}
-          className="h-full w-full object-cover"
-        />
+        {blobSrc && (
+          <video
+            ref={vref}
+            src={blobSrc}
+            muted={muted}
+            playsInline
+            onEnded={() => {
+              setPlaying(false);
+              setProgress(0);
+            }}
+            onTimeUpdate={(e) => {
+              const v = e.currentTarget;
+              if (v.duration > 0) setProgress(v.currentTime / v.duration);
+            }}
+            className="h-full w-full object-cover"
+          />
+        )}
         {!playing && (
           <div className="absolute inset-0 flex items-center justify-center bg-black/35">
             <div className="flex h-12 w-12 items-center justify-center rounded-full bg-white/20 backdrop-blur-md">
@@ -378,6 +382,63 @@ interface RichMessageTextProps {
   onCallBack?: () => void;
 }
 
+function SecureImageTile({
+  rawUrl,
+  className,
+  onClick,
+  showExpand,
+}: {
+  rawUrl: string;
+  className: string;
+  onClick?: () => void;
+  showExpand?: boolean;
+}) {
+  const src = useSecureMedia(rawUrl);
+  return (
+    <button type="button" onClick={onClick} className="group relative block overflow-hidden rounded-xl bg-black/25">
+      {src ? (
+        <img src={src} alt="Фото" className={className} />
+      ) : (
+        <div className="flex h-36 w-48 items-center justify-center text-[11px] text-white/60">Загрузка фото…</div>
+      )}
+      {showExpand && (
+        <span className="absolute right-2 top-2 rounded-lg bg-black/60 p-1.5 text-white opacity-0 transition-opacity group-hover:opacity-100">
+          <Maximize2 className="h-3.5 w-3.5" />
+        </span>
+      )}
+    </button>
+  );
+}
+
+function SecureVideoTile({ rawUrl, onExpand }: { rawUrl: string; onExpand: () => void }) {
+  const src = useSecureMedia(rawUrl);
+  return (
+    <div className="relative overflow-hidden rounded-xl bg-black">
+      {src ? (
+        <video src={src} controls className="max-h-72 w-full rounded-xl" />
+      ) : (
+        <div className="flex h-40 w-64 items-center justify-center text-xs text-white/60">Загрузка видео…</div>
+      )}
+      <button
+        type="button"
+        onClick={onExpand}
+        title="На весь экран"
+        className="absolute right-2 top-2 rounded-lg bg-black/65 p-1.5 text-white hover:bg-black"
+      >
+        <Maximize2 className="h-3.5 w-3.5" />
+      </button>
+    </div>
+  );
+}
+
+function SecureAudioPlayer({ rawUrl }: { rawUrl: string }) {
+  const src = useSecureMedia(rawUrl);
+  if (!src) {
+    return <div className="px-2 py-1 text-xs opacity-70">Загрузка голосового…</div>;
+  }
+  return <audio src={src} controls className="h-9 max-w-[260px]" />;
+}
+
 export function RichMessageText({
   text,
   mine,
@@ -442,18 +503,12 @@ export function RichMessageText({
     return (
       <div className={`grid gap-1.5 ${urls.length === 2 ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-3'}`}>
         {urls.map((u, idx) => (
-          <button
+          <SecureImageTile
             key={`${u}-${idx}`}
-            type="button"
+            rawUrl={u}
+            className="h-36 w-full object-cover transition-transform duration-200 group-hover:scale-105"
             onClick={() => onOpenLightbox({ url: u, kind: 'image', gallery: urls, index: idx })}
-            className="group relative overflow-hidden rounded-xl bg-black/30"
-          >
-            <img
-              src={u}
-              alt="Фото"
-              className="h-36 w-full object-cover transition-transform duration-200 group-hover:scale-105"
-            />
-          </button>
+          />
         ))}
       </div>
     );
@@ -462,16 +517,12 @@ export function RichMessageText({
   if (trimmed.startsWith('[image:') && trimmed.endsWith(']')) {
     const src = resolveMediaUrl(trimmed.slice(7, -1));
     return (
-      <button
-        type="button"
+      <SecureImageTile
+        rawUrl={src}
+        className="max-h-72 rounded-xl object-cover"
+        showExpand
         onClick={() => onOpenLightbox({ url: src, kind: 'image' })}
-        className="group relative block overflow-hidden rounded-xl"
-      >
-        <img src={src} alt="Фото" className="max-h-72 rounded-xl object-cover" />
-        <span className="absolute right-2 top-2 rounded-lg bg-black/60 p-1.5 text-white opacity-0 transition-opacity group-hover:opacity-100">
-          <Maximize2 className="h-3.5 w-3.5" />
-        </span>
-      </button>
+      />
     );
   }
 
@@ -482,24 +533,12 @@ export function RichMessageText({
 
   if (trimmed.startsWith('[video:') && trimmed.endsWith(']')) {
     const src = resolveMediaUrl(trimmed.slice(7, -1));
-    return (
-      <div className="relative overflow-hidden rounded-xl bg-black">
-        <video src={src} controls className="max-h-72 w-full rounded-xl" />
-        <button
-          type="button"
-          onClick={() => onOpenLightbox({ url: src, kind: 'video' })}
-          title="На весь экран"
-          className="absolute right-2 top-2 rounded-lg bg-black/65 p-1.5 text-white hover:bg-black"
-        >
-          <Maximize2 className="h-3.5 w-3.5" />
-        </button>
-      </div>
-    );
+    return <SecureVideoTile rawUrl={src} onExpand={() => onOpenLightbox({ url: src, kind: 'video' })} />;
   }
 
   if (trimmed.startsWith('[audio:') && trimmed.endsWith(']')) {
     const src = resolveMediaUrl(trimmed.slice(7, -1));
-    return <audio src={src} controls className="h-9 max-w-[260px]" />;
+    return <SecureAudioPlayer rawUrl={src} />;
   }
 
   if (trimmed.startsWith('[file:') && trimmed.endsWith(']')) {
@@ -509,12 +548,10 @@ export function RichMessageText({
     const ext = fileName.includes('.') ? fileName.split('.').pop()?.toUpperCase() : 'FILE';
     const sizeText = formatBytes(rawSize || '');
     return (
-      <a
-        href={href}
-        download={fileName}
-        target="_blank"
-        rel="noopener noreferrer"
-        className={`flex items-center gap-3 rounded-xl px-3 py-2.5 transition-colors ${
+      <button
+        type="button"
+        onClick={() => downloadSecureMedia(href, fileName)}
+        className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ${
           mine ? 'bg-black/20 hover:bg-black/30' : 'bg-white/[0.06] hover:bg-white/[0.1]'
         }`}
       >
@@ -527,7 +564,7 @@ export function RichMessageText({
           <div className="text-[10px] opacity-75">{sizeText || 'Документ'} · Нажмите, чтобы скачать</div>
         </div>
         <Download className="h-4 w-4 shrink-0 opacity-80" />
-      </a>
+      </button>
     );
   }
 

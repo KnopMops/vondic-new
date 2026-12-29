@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { X, Download, ChevronLeft, ChevronRight, ZoomIn, ZoomOut, Forward, Search } from 'lucide-react';
 import type { LightboxItem } from './RichMessageText';
+import { useSecureMedia, downloadSecureMedia } from '../lib/mediaLoader';
 
 export function MediaLightbox({ item, onClose }: { item: LightboxItem; onClose: () => void }) {
   const gallery = item.gallery && item.gallery.length > 0 ? item.gallery : [item.url];
@@ -8,6 +9,7 @@ export function MediaLightbox({ item, onClose }: { item: LightboxItem; onClose: 
   const [zoom, setZoom] = useState(1);
 
   const currentUrl = gallery[idx] || item.url;
+  const resolvedSrc = useSecureMedia(currentUrl);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -49,16 +51,14 @@ export function MediaLightbox({ item, onClose }: { item: LightboxItem; onClose: 
             </button>
           </>
         )}
-        <a
-          href={currentUrl}
-          download
-          target="_blank"
-          rel="noopener noreferrer"
+        <button
+          type="button"
+          onClick={() => downloadSecureMedia(currentUrl)}
           className="rounded-lg p-1.5 text-[#A3ACBC] hover:bg-white/10 hover:text-white"
           title="Скачать"
         >
           <Download className="h-4 w-4" />
-        </a>
+        </button>
         <button
           type="button"
           onClick={onClose}
@@ -95,11 +95,13 @@ export function MediaLightbox({ item, onClose }: { item: LightboxItem; onClose: 
       )}
 
       <div onClick={(e) => e.stopPropagation()} className="max-h-[85vh] max-w-[90vw] overflow-auto">
-        {item.kind === 'video' ? (
-          <video src={currentUrl} controls autoPlay className="max-h-[82vh] max-w-[88vw] rounded-xl shadow-2xl" />
+        {!resolvedSrc ? (
+          <div className="px-8 py-12 text-xs text-white/70">Загрузка защищённого медиа…</div>
+        ) : item.kind === 'video' ? (
+          <video src={resolvedSrc} controls autoPlay className="max-h-[82vh] max-w-[88vw] rounded-xl shadow-2xl" />
         ) : (
           <img
-            src={currentUrl}
+            src={resolvedSrc}
             alt="Просмотр"
             style={{ transform: `scale(${zoom})` }}
             className="max-h-[82vh] max-w-[88vw] rounded-xl object-contain transition-transform duration-150"
