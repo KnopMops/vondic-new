@@ -225,10 +225,12 @@ function GroupPeerTile({
   peer,
   volume,
   accentColor,
+  onExpand,
 }: {
   peer: GroupRemotePeer;
   volume: number;
   accentColor: string;
+  onExpand?: () => void;
 }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -245,12 +247,15 @@ function GroupPeerTile({
   }, [peer.stream, peer.hasVideo, volume]);
 
   return (
-    <div className="relative flex min-h-0 flex-col items-center justify-center overflow-hidden rounded-xl border-2 border-white/[0.08] bg-[#151821]">
+    <div
+      onClick={onExpand}
+      className="relative h-full w-full min-h-0 min-w-0 cursor-pointer overflow-hidden rounded-xl border-2 border-white/[0.08] bg-[#0D1117]"
+    >
       <audio ref={audioRef} autoPlay />
       {peer.hasVideo ? (
-        <video ref={videoRef} autoPlay muted playsInline className="h-full w-full bg-black object-contain" />
+        <video ref={videoRef} autoPlay muted playsInline className="absolute inset-0 h-full w-full bg-black object-contain" />
       ) : (
-        <div className="flex flex-col items-center">
+        <div className="flex h-full w-full flex-col items-center justify-center">
           <div
             style={{ backgroundColor: accentColor }}
             className="flex h-12 w-12 items-center justify-center rounded-full text-base font-bold text-white ring-4 ring-white/10"
@@ -260,10 +265,10 @@ function GroupPeerTile({
           <span className="mt-2 text-xs font-medium text-white">@{peer.username}</span>
         </div>
       )}
-      <span className="absolute bottom-2 left-2 rounded-md bg-black/60 px-2 py-0.5 text-[10px] text-white">
+      <span className="absolute bottom-2 left-2 z-10 rounded-md bg-black/65 px-2 py-0.5 text-[10px] text-white">
         @{peer.username}
       </span>
-      <span className="absolute top-2 right-2 rounded bg-black/60 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-[#7CC0FF]">
+      <span className="absolute top-2 right-2 z-10 rounded bg-black/65 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-[#7CC0FF]">
         {peer.iceState === 'connected' || peer.iceState === 'completed' ? 'HD' : '…'}
       </span>
     </div>
@@ -2060,7 +2065,6 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       );
     }
     rtc.dataSaver = dataSaver;
-    rtcRef.current = rtc;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
@@ -2112,6 +2116,8 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
         // cancelled
       }
     }
+    // Expose rtcRef AFTER local mic/video tracks are ready so incoming offers always answer with audio!
+    rtcRef.current = rtc;
     rtc.sendJoin();
   }
 
@@ -3685,8 +3691,13 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
 
         {activeCall && !callCollapsed && (
           <div
-            className={`flex shrink-0 flex-col justify-between border-b p-3.5 transition-all ${
-              callExpanded ? 'flex-1' : 'h-[280px] sm:h-[300px]'
+            onClick={() => {
+              if (remoteAudioRef.current && remoteAudioRef.current.paused && remoteStreamRef.current) {
+                remoteAudioRef.current.play().catch(() => {});
+              }
+            }}
+            className={`flex shrink-0 flex-col justify-between overflow-hidden border-b p-3.5 transition-all ${
+              callExpanded ? 'flex-1' : 'h-[300px] sm:h-[340px]'
             } ${dark ? 'border-[#262932] bg-[#0B0D12]' : 'border-[#DCE1E6] bg-[#14171F] text-white'}`}
           >
             {/* Vondic Studio Call Header (Mockup-aligned) */}
@@ -3771,25 +3782,31 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               </div>
             )}
 
-            {/* Compact Video / Participant Tiles (1-on-1 OR Group Mesh Multi-Peer!) */}
+            {/* Compact Video / Participant Tiles (clean aspect-preserving scaling, click video to expand) */}
             <div
-              className={`my-2 grid min-h-0 flex-1 gap-2.5 ${
+              className={`my-2 grid min-h-0 min-w-0 flex-1 auto-rows-fr gap-2.5 overflow-hidden ${
                 (activeCall.is_group === 't' || activeCall.is_group === 'true') && groupPeers.length >= 2
                   ? 'grid-cols-2 sm:grid-cols-3'
                   : 'grid-cols-2'
               }`}
             >
               <div
-                className={`relative flex min-h-0 flex-col items-center justify-center overflow-hidden rounded-xl border-2 bg-[#151821] transition-all ${
+                onClick={() => {
+                  if (screenSharing || !camOff) setCallExpanded((v) => !v);
+                }}
+                title={screenSharing || !camOff ? 'Нажмите, чтобы развернуть / свернуть' : undefined}
+                className={`relative h-full w-full min-h-0 min-w-0 overflow-hidden rounded-xl border-2 bg-[#0D1117] transition-all ${
+                  screenSharing || !camOff ? 'cursor-pointer' : ''
+                } ${
                   localSpeaking ? 'border-[#4BB34B] shadow-[0_0_20px_rgba(75,179,75,0.35)]' : 'border-white/[0.08]'
                 }`}
               >
                 {screenSharing ? (
-                  <video ref={screenVideoRef} autoPlay muted playsInline className="h-full w-full object-contain" />
+                  <video ref={screenVideoRef} autoPlay muted playsInline className="absolute inset-0 h-full w-full bg-black object-contain" />
                 ) : !camOff ? (
-                  <video ref={localVideoRef} autoPlay muted playsInline className="h-full w-full object-cover" />
+                  <video ref={localVideoRef} autoPlay muted playsInline className="absolute inset-0 h-full w-full scale-x-[-1] bg-black object-contain" />
                 ) : (
-                  <div className="flex flex-col items-center">
+                  <div className="flex h-full w-full flex-col items-center justify-center">
                     <div
                       style={{ backgroundColor: accentColor }}
                       className={`flex h-12 w-12 items-center justify-center rounded-full text-base font-bold text-white transition-all ${
@@ -3801,7 +3818,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                     <span className="mt-2 text-xs font-medium text-white">@{active.username}</span>
                   </div>
                 )}
-                <span className="absolute bottom-2 left-2 rounded-md bg-black/60 px-2 py-0.5 text-[10px] text-white">
+                <span className="absolute bottom-2 left-2 z-10 rounded-md bg-black/65 px-2 py-0.5 text-[10px] text-white">
                   Вы {pttMode ? (pttHolding ? '· PTT ГОВОРИТЕ' : '· PTT (Space)') : micMuted ? '(выкл.)' : dspEnabled ? '· DSP' : ''}
                 </span>
               </div>
@@ -3809,10 +3826,16 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               {activeCall.is_group === 't' || activeCall.is_group === 'true' ? (
                 groupPeers.length > 0 ? (
                   groupPeers.map((gp) => (
-                    <GroupPeerTile key={gp.username} peer={gp} volume={remoteVolume} accentColor={accentColor} />
+                    <GroupPeerTile
+                      key={gp.username}
+                      peer={gp}
+                      volume={remoteVolume}
+                      accentColor={accentColor}
+                      onExpand={() => gp.hasVideo && setCallExpanded((v) => !v)}
+                    />
                   ))
                 ) : (
-                  <div className="relative flex min-h-0 flex-col items-center justify-center overflow-hidden rounded-xl border-2 border-white/[0.08] bg-[#151821]">
+                  <div className="relative flex h-full w-full min-h-0 min-w-0 flex-col items-center justify-center overflow-hidden rounded-xl border-2 border-white/[0.08] bg-[#0D1117]">
                     <Users className="h-7 w-7 text-[#7C8594]" />
                     <span className="mt-2 text-xs text-[#A3ACBC]">
                       Групповой звонок · {activeCall.participants || '1'} уч.
@@ -3822,14 +3845,20 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 )
               ) : (
                 <div
-                  className={`relative flex min-h-0 flex-col items-center justify-center overflow-hidden rounded-xl border-2 bg-[#151821] transition-all ${
+                  onClick={() => {
+                    if (hasRemoteVideo) setCallExpanded((v) => !v);
+                  }}
+                  title={hasRemoteVideo ? 'Нажмите, чтобы развернуть / свернуть' : undefined}
+                  className={`relative h-full w-full min-h-0 min-w-0 overflow-hidden rounded-xl border-2 bg-[#0D1117] transition-all ${
+                    hasRemoteVideo ? 'cursor-pointer' : ''
+                  } ${
                     remoteSpeaking ? 'border-[#4BB34B] shadow-[0_0_20px_rgba(75,179,75,0.35)]' : 'border-white/[0.08]'
                   }`}
                 >
                   {hasRemoteVideo ? (
-                    <video ref={remoteVideoRef} autoPlay muted playsInline className="h-full w-full bg-black object-contain" />
+                    <video ref={remoteVideoRef} autoPlay muted playsInline className="absolute inset-0 h-full w-full bg-black object-contain" />
                   ) : (
-                    <div className="flex flex-col items-center">
+                    <div className="flex h-full w-full flex-col items-center justify-center">
                       <Headphones className={`h-7 w-7 ${rtcStats.iceState === 'connected' ? 'text-[#4BB34B]' : 'text-[#7C8594]'}`} />
                       <span className="mt-2 text-xs text-[#A3ACBC]">
                         {rtcStats.iceState === 'connected' || rtcStats.iceState === 'completed'
@@ -3838,7 +3867,10 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                       </span>
                     </div>
                   )}
-                  <div className="absolute bottom-2 right-2 flex items-center gap-1.5 rounded-lg bg-black/65 px-2 py-1 text-[10px] text-white">
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="absolute bottom-2 right-2 z-10 flex items-center gap-1.5 rounded-lg bg-black/65 px-2 py-1 text-[10px] text-white"
+                  >
                     <Volume2 className="h-3 w-3 text-[#4F9EFF]" />
                     <input
                       type="range"
@@ -3856,7 +3888,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                     />
                     <span>{Math.round(remoteVolume * 100)}%</span>
                   </div>
-                  <span className="absolute top-2 right-2 rounded bg-black/60 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-[#7CC0FF]">
+                  <span className="absolute top-2 right-2 z-10 rounded bg-black/65 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-[#7CC0FF]">
                     {sfuMode === 'sfu' ? 'LiveKit SFU' : 'P2P HD'}
                   </span>
                 </div>

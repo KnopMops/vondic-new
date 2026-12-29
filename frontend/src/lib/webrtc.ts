@@ -37,6 +37,9 @@ export class AudioDspProcessor {
     if (!rawTrack || !enabled) return rawTrack;
     try {
       const ctx = new AudioContext({ sampleRate: 48000 });
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
       const src = ctx.createMediaStreamSource(new MediaStream([rawTrack]));
 
       // Cut low-frequency rumble, desk thumps, and fan hum (< 85 Hz)
@@ -73,13 +76,22 @@ export class AudioDspProcessor {
   }
 }
 
+function findTransceiver(pc: RTCPeerConnection, kind: 'audio' | 'video'): RTCRtpTransceiver | undefined {
+  return pc.getTransceivers().find(
+    (t) =>
+      t.currentDirection !== 'stopped' &&
+      (t.receiver?.track?.kind === kind || t.sender?.track?.kind === kind)
+  );
+}
+
 export class VondicRtcSession {
   public pc: RTCPeerConnection;
   private getWs: () => WebSocket | null;
   private roomId: string;
   private username: string;
-  private audioTransceiver: RTCRtpTransceiver;
-  private videoTransceiver: RTCRtpTransceiver;
+  private localAudioTrack: MediaStreamTrack | null = null;
+  private localVideoTrack: MediaStreamTrack | null = null;
+  private isScreenShare = false;
   private remoteStream: MediaStream;
   private pendingIce: RTCIceCandidateInit[] = [];
   private statsTimer: number | null = null;
@@ -105,10 +117,10 @@ export class VondicRtcSession {
       ? [{ urls: customStun }, ...DEFAULT_STUN_SERVERS]
       : DEFAULT_STUN_SERVERS;
 
+    // IMPORTANT: Do NOT call addTransceiver() in the constructor!
+    // In Unified Plan WebRTC, pre-added addTransceiver() entries do NOT match
+    // incoming offer m-lines on the answerer side, causing one-way audio!
     this.pc = new RTCPeerConnection({ iceServers });
-
-    this.audioTransceiver = this.pc.addTransceiver('audio', { direction: 'sendrecv' });
-    this.videoTransceiver = this.pc.addTransceiver('video', { direction: 'sendrecv' });
 
     this.pc.onicecandidate = (ev) => {
       if (ev.candidate) {
@@ -141,19 +153,19 @@ export class VondicRtcSession {
       if (!this.remoteStream.getTracks().some((t) => t.id === track.id)) {
         this.remoteStream.addTrack(track);
       }
-      const checkVideo = () => {
+      const checkMedia = () => {
         const hasLiveVideo = this.remoteStream
           .getVideoTracks()
           .some((t) => t.readyState === 'live' && !t.muted);
         onRemoteStream(this.remoteStream, hasLiveVideo);
       };
-      track.onunmute = checkVideo;
-      track.onmute = checkVideo;
+      track.onunmute = checkMedia;
+      track.onmute = checkMedia;
       track.onended = () => {
         this.remoteStream.removeTrack(track);
-        checkVideo();
+        checkMedia();
       };
-      checkVideo();
+      checkMedia();
     };
 
     this.statsTimer = window.setInterval(async () => {
@@ -225,22 +237,52 @@ export class VondicRtcSession {
     }, 1000);
   }
 
+  private async syncTransceivers(createMissing: boolean) {
+    let audioTx = findTransceiver(this.pc, 'audio');
+    if (!audioTx && createMissing) {
+      audioTx = this.pc.addTransceiver('audio', { direction: 'sendrecv' });
+    }
+    if (audioTx) {
+      audioTx.direction = 'sendrecv';
+      if (audioTx.sender.track !== this.localAudioTrack) {
+        await audioTx.sender.replaceTrack(this.localAudioTrack).catch(() => {});
+      }
+    }
+
+    let videoTx = findTransceiver(this.pc, 'video');
+    if (!videoTx && createMissing) {
+      videoTx = this.pc.addTransceiver('video', { direction: 'sendrecv' });
+    }
+    if (videoTx) {
+      videoTx.direction = 'sendrecv';
+      if (videoTx.sender.track !== this.localVideoTrack) {
+        await videoTx.sender.replaceTrack(this.localVideoTrack).catch(() => {});
+      }
+    }
+  }
+
   async applyBitrateProfile(isScreenShare = false) {
     try {
-      const aParams = this.audioTransceiver.sender.getParameters();
-      if (!aParams.encodings || aParams.encodings.length === 0) aParams.encodings = [{}];
-      aParams.encodings[0].maxBitrate = this.dataSaver ? 28_000 : 128_000;
-      await this.audioTransceiver.sender.setParameters(aParams);
+      const audioTx = findTransceiver(this.pc, 'audio');
+      if (audioTx) {
+        const aParams = audioTx.sender.getParameters();
+        if (!aParams.encodings || aParams.encodings.length === 0) aParams.encodings = [{}];
+        aParams.encodings[0].maxBitrate = this.dataSaver ? 28_000 : 128_000;
+        await audioTx.sender.setParameters(aParams);
+      }
 
-      const vParams = this.videoTransceiver.sender.getParameters();
-      if (!vParams.encodings || vParams.encodings.length === 0) vParams.encodings = [{}];
-      vParams.encodings[0].maxBitrate = this.dataSaver
-        ? 450_000
-        : isScreenShare
-          ? 2_800_000
-          : 1_800_000;
-      vParams.encodings[0].maxFramerate = this.dataSaver ? 15 : isScreenShare ? 60 : 30;
-      await this.videoTransceiver.sender.setParameters(vParams);
+      const videoTx = findTransceiver(this.pc, 'video');
+      if (videoTx) {
+        const vParams = videoTx.sender.getParameters();
+        if (!vParams.encodings || vParams.encodings.length === 0) vParams.encodings = [{}];
+        vParams.encodings[0].maxBitrate = this.dataSaver
+          ? 450_000
+          : isScreenShare
+            ? 2_800_000
+            : 1_800_000;
+        vParams.encodings[0].maxFramerate = this.dataSaver ? 15 : isScreenShare ? 60 : 30;
+        await videoTx.sender.setParameters(vParams);
+      }
     } catch {
       // browser may restrict dynamic setParameters before negotiation
     }
@@ -248,22 +290,34 @@ export class VondicRtcSession {
 
   async setDataSaver(enabled: boolean, isScreenShare = false) {
     this.dataSaver = enabled;
+    this.isScreenShare = isScreenShare;
     await this.applyBitrateProfile(isScreenShare);
   }
 
   async setAudioTrack(track: MediaStreamTrack | null) {
-    await this.audioTransceiver.sender.replaceTrack(track);
-    await this.applyBitrateProfile();
+    this.localAudioTrack = track;
+    const audioTx = findTransceiver(this.pc, 'audio');
+    if (audioTx) {
+      audioTx.direction = 'sendrecv';
+      await audioTx.sender.replaceTrack(track).catch(() => {});
+      await this.applyBitrateProfile(this.isScreenShare);
+    }
   }
 
   async setVideoTrack(track: MediaStreamTrack | null, isScreenShare = false) {
+    this.localVideoTrack = track;
+    this.isScreenShare = isScreenShare;
     if (track && 'contentHint' in track) {
       track.contentHint = isScreenShare ? 'detail' : 'motion';
     }
-    await this.videoTransceiver.sender.replaceTrack(track);
-    await this.applyBitrateProfile(isScreenShare);
-    if (this.pc.signalingState === 'stable') {
-      await this.createOffer();
+    const videoTx = findTransceiver(this.pc, 'video');
+    if (videoTx) {
+      videoTx.direction = 'sendrecv';
+      await videoTx.sender.replaceTrack(track).catch(() => {});
+      await this.applyBitrateProfile(isScreenShare);
+      if (this.pc.signalingState === 'stable' && this.pc.remoteDescription) {
+        await this.createOffer();
+      }
     }
   }
 
@@ -287,9 +341,11 @@ export class VondicRtcSession {
   }
 
   async createOffer() {
+    await this.syncTransceivers(true);
     const offer = await this.pc.createOffer();
     if (offer.sdp) offer.sdp = tuneOpusSdp(offer.sdp, this.dataSaver);
     await this.pc.setLocalDescription(offer);
+    await this.applyBitrateProfile(this.isScreenShare);
     this.sendSignal({
       event: 'webrtc.offer',
       room_id: this.roomId,
@@ -315,6 +371,8 @@ export class VondicRtcSession {
         await this.pc.setLocalDescription({ type: 'rollback' }).catch(() => {});
       }
       await this.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+      // Attach our local mic & camera directly onto the matched remote-offer transceivers!
+      await this.syncTransceivers(false);
       for (const c of this.pendingIce) {
         await this.pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
       }
@@ -322,6 +380,7 @@ export class VondicRtcSession {
       const answer = await this.pc.createAnswer();
       if (answer.sdp) answer.sdp = tuneOpusSdp(answer.sdp, this.dataSaver);
       await this.pc.setLocalDescription(answer);
+      await this.applyBitrateProfile(this.isScreenShare);
       this.sendSignal({
         event: 'webrtc.answer',
         room_id: this.roomId,
@@ -363,14 +422,12 @@ export interface GroupRemotePeer {
 
 interface MeshPeerEntry {
   pc: RTCPeerConnection;
-  audioTx: RTCRtpTransceiver;
-  videoTx: RTCRtpTransceiver;
   stream: MediaStream;
   pendingIce: RTCIceCandidateInit[];
   hasVideo: boolean;
 }
 
-// Basic WebRTC Mesh Group Call Manager (supports multi-peer audio/video/screen + rejoin)
+// Basic WebRTC Mesh Group Call Manager (Unified Plan two-way audio/video/screen + rejoin)
 export class VondicGroupRtcManager {
   private roomId: string;
   private username: string;
@@ -440,30 +497,43 @@ export class VondicGroupRtcManager {
     }
   }
 
+  private async syncPeerTransceivers(pc: RTCPeerConnection, createMissing: boolean) {
+    let audioTx = findTransceiver(pc, 'audio');
+    if (!audioTx && createMissing) {
+      audioTx = pc.addTransceiver('audio', { direction: 'sendrecv' });
+    }
+    if (audioTx) {
+      audioTx.direction = 'sendrecv';
+      if (audioTx.sender.track !== this.localAudioTrack) {
+        await audioTx.sender.replaceTrack(this.localAudioTrack).catch(() => {});
+      }
+    }
+
+    let videoTx = findTransceiver(pc, 'video');
+    if (!videoTx && createMissing) {
+      videoTx = pc.addTransceiver('video', { direction: 'sendrecv' });
+    }
+    if (videoTx) {
+      videoTx.direction = 'sendrecv';
+      if (videoTx.sender.track !== this.localVideoTrack) {
+        await videoTx.sender.replaceTrack(this.localVideoTrack).catch(() => {});
+      }
+    }
+  }
+
   private ensurePeer(remoteUser: string): MeshPeerEntry {
     const existing = this.peers.get(remoteUser);
     if (existing) return existing;
 
     const pc = new RTCPeerConnection({ iceServers: this.getIceServers() });
-    const audioTx = pc.addTransceiver('audio', { direction: 'sendrecv' });
-    const videoTx = pc.addTransceiver('video', { direction: 'sendrecv' });
     const stream = new MediaStream();
     const entry: MeshPeerEntry = {
       pc,
-      audioTx,
-      videoTx,
       stream,
       pendingIce: [],
       hasVideo: false,
     };
     this.peers.set(remoteUser, entry);
-
-    if (this.localAudioTrack) {
-      audioTx.sender.replaceTrack(this.localAudioTrack).catch(() => {});
-    }
-    if (this.localVideoTrack) {
-      videoTx.sender.replaceTrack(this.localVideoTrack).catch(() => {});
-    }
 
     pc.onicecandidate = (ev) => {
       if (ev.candidate) {
@@ -519,6 +589,7 @@ export class VondicGroupRtcManager {
 
   private async offerTo(remoteUser: string) {
     const entry = this.ensurePeer(remoteUser);
+    await this.syncPeerTransceivers(entry.pc, true);
     const offer = await entry.pc.createOffer();
     if (offer.sdp) offer.sdp = tuneOpusSdp(offer.sdp, this.dataSaver);
     await entry.pc.setLocalDescription(offer);
@@ -542,7 +613,11 @@ export class VondicGroupRtcManager {
   async setAudioTrack(track: MediaStreamTrack | null) {
     this.localAudioTrack = track;
     for (const entry of this.peers.values()) {
-      await entry.audioTx.sender.replaceTrack(track).catch(() => {});
+      const audioTx = findTransceiver(entry.pc, 'audio');
+      if (audioTx) {
+        audioTx.direction = 'sendrecv';
+        await audioTx.sender.replaceTrack(track).catch(() => {});
+      }
     }
   }
 
@@ -553,9 +628,13 @@ export class VondicGroupRtcManager {
       track.contentHint = isScreenShare ? 'detail' : 'motion';
     }
     for (const [uname, entry] of this.peers.entries()) {
-      await entry.videoTx.sender.replaceTrack(track).catch(() => {});
-      if (entry.pc.signalingState === 'stable') {
-        await this.offerTo(uname).catch(() => {});
+      const videoTx = findTransceiver(entry.pc, 'video');
+      if (videoTx) {
+        videoTx.direction = 'sendrecv';
+        await videoTx.sender.replaceTrack(track).catch(() => {});
+        if (entry.pc.signalingState === 'stable' && entry.pc.remoteDescription) {
+          await this.offerTo(uname).catch(() => {});
+        }
       }
     }
   }
@@ -565,15 +644,21 @@ export class VondicGroupRtcManager {
     this.localScreenShare = isScreenShare;
     for (const entry of this.peers.values()) {
       try {
-        const aParams = entry.audioTx.sender.getParameters();
-        if (!aParams.encodings || aParams.encodings.length === 0) aParams.encodings = [{}];
-        aParams.encodings[0].maxBitrate = enabled ? 28_000 : 96_000;
-        await entry.audioTx.sender.setParameters(aParams);
+        const audioTx = findTransceiver(entry.pc, 'audio');
+        if (audioTx) {
+          const aParams = audioTx.sender.getParameters();
+          if (!aParams.encodings || aParams.encodings.length === 0) aParams.encodings = [{}];
+          aParams.encodings[0].maxBitrate = enabled ? 28_000 : 96_000;
+          await audioTx.sender.setParameters(aParams);
+        }
 
-        const vParams = entry.videoTx.sender.getParameters();
-        if (!vParams.encodings || vParams.encodings.length === 0) vParams.encodings = [{}];
-        vParams.encodings[0].maxBitrate = enabled ? 350_000 : this.localScreenShare ? 2_000_000 : 1_200_000;
-        await entry.videoTx.sender.setParameters(vParams);
+        const videoTx = findTransceiver(entry.pc, 'video');
+        if (videoTx) {
+          const vParams = videoTx.sender.getParameters();
+          if (!vParams.encodings || vParams.encodings.length === 0) vParams.encodings = [{}];
+          vParams.encodings[0].maxBitrate = enabled ? 350_000 : this.localScreenShare ? 2_000_000 : 1_200_000;
+          await videoTx.sender.setParameters(vParams);
+        }
       } catch {
         // ignore
       }
@@ -602,6 +687,8 @@ export class VondicGroupRtcManager {
         await entry.pc.setLocalDescription({ type: 'rollback' }).catch(() => {});
       }
       await entry.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+      // Attach local audio & video onto the matched transceivers BEFORE answering!
+      await this.syncPeerTransceivers(entry.pc, false);
       for (const c of entry.pendingIce) {
         await entry.pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
       }
