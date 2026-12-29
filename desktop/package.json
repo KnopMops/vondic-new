@@ -1,0 +1,16 @@
+{
+  "name": "vondic-desktop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Vondic Desktop — нативный клиент (Tauri v2 Thin Wrapper)",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "dev:local": "tauri dev -- -- --local",
+    "build": "tauri build",
+    "icons": "tauri icon ../frontend/public/logo.png"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.5.0"
+  }
+}

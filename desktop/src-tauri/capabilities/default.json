@@ -1,0 +1,21 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Permissions for Vondic Desktop (local splash + remote https://vondic.ru)",
+  "windows": ["main"],
+  "remote": {
+    "urls": [
+      "https://vondic.ru/*",
+      "https://www.vondic.ru/*",
+      "http://127.0.0.1:8080/*",
+      "http://localhost:8080/*",
+      "http://localhost:3000/*"
+    ]
+  },
+  "permissions": [
+    "core:default",
+    "notification:default",
+    "opener:default",
+    "autostart:default"
+  ]
+}

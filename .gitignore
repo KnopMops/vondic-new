@@ -7,11 +7,14 @@
 !.env.example
 frontend/.env.tunnel
 frontend/.env.local
+desktop/.env
 
 # Build outputs
 /build/
 /frontend/node_modules/
 /frontend/dist/
+/desktop/node_modules/
+/desktop/src-tauri/target/
 *.obj
 *.o
 *.pdb

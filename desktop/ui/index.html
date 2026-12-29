@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vondic</title>
+  <style>
+    :root {
+      color-scheme: dark light;
+      --bg: #0b0e14;
+      --card: #121722;
+      --border: rgba(255, 255, 255, 0.08);
+      --text: #f3f5f8;
+      --muted: #8b95a7;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f6f8fb;
+        --card: #ffffff;
+        --border: rgba(15, 23, 42, 0.08);
+        --text: #0f172a;
+        --muted: #64748b;
+      }
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+      overflow: hidden;
+    }
+    .shell {
+      width: 360px;
+      padding: 32px 28px;
+      border-radius: 20px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      text-align: center;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.28);
+    }
+    .brand {
+      width: 56px;
+      height: 56px;
+      margin: 0 auto 18px;
+      border-radius: 16px;
+      background: linear-gradient(135deg, #2563eb, #38bdf8);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 26px;
+      font-weight: 800;
+      color: #fff;
+      letter-spacing: -0.04em;
+    }
+    h1 { font-size: 20px; font-weight: 650; letter-spacing: -0.02em; margin-bottom: 6px; }
+    .status { font-size: 13.5px; color: var(--muted); min-height: 20px; line-height: 1.45; }
+    .spinner {
+      width: 24px;
+      height: 24px;
+      margin: 20px auto 0;
+      border: 2.5px solid var(--border);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 0.75s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .offline { display: none; margin-top: 20px; }
+    .offline.show { display: block; }
+    .btn {
+      width: 100%;
+      padding: 10px 16px;
+      border-radius: 12px;
+      border: none;
+      background: var(--accent);
+      color: #fff;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s ease, transform 0.1s ease;
+    }
+    .btn:hover { background: var(--accent-hover); }
+    .btn:active { transform: scale(0.98); }
+    .endpoint {
+      margin-top: 12px;
+      font-size: 11.5px;
+      color: var(--muted);
+      opacity: 0.8;
+      word-break: break-all;
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <div class="brand">V</div>
+    <h1>Vondic</h1>
+    <p id="status" class="status">Подключение к серверу…</p>
+    <div id="spinner" class="spinner"></div>
+    <div id="offline" class="offline">
+      <button id="retryBtn" class="btn">Повторить подключение</button>
+      <div id="endpoint" class="endpoint"></div>
+    </div>
+  </main>
+  <script>
+    const statusEl = document.getElementById('status');
+    const spinnerEl = document.getElementById('spinner');
+    const offlineEl = document.getElementById('offline');
+    const endpointEl = document.getElementById('endpoint');
+    const retryBtn = document.getElementById('retryBtn');
+
+    let retryTimer = null;
+
+    async function connectNow() {
+      if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+      spinnerEl.style.display = 'block';
+      offlineEl.classList.remove('show');
+      statusEl.textContent = 'Подключение к серверу…';
+
+      const invoke = window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke;
+      if (!invoke) {
+        retryTimer = setTimeout(connectNow, 200);
+        return;
+      }
+
+      try {
+        const res = await invoke('connect_to_server');
+        if (res && res.url) endpointEl.textContent = res.url;
+        if (res && res.ok) {
+          statusEl.textContent = 'Загрузка Vondic…';
+          return;
+        }
+        spinnerEl.style.display = 'none';
+        offlineEl.classList.add('show');
+        statusEl.textContent = (res && res.error) ? res.error : 'Нет соединения с сервером. Повтор через 5 сек…';
+        retryTimer = setTimeout(connectNow, 5000);
+      } catch (e) {
+        spinnerEl.style.display = 'none';
+        offlineEl.classList.add('show');
+        statusEl.textContent = 'Не удалось подключиться к Vondic. Повтор через 5 сек…';
+        retryTimer = setTimeout(connectNow, 5000);
+      }
+    }
+
+    retryBtn.addEventListener('click', connectNow);
+    connectNow();
+  </script>
+</body>
+</html>

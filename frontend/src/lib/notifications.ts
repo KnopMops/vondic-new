@@ -39,10 +39,45 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
   return Notification.requestPermission();
 }
 
+type TauriGlobal = {
+  core?: {
+    invoke: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+  };
+};
+
+function getTauriInvoke() {
+  if (typeof window === 'undefined') return null;
+  const t = (window as unknown as { __TAURI__?: TauriGlobal }).__TAURI__;
+  return t?.core?.invoke ?? null;
+}
+
+export function isVondicDesktop(): boolean {
+  return getTauriInvoke() !== null;
+}
+
+export function setDesktopUnreadBadge(unread: number) {
+  const invoke = getTauriInvoke();
+  if (invoke) {
+    invoke('desktop_set_badge_title', { unread }).catch(() => {});
+  }
+}
+
 function showLocalOsNotification(title: string, body: string, opts?: { tag?: string; requireInteraction?: boolean; alwaysShow?: boolean }) {
   const muteUntil = Number(localStorage.getItem('vondic_notif_mute_until') || '0');
   if (muteUntil > Date.now()) return;
   if (!opts?.alwaysShow && typeof document !== 'undefined' && document.visibilityState === 'visible') return;
+
+  // Native Desktop Toast + taskbar attention via Tauri v2
+  const invoke = getTauriInvoke();
+  if (invoke) {
+    invoke('desktop_notify', {
+      title,
+      body: body.slice(0, 140),
+      urgent: Boolean(opts?.requireInteraction),
+    }).catch(() => {});
+    return;
+  }
+
   if (typeof window === 'undefined' || !('Notification' in window) || Notification.permission !== 'granted') return;
 
   try {
@@ -176,6 +211,10 @@ export function stopIncomingCallRingtone() {
     ringtoneAutoStopTimer = null;
   }
   stopActiveRingtoneNodes();
+  const invoke = getTauriInvoke();
+  if (invoke) {
+    invoke('desktop_clear_attention').catch(() => {});
+  }
 }
 
 export function notifyIncomingCall(caller: string, withVideo: boolean) {
