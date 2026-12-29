@@ -42,5 +42,12 @@ BOT_SDK_PLAN.md
 
 deploy/
 /nginx/
+/certs/
+/certbot/
+/letsencrypt/
+regru.ini
+regru.ini.example
+livekit.yaml
+docker-compose.yml
 
 anastasia-dancefit/
