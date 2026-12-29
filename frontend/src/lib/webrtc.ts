@@ -353,3 +353,297 @@ export class VondicRtcSession {
     this.pc.close();
   }
 }
+
+export interface GroupRemotePeer {
+  username: string;
+  stream: MediaStream;
+  hasVideo: boolean;
+  iceState: string;
+}
+
+interface MeshPeerEntry {
+  pc: RTCPeerConnection;
+  audioTx: RTCRtpTransceiver;
+  videoTx: RTCRtpTransceiver;
+  stream: MediaStream;
+  pendingIce: RTCIceCandidateInit[];
+  hasVideo: boolean;
+}
+
+// Basic WebRTC Mesh Group Call Manager (supports multi-peer audio/video/screen + rejoin)
+export class VondicGroupRtcManager {
+  private roomId: string;
+  private username: string;
+  private getWs: () => WebSocket | null;
+  private onStats: (stats: RtcConnectionStats) => void;
+  private onPeersChanged: (peers: GroupRemotePeer[]) => void;
+  private peers = new Map<string, MeshPeerEntry>();
+  private localAudioTrack: MediaStreamTrack | null = null;
+  private localVideoTrack: MediaStreamTrack | null = null;
+  private localScreenShare = false;
+  public dataSaver = false;
+  private closed = false;
+
+  constructor(
+    roomId: string,
+    username: string,
+    getWs: () => WebSocket | null,
+    onStats: (stats: RtcConnectionStats) => void,
+    onPeersChanged: (peers: GroupRemotePeer[]) => void
+  ) {
+    this.roomId = roomId;
+    this.username = username;
+    this.getWs = getWs;
+    this.onStats = onStats;
+    this.onPeersChanged = onPeersChanged;
+  }
+
+  private getIceServers(): RTCIceServer[] {
+    const customStun = localStorage.getItem('vondic_stun_url');
+    return customStun ? [{ urls: customStun }, ...DEFAULT_STUN_SERVERS] : DEFAULT_STUN_SERVERS;
+  }
+
+  private emitPeers() {
+    const list: GroupRemotePeer[] = [];
+    let anyConnected = false;
+    this.peers.forEach((entry, uname) => {
+      if (entry.pc.iceConnectionState === 'connected' || entry.pc.iceConnectionState === 'completed') {
+        anyConnected = true;
+      }
+      list.push({
+        username: uname,
+        stream: entry.stream,
+        hasVideo: entry.hasVideo,
+        iceState: entry.pc.iceConnectionState,
+      });
+    });
+    this.onPeersChanged(list);
+    this.onStats({
+      iceState: anyConnected ? 'connected' : list.length > 0 ? 'checking' : 'new',
+      connState: anyConnected ? 'connected' : list.length > 0 ? 'connecting' : 'new',
+      rttMs: null,
+      candidateType: `Mesh (${list.length + 1} уч.)`,
+      audioKbps: 0,
+      videoKbps: 0,
+      packetsLost: 0,
+    });
+  }
+
+  private sendSignal(payload: Record<string, unknown>, retries = 4) {
+    const ws = this.getWs();
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(payload));
+      return;
+    }
+    if (retries > 0 && !this.closed) {
+      window.setTimeout(() => this.sendSignal(payload, retries - 1), 300);
+    }
+  }
+
+  private ensurePeer(remoteUser: string): MeshPeerEntry {
+    const existing = this.peers.get(remoteUser);
+    if (existing) return existing;
+
+    const pc = new RTCPeerConnection({ iceServers: this.getIceServers() });
+    const audioTx = pc.addTransceiver('audio', { direction: 'sendrecv' });
+    const videoTx = pc.addTransceiver('video', { direction: 'sendrecv' });
+    const stream = new MediaStream();
+    const entry: MeshPeerEntry = {
+      pc,
+      audioTx,
+      videoTx,
+      stream,
+      pendingIce: [],
+      hasVideo: false,
+    };
+    this.peers.set(remoteUser, entry);
+
+    if (this.localAudioTrack) {
+      audioTx.sender.replaceTrack(this.localAudioTrack).catch(() => {});
+    }
+    if (this.localVideoTrack) {
+      videoTx.sender.replaceTrack(this.localVideoTrack).catch(() => {});
+    }
+
+    pc.onicecandidate = (ev) => {
+      if (ev.candidate) {
+        this.sendSignal({
+          event: 'webrtc.group_ice',
+          room_id: this.roomId,
+          from: this.username,
+          to: remoteUser,
+          candidate: ev.candidate,
+        });
+      }
+    };
+
+    pc.oniceconnectionstatechange = () => {
+      if (pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'closed') {
+        this.removePeer(remoteUser);
+      } else {
+        this.emitPeers();
+      }
+    };
+
+    pc.ontrack = (ev) => {
+      const track = ev.track;
+      if (!entry.stream.getTracks().some((t) => t.id === track.id)) {
+        entry.stream.addTrack(track);
+      }
+      const updateVid = () => {
+        entry.hasVideo = entry.stream
+          .getVideoTracks()
+          .some((t) => t.readyState === 'live' && !t.muted);
+        this.emitPeers();
+      };
+      track.onunmute = updateVid;
+      track.onmute = updateVid;
+      track.onended = () => {
+        entry.stream.removeTrack(track);
+        updateVid();
+      };
+      updateVid();
+    };
+
+    this.emitPeers();
+    return entry;
+  }
+
+  private removePeer(remoteUser: string) {
+    const entry = this.peers.get(remoteUser);
+    if (!entry) return;
+    entry.pc.close();
+    this.peers.delete(remoteUser);
+    this.emitPeers();
+  }
+
+  private async offerTo(remoteUser: string) {
+    const entry = this.ensurePeer(remoteUser);
+    const offer = await entry.pc.createOffer();
+    if (offer.sdp) offer.sdp = tuneOpusSdp(offer.sdp, this.dataSaver);
+    await entry.pc.setLocalDescription(offer);
+    this.sendSignal({
+      event: 'webrtc.group_offer',
+      room_id: this.roomId,
+      from: this.username,
+      to: remoteUser,
+      sdp: offer,
+    });
+  }
+
+  sendJoin() {
+    this.sendSignal({
+      event: 'webrtc.group_join',
+      room_id: this.roomId,
+      from: this.username,
+    });
+  }
+
+  async setAudioTrack(track: MediaStreamTrack | null) {
+    this.localAudioTrack = track;
+    for (const entry of this.peers.values()) {
+      await entry.audioTx.sender.replaceTrack(track).catch(() => {});
+    }
+  }
+
+  async setVideoTrack(track: MediaStreamTrack | null, isScreenShare = false) {
+    this.localVideoTrack = track;
+    this.localScreenShare = isScreenShare;
+    if (track && 'contentHint' in track) {
+      track.contentHint = isScreenShare ? 'detail' : 'motion';
+    }
+    for (const [uname, entry] of this.peers.entries()) {
+      await entry.videoTx.sender.replaceTrack(track).catch(() => {});
+      if (entry.pc.signalingState === 'stable') {
+        await this.offerTo(uname).catch(() => {});
+      }
+    }
+  }
+
+  async setDataSaver(enabled: boolean, isScreenShare = false) {
+    this.dataSaver = enabled;
+    this.localScreenShare = isScreenShare;
+    for (const entry of this.peers.values()) {
+      try {
+        const aParams = entry.audioTx.sender.getParameters();
+        if (!aParams.encodings || aParams.encodings.length === 0) aParams.encodings = [{}];
+        aParams.encodings[0].maxBitrate = enabled ? 28_000 : 96_000;
+        await entry.audioTx.sender.setParameters(aParams);
+
+        const vParams = entry.videoTx.sender.getParameters();
+        if (!vParams.encodings || vParams.encodings.length === 0) vParams.encodings = [{}];
+        vParams.encodings[0].maxBitrate = enabled ? 350_000 : this.localScreenShare ? 2_000_000 : 1_200_000;
+        await entry.videoTx.sender.setParameters(vParams);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  async handleSignal(msg: {
+    event: string;
+    room_id?: string;
+    from?: string;
+    to?: string;
+    sdp?: RTCSessionDescriptionInit;
+    candidate?: RTCIceCandidateInit;
+  }) {
+    if (this.closed || !msg.from || msg.from === this.username) return;
+    if (msg.room_id && msg.room_id !== this.roomId) return;
+    if (msg.to && msg.to !== this.username) return;
+
+    if (msg.event === 'webrtc.group_join') {
+      await this.offerTo(msg.from).catch(() => {});
+    } else if (msg.event === 'webrtc.group_leave') {
+      this.removePeer(msg.from);
+    } else if (msg.event === 'webrtc.group_offer' && msg.sdp) {
+      const entry = this.ensurePeer(msg.from);
+      if (entry.pc.signalingState !== 'stable') {
+        await entry.pc.setLocalDescription({ type: 'rollback' }).catch(() => {});
+      }
+      await entry.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+      for (const c of entry.pendingIce) {
+        await entry.pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
+      }
+      entry.pendingIce = [];
+      const answer = await entry.pc.createAnswer();
+      if (answer.sdp) answer.sdp = tuneOpusSdp(answer.sdp, this.dataSaver);
+      await entry.pc.setLocalDescription(answer);
+      this.sendSignal({
+        event: 'webrtc.group_answer',
+        room_id: this.roomId,
+        from: this.username,
+        to: msg.from,
+        sdp: answer,
+      });
+    } else if (msg.event === 'webrtc.group_answer' && msg.sdp) {
+      const entry = this.peers.get(msg.from);
+      if (entry && entry.pc.signalingState === 'have-local-offer') {
+        await entry.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+        for (const c of entry.pendingIce) {
+          await entry.pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
+        }
+        entry.pendingIce = [];
+      }
+    } else if (msg.event === 'webrtc.group_ice' && msg.candidate) {
+      const entry = this.ensurePeer(msg.from);
+      if (entry.pc.remoteDescription) {
+        await entry.pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
+      } else {
+        entry.pendingIce.push(msg.candidate);
+      }
+    }
+  }
+
+  close() {
+    this.closed = true;
+    this.sendSignal({
+      event: 'webrtc.group_leave',
+      room_id: this.roomId,
+      from: this.username,
+    }, 0);
+    this.peers.forEach((entry) => entry.pc.close());
+    this.peers.clear();
+    this.onPeersChanged([]);
+  }
+}

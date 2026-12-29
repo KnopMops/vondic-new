@@ -3,7 +3,7 @@
 require_once "calls.service.php";
 
 function calls_controller_create(Request $req): string {
-    return calls_service_create($req->param("token"), trim($req->param("title")));
+    return calls_service_create($req->token(), trim($req->param("title")), trim($req->param("is_group")));
 }
 
 function calls_controller_join(Request $req): string {

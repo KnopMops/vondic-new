@@ -18,6 +18,7 @@ function polls_service_create(
         return json_error("validation_error", "Укажите вопрос и варианты ответа");
     }
     $pid = gen_id("poll");
+    $now = now_ms();
     $quizFlag = ($isQuiz === "true" || $isQuiz === "1") ? "true" : "false";
     $type = ($targetType === "channel") ? "channel" : "chat";
     $ins = orm_table("polls");
@@ -30,7 +31,7 @@ function polls_service_create(
         "is_quiz" => $quizFlag,
         "correct_idx" => $correctIdx,
         "created_by" => $me,
-        "created_at" => now_ms()
+        "created_at" => $now
     ]);
     $out = json_created([
         "id" => $pid,
@@ -40,7 +41,8 @@ function polls_service_create(
         "options_json" => $optionsJson,
         "is_quiz" => $quizFlag,
         "correct_idx" => $correctIdx,
-        "created_by" => $me
+        "created_by" => $me,
+        "created_at" => $now
     ]);
     ws_broadcast("{\"event\":\"poll.created\",\"data\":" . $out . "}");
     return $out;

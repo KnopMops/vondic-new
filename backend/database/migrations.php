@@ -173,5 +173,14 @@ function db_migrate(): void {
         log_info("Миграция v12_channel_avatar применена");
     }
 
+    if (!db_migration_applied("v13_call_lifecycle")) {
+        pg_sql("ALTER TABLE call_rooms ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'calling'");
+        pg_sql("ALTER TABLE call_rooms ADD COLUMN IF NOT EXISTS is_group BOOLEAN NOT NULL DEFAULT FALSE");
+        pg_sql("ALTER TABLE call_rooms ADD COLUMN IF NOT EXISTS active_members TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE call_rooms ADD COLUMN IF NOT EXISTS ended_at BIGINT NOT NULL DEFAULT 0");
+        db_migration_mark("v13_call_lifecycle");
+        log_info("Миграция v13_call_lifecycle применена");
+    }
+
     log_info("Схема PostgreSQL актуальна (versioned migrations)");
 }

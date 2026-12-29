@@ -86,7 +86,6 @@ import { MediaLightbox, ForwardMessageModal } from '../components/ChatStep1Overl
 import {
   PollCard,
   CreatePollModal,
-  ChannelCommentsModal,
   CreateFolderModal,
   type PollItem,
   type PollVoteItem,
@@ -128,7 +127,13 @@ import {
   removeAccount,
   MAX_ACCOUNTS,
 } from '../lib/accounts';
-import { VondicRtcSession, RtcConnectionStats, AudioDspProcessor } from '../lib/webrtc';
+import {
+  VondicRtcSession,
+  VondicGroupRtcManager,
+  RtcConnectionStats,
+  AudioDspProcessor,
+  type GroupRemotePeer,
+} from '../lib/webrtc';
 import { API_BASE, WS_URL, resolveMediaUrl } from '../lib/config';
 import { safeExternalUrl } from '../lib/security';
 
@@ -211,6 +216,58 @@ interface CallItem {
   title: string;
   codec: string;
   participants: string;
+  status?: string;
+  is_group?: string;
+  active_members?: string;
+}
+
+function GroupPeerTile({
+  peer,
+  volume,
+  accentColor,
+}: {
+  peer: GroupRemotePeer;
+  volume: number;
+  accentColor: string;
+}) {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.srcObject = peer.stream;
+      audioRef.current.volume = volume;
+      audioRef.current.play().catch(() => {});
+    }
+    if (peer.hasVideo && videoRef.current) {
+      videoRef.current.srcObject = peer.stream;
+    }
+  }, [peer.stream, peer.hasVideo, volume]);
+
+  return (
+    <div className="relative flex min-h-0 flex-col items-center justify-center overflow-hidden rounded-xl border-2 border-white/[0.08] bg-[#151821]">
+      <audio ref={audioRef} autoPlay />
+      {peer.hasVideo ? (
+        <video ref={videoRef} autoPlay muted playsInline className="h-full w-full bg-black object-contain" />
+      ) : (
+        <div className="flex flex-col items-center">
+          <div
+            style={{ backgroundColor: accentColor }}
+            className="flex h-12 w-12 items-center justify-center rounded-full text-base font-bold text-white ring-4 ring-white/10"
+          >
+            {peer.username[0]?.toUpperCase()}
+          </div>
+          <span className="mt-2 text-xs font-medium text-white">@{peer.username}</span>
+        </div>
+      )}
+      <span className="absolute bottom-2 left-2 rounded-md bg-black/60 px-2 py-0.5 text-[10px] text-white">
+        @{peer.username}
+      </span>
+      <span className="absolute top-2 right-2 rounded bg-black/60 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-[#7CC0FF]">
+        {peer.iceState === 'connected' || peer.iceState === 'completed' ? 'HD' : '…'}
+      </span>
+    </div>
+  );
 }
 
 interface FriendItem {
@@ -478,7 +535,8 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   const [micMuted, setMicMuted] = useState(false);
   const [camOff, setCamOff] = useState(true);
   const [screenSharing, setScreenSharing] = useState(false);
-  const rtcRef = useRef<VondicRtcSession | null>(null);
+  const rtcRef = useRef<VondicRtcSession | VondicGroupRtcManager | null>(null);
+  const [groupPeers, setGroupPeers] = useState<GroupRemotePeer[]>([]);
   const localStreamRef = useRef<MediaStream | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -538,8 +596,10 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   const [polls, setPolls] = useState<PollItem[]>([]);
   const [pollVotes, setPollVotes] = useState<PollVoteItem[]>([]);
   const [createPollTarget, setCreatePollTarget] = useState<{ id: string; type: 'chat' | 'channel' } | null>(null);
-  const [commentsPost, setCommentsPost] = useState<ChannelPostItem | null>(null);
-  const [postComments, setPostComments] = useState<ChannelCommentItem[]>([]);
+  const [expandedCommentsPostId, setExpandedCommentsPostId] = useState<string | null>(null);
+  const [commentsByPost, setCommentsByPost] = useState<Record<string, ChannelCommentItem[]>>({});
+  const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
+  const [loadingCommentsPostId, setLoadingCommentsPostId] = useState<string | null>(null);
 
   // Step 3: Discord-grade call controls (devices, volume, VAD, PTT, SFU mode)
   const [callDevicesOpen, setCallDevicesOpen] = useState(false);
@@ -1095,9 +1155,16 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 p.id === cmt.post_id ? { ...p, comments_count: String(Number(p.comments_count || 0) + 1) } : p
               )
             );
-            setPostComments((prev) =>
-              prev.some((x) => x.id === cmt.id) ? prev : [...prev, cmt]
+            setNewsPosts((prev) =>
+              prev.map((p) =>
+                p.id === cmt.post_id ? { ...p, comments_count: String(Number(p.comments_count || 0) + 1) } : p
+              )
             );
+            setCommentsByPost((prev) => {
+              const cur = prev[cmt.post_id] || [];
+              if (cur.some((x) => x.id === cmt.id)) return prev;
+              return { ...prev, [cmt.post_id]: [...cur, cmt] };
+            });
           }
           if (parsed.event === 'message.edited' && parsed.data) {
             setMessages((prev) =>
@@ -1172,6 +1239,38 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             setCalls((prev) =>
               prev.some((c) => c.id === parsed.data.id) ? prev : [parsed.data, ...prev]
             );
+          }
+          if (parsed.event === 'call.updated' && parsed.data) {
+            const cu = parsed.data;
+            const cid = cu.id || cu.room_id;
+            if (cid) {
+              setCalls((prev) => {
+                const exists = prev.some((c) => c.id === cid);
+                if (!exists) return [{ ...cu, id: cid }, ...prev];
+                return prev.map((c) => (c.id === cid ? { ...c, ...cu, id: cid } : c));
+              });
+              if (activeCallRef.current?.id === cid) {
+                setActiveCall((prev) => (prev ? { ...prev, ...cu, id: cid } : prev));
+              }
+            }
+          }
+          if (parsed.event === 'call.closed' && parsed.data) {
+            const cid = parsed.data.id || parsed.data.room_id;
+            if (cid) {
+              setCalls((prev) =>
+                prev.map((c) =>
+                  c.id === cid ? { ...c, status: 'closed', participants: '0', active_members: '' } : c
+                )
+              );
+              if (incomingCallRef.current?.room.id === cid) {
+                setIncomingCall(null);
+              }
+              if (activeCallRef.current?.id === cid) {
+                stopAllMedia();
+                setActiveCall(null);
+                toast.info('Звонок завершён и закрыт');
+              }
+            }
           }
           if (parsed.event === 'call.invite' && parsed.data && parsed.data.to === active.username) {
             const d = parsed.data;
@@ -1854,6 +1953,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     setCamOff(true);
     setScreenSharing(false);
     setHasRemoteVideo(false);
+    setGroupPeers([]);
     setCallExpanded(false);
     setCallCollapsed(false);
     remoteStreamRef.current = null;
@@ -1889,20 +1989,39 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
 
   async function handleJoinCall(room: CallItem, opts?: { withVideo?: boolean; withScreen?: boolean }) {
     if (!active) return;
+    if (room.status === 'closed') {
+      toast.error('Этот звонок уже закрыт — подключиться нельзя');
+      return;
+    }
     setIncomingCall(null);
 
-    await fetch(`${API_BASE}/api/calls/join`, {
+    const joinRes = await fetch(`${API_BASE}/api/calls/join`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ token: active.token, room_id: room.id }),
     });
-    setActiveCall(room);
+    const joinData = await joinRes.json().catch(() => ({}));
+    if (joinData?.error === 'call_closed' || joinData?.status === 'closed') {
+      setCalls((prev) => prev.map((c) => (c.id === room.id ? { ...c, status: 'closed', participants: '0' } : c)));
+      toast.error(joinData?.message || 'Звонок уже закрыт — подключиться нельзя');
+      return;
+    }
+    const mergedRoom: CallItem = {
+      ...room,
+      status: joinData?.status || room.status || 'calling',
+      participants: joinData?.participants || room.participants || '1',
+      is_group: joinData?.is_group ?? room.is_group,
+      active_members: joinData?.active_members ?? room.active_members,
+    };
+    const isGroupCall = mergedRoom.is_group === 't' || mergedRoom.is_group === 'true';
+
+    setActiveCall(mergedRoom);
     setCallCollapsed(false);
     refreshCallDevices();
     fetch(`${API_BASE}/api/calls/sfu-token`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token: active.token, room_id: room.id }),
+      body: JSON.stringify({ token: active.token, room_id: mergedRoom.id }),
     })
       .then((r) => r.json())
       .then((d) => {
@@ -1911,23 +2030,35 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       })
       .catch(() => setSfuMode('p2p'));
 
-    const rtc = new VondicRtcSession(
-      room.id,
-      active.username,
-      () => wsRef.current,
-      (st) => setRtcStats(st),
-      (remoteStream, hasVid) => {
-        remoteStreamRef.current = remoteStream;
-        setHasRemoteVideo(hasVid);
-        if (remoteAudioRef.current) {
-          remoteAudioRef.current.srcObject = remoteStream;
-          remoteAudioRef.current.play().catch(() => {});
+    let rtc: VondicRtcSession | VondicGroupRtcManager;
+    if (isGroupCall) {
+      setGroupPeers([]);
+      rtc = new VondicGroupRtcManager(
+        mergedRoom.id,
+        active.username,
+        () => wsRef.current,
+        (st) => setRtcStats(st),
+        (peersList) => setGroupPeers(peersList)
+      );
+    } else {
+      rtc = new VondicRtcSession(
+        mergedRoom.id,
+        active.username,
+        () => wsRef.current,
+        (st) => setRtcStats(st),
+        (remoteStream, hasVid) => {
+          remoteStreamRef.current = remoteStream;
+          setHasRemoteVideo(hasVid);
+          if (remoteAudioRef.current) {
+            remoteAudioRef.current.srcObject = remoteStream;
+            remoteAudioRef.current.play().catch(() => {});
+          }
+          if (hasVid && remoteVideoRef.current) {
+            remoteVideoRef.current.srcObject = remoteStream;
+          }
         }
-        if (hasVid && remoteVideoRef.current) {
-          remoteVideoRef.current.srcObject = remoteStream;
-        }
-      }
-    );
+      );
+    }
     rtc.dataSaver = dataSaver;
     rtcRef.current = rtc;
     try {
@@ -2019,21 +2150,27 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
 
   async function handleStartChatCall(opts?: { withVideo?: boolean; withScreen?: boolean }) {
     if (!active || !selectedChat) return;
+    const isGroupChat = selectedChat.is_group === 't' || selectedChat.is_group === 'true';
     const peer = getDmPeer(selectedChat, active.username) || '';
     const roomTitle = getChatDisplayTitle(selectedChat, active.username);
 
-    // Register room in PostgreSQL so it appears in "Звонки HD" tab!
     let room: CallItem = {
       id: `call_${selectedChat.id}`,
       title: roomTitle,
       codec: 'opus-48khz-hd',
       participants: '1',
+      status: 'calling',
+      is_group: isGroupChat ? 'true' : 'false',
     };
     try {
       const createdRes = await fetch(`${API_BASE}/api/calls/create`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: active.token, title: roomTitle }),
+        body: JSON.stringify({
+          token: active.token,
+          title: roomTitle,
+          is_group: isGroupChat ? 'true' : 'false',
+        }),
       });
       const created = await createdRes.json();
       if (created && created.id) {
@@ -2041,18 +2178,27 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
         setCalls((prev) => (prev.some((c) => c.id === created.id) ? prev : [created, ...prev]));
       }
     } catch {
-      // fallback to deterministic id
+      // fallback
     }
 
-    if (peer) {
+    const targets = isGroupChat
+      ? (selectedChat.members || '')
+          .split(',')
+          .map((s) => s.trim())
+          .filter((u) => u && u !== active.username)
+      : peer
+        ? [peer]
+        : [];
+
+    for (const targetUser of targets) {
       await fetch(`${API_BASE}/api/calls/invite`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           token: active.token,
-          peer_username: peer,
+          peer_username: targetUser,
           room_id: room.id,
-          title: active.username,
+          title: isGroupChat ? roomTitle : active.username,
           with_video: opts?.withVideo ? 'true' : 'false',
         }),
       }).catch(() => {});
@@ -2257,16 +2403,55 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     ]);
   }
 
-  async function handleOpenPostComments(post: ChannelPostItem) {
-    setCommentsPost(post);
-    setPostComments([]);
-    const res = await fetch(`${API_BASE}/api/channels/posts/comments/list`, {
+  async function handleTogglePostComments(post: ChannelPostItem) {
+    if (expandedCommentsPostId === post.id) {
+      setExpandedCommentsPostId(null);
+      return;
+    }
+    setExpandedCommentsPostId(post.id);
+    setLoadingCommentsPostId(post.id);
+    try {
+      const res = await fetch(`${API_BASE}/api/channels/posts/comments/list`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ post_id: post.id }),
+      });
+      const d = await res.json();
+      if (Array.isArray(d)) {
+        const ordered = d.slice().sort((a, b) => Number(a.created_at || 0) - Number(b.created_at || 0));
+        setCommentsByPost((prev) => ({ ...prev, [post.id]: ordered }));
+      }
+    } finally {
+      setLoadingCommentsPostId(null);
+    }
+  }
+
+  async function handleSendPostComment(post: ChannelPostItem) {
+    if (!active) return;
+    const text = (commentDrafts[post.id] || '').trim();
+    if (!text) return;
+    setCommentDrafts((prev) => ({ ...prev, [post.id]: '' }));
+    const slug = selectedChannel?.slug || post.channel_slug || '';
+    const res = await fetch(`${API_BASE}/api/channels/posts/comments`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ post_id: post.id }),
+      body: JSON.stringify({
+        token: active.token,
+        post_id: post.id,
+        slug,
+        text,
+      }),
     });
     const d = await res.json();
-    if (Array.isArray(d)) setPostComments(d);
+    if (d.error) {
+      toast.error(d.message || 'Не удалось отправить комментарий');
+    } else if (d.id) {
+      setCommentsByPost((prev) => {
+        const cur = prev[post.id] || [];
+        if (cur.some((x) => x.id === d.id)) return prev;
+        return { ...prev, [post.id]: [...cur, d] };
+      });
+    }
   }
 
   async function handleToggleChannelSubscription(ch: ChannelItem) {
@@ -2368,11 +2553,11 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       const res = await fetch(`${API_BASE}/api/calls/create`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: active.token, title: val }),
+        body: JSON.stringify({ token: active.token, title: val, is_group: 'true' }),
       });
       const data = await res.json();
       if (data.id) {
-        setCalls((prev) => [data, ...prev]);
+        setCalls((prev) => (prev.some((c) => c.id === data.id) ? prev : [data, ...prev]));
         handleJoinCall(data);
       }
     } else if (createModal === 'friend') {
@@ -3330,31 +3515,74 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 ))}
 
               {section === 'calls' &&
-                calls.map((room) => (
-                  <button
-                    key={room.id}
-                    type="button"
-                    onClick={() => handleJoinCall(room)}
-                    className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left transition-colors ${
-                      activeCall?.id === room.id ? 'bg-[#22A06B]/15' : bgItem
-                    }`}
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#22A06B]/15 text-[#22A06B]">
-                        <Headphones className="h-5 w-5" />
-                      </div>
-                      <div>
-                        <div className="text-sm font-semibold">{room.title}</div>
-                        <div className={`text-xs ${muted}`}>
-                          {room.codec} · {room.participants} уч.
+                calls.map((room) => {
+                  const isClosed = room.status === 'closed';
+                  const isGrp = room.is_group === 't' || room.is_group === 'true';
+                  const isInCall = activeCall?.id === room.id;
+                  return (
+                    <button
+                      key={room.id}
+                      type="button"
+                      disabled={isClosed}
+                      onClick={() => !isClosed && handleJoinCall(room)}
+                      className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left transition-colors ${
+                        isClosed
+                          ? 'cursor-not-allowed opacity-60'
+                          : isInCall
+                            ? 'bg-[#22A06B]/15'
+                            : bgItem
+                      }`}
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <div
+                          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${
+                            isClosed
+                              ? dark
+                                ? 'bg-white/[0.06] text-[#7F91A4]'
+                                : 'bg-[#F2F4F7] text-[#8C95A2]'
+                              : 'bg-[#22A06B]/15 text-[#22A06B]'
+                          }`}
+                        >
+                          {isGrp ? <Users className="h-5 w-5" /> : <Headphones className="h-5 w-5" />}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate text-sm font-semibold">{room.title}</span>
+                            {isGrp && (
+                              <span
+                                className={`rounded-full px-1.5 py-0.2 text-[9px] font-semibold ${
+                                  dark ? 'bg-[#2AABEE]/15 text-[#2AABEE]' : 'bg-[#E8F6FE] text-[#0088CC]'
+                                }`}
+                              >
+                                группа
+                              </span>
+                            )}
+                          </div>
+                          <div className={`text-xs ${muted}`}>
+                            {isClosed
+                              ? 'Звонок завершён'
+                              : room.status === 'calling'
+                                ? `Вызов… · ${room.participants} уч.`
+                                : `${room.codec} · ${room.participants} уч.`}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                    <span className="rounded-full bg-[#22A06B] px-3 py-1 text-[11px] font-medium text-white">
-                      Войти
-                    </span>
-                  </button>
-                ))}
+                      {isClosed ? (
+                        <span
+                          className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-medium ${
+                            dark ? 'bg-white/[0.08] text-[#7F91A4]' : 'bg-[#EAECEF] text-[#6B7685]'
+                          }`}
+                        >
+                          Закрыт
+                        </span>
+                      ) : (
+                        <span className="shrink-0 rounded-full bg-[#22A06B] px-3 py-1 text-[11px] font-medium text-white">
+                          {isInCall ? 'В звонке' : 'Войти'}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
 
               {section === 'friends' &&
                 friends.map((f) => {
@@ -3543,8 +3771,14 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               </div>
             )}
 
-            {/* Compact Video / Participant Tiles (with VAD speaking ring & per-peer volume) */}
-            <div className="my-2 grid min-h-0 flex-1 grid-cols-2 gap-2.5">
+            {/* Compact Video / Participant Tiles (1-on-1 OR Group Mesh Multi-Peer!) */}
+            <div
+              className={`my-2 grid min-h-0 flex-1 gap-2.5 ${
+                (activeCall.is_group === 't' || activeCall.is_group === 'true') && groupPeers.length >= 2
+                  ? 'grid-cols-2 sm:grid-cols-3'
+                  : 'grid-cols-2'
+              }`}
+            >
               <div
                 className={`relative flex min-h-0 flex-col items-center justify-center overflow-hidden rounded-xl border-2 bg-[#151821] transition-all ${
                   localSpeaking ? 'border-[#4BB34B] shadow-[0_0_20px_rgba(75,179,75,0.35)]' : 'border-white/[0.08]'
@@ -3572,45 +3806,61 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 </span>
               </div>
 
-              <div
-                className={`relative flex min-h-0 flex-col items-center justify-center overflow-hidden rounded-xl border-2 bg-[#151821] transition-all ${
-                  remoteSpeaking ? 'border-[#4BB34B] shadow-[0_0_20px_rgba(75,179,75,0.35)]' : 'border-white/[0.08]'
-                }`}
-              >
-                {hasRemoteVideo ? (
-                  <video ref={remoteVideoRef} autoPlay muted playsInline className="h-full w-full bg-black object-contain" />
+              {activeCall.is_group === 't' || activeCall.is_group === 'true' ? (
+                groupPeers.length > 0 ? (
+                  groupPeers.map((gp) => (
+                    <GroupPeerTile key={gp.username} peer={gp} volume={remoteVolume} accentColor={accentColor} />
+                  ))
                 ) : (
-                  <div className="flex flex-col items-center">
-                    <Headphones className={`h-7 w-7 ${rtcStats.iceState === 'connected' ? 'text-[#4BB34B]' : 'text-[#7C8594]'}`} />
+                  <div className="relative flex min-h-0 flex-col items-center justify-center overflow-hidden rounded-xl border-2 border-white/[0.08] bg-[#151821]">
+                    <Users className="h-7 w-7 text-[#7C8594]" />
                     <span className="mt-2 text-xs text-[#A3ACBC]">
-                      {rtcStats.iceState === 'connected' || rtcStats.iceState === 'completed'
-                        ? 'Собеседник на связи'
-                        : 'Ожидание...'}
+                      Групповой звонок · {activeCall.participants || '1'} уч.
                     </span>
+                    <span className="mt-1 text-[10px] text-[#7C8594]">Ожидание участников…</span>
                   </div>
-                )}
-                <div className="absolute bottom-2 right-2 flex items-center gap-1.5 rounded-lg bg-black/65 px-2 py-1 text-[10px] text-white">
-                  <Volume2 className="h-3 w-3 text-[#4F9EFF]" />
-                  <input
-                    type="range"
-                    min="0"
-                    max="1"
-                    step="0.05"
-                    value={remoteVolume}
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
-                      setRemoteVolume(v);
-                      if (remoteAudioRef.current) remoteAudioRef.current.volume = v;
-                    }}
-                    className="w-16 accent-[#0077FF]"
-                    title="Громкость собеседника"
-                  />
-                  <span>{Math.round(remoteVolume * 100)}%</span>
+                )
+              ) : (
+                <div
+                  className={`relative flex min-h-0 flex-col items-center justify-center overflow-hidden rounded-xl border-2 bg-[#151821] transition-all ${
+                    remoteSpeaking ? 'border-[#4BB34B] shadow-[0_0_20px_rgba(75,179,75,0.35)]' : 'border-white/[0.08]'
+                  }`}
+                >
+                  {hasRemoteVideo ? (
+                    <video ref={remoteVideoRef} autoPlay muted playsInline className="h-full w-full bg-black object-contain" />
+                  ) : (
+                    <div className="flex flex-col items-center">
+                      <Headphones className={`h-7 w-7 ${rtcStats.iceState === 'connected' ? 'text-[#4BB34B]' : 'text-[#7C8594]'}`} />
+                      <span className="mt-2 text-xs text-[#A3ACBC]">
+                        {rtcStats.iceState === 'connected' || rtcStats.iceState === 'completed'
+                          ? 'Собеседник на связи'
+                          : 'Ожидание...'}
+                      </span>
+                    </div>
+                  )}
+                  <div className="absolute bottom-2 right-2 flex items-center gap-1.5 rounded-lg bg-black/65 px-2 py-1 text-[10px] text-white">
+                    <Volume2 className="h-3 w-3 text-[#4F9EFF]" />
+                    <input
+                      type="range"
+                      min="0"
+                      max="1"
+                      step="0.05"
+                      value={remoteVolume}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        setRemoteVolume(v);
+                        if (remoteAudioRef.current) remoteAudioRef.current.volume = v;
+                      }}
+                      className="w-16 accent-[#0077FF]"
+                      title="Громкость собеседника"
+                    />
+                    <span>{Math.round(remoteVolume * 100)}%</span>
+                  </div>
+                  <span className="absolute top-2 right-2 rounded bg-black/60 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-[#7CC0FF]">
+                    {sfuMode === 'sfu' ? 'LiveKit SFU' : 'P2P HD'}
+                  </span>
                 </div>
-                <span className="absolute top-2 right-2 rounded bg-black/60 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-[#7CC0FF]">
-                  {sfuMode === 'sfu' ? 'LiveKit SFU' : 'P2P HD'}
-                </span>
-              </div>
+              )}
             </div>
 
             {callDevicesOpen && (
@@ -4886,7 +5136,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                         </span>
                         <button
                           type="button"
-                          onClick={() => handleOpenPostComments(p)}
+                          onClick={() => handleTogglePostComments(p)}
                           className={`inline-flex items-center gap-1 ${brandText} hover:underline`}
                         >
                           <MessageSquare className="h-3.5 w-3.5" />
@@ -4894,6 +5144,58 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                         </button>
                       </div>
                     </div>
+
+                    {/* Inline Expandable Comments Panel under News Post */}
+                    {expandedCommentsPostId === p.id && (
+                      <div className={`mt-3 rounded-xl border p-3 ${dividerBorder} ${dark ? 'bg-[#0E1621]/70' : 'bg-[#F8FAFC]'}`}>
+                        <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
+                          {loadingCommentsPostId === p.id ? (
+                            <div className={`flex items-center justify-center gap-1.5 py-3 text-xs ${muted}`}>
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              <span>Загрузка комментариев…</span>
+                            </div>
+                          ) : (commentsByPost[p.id] || []).length === 0 ? (
+                            <div className={`py-2 text-center text-xs ${muted}`}>Пока нет комментариев — будьте первым!</div>
+                          ) : (
+                            (commentsByPost[p.id] || []).map((c) => (
+                              <div
+                                key={c.id}
+                                className={`rounded-xl px-3 py-2 text-xs ${dark ? 'bg-[#17212B]' : 'bg-white border border-[#EAECEF]'}`}
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className={`font-semibold ${brandText}`}>@{c.author}</span>
+                                  <span className={`text-[10px] ${muted}`}>{fmtTime(c.created_at)}</span>
+                                </div>
+                                <div className="mt-0.5 whitespace-pre-wrap [overflow-wrap:anywhere]">{c.text}</div>
+                              </div>
+                            ))
+                          )}
+                        </div>
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            handleSendPostComment(p);
+                          }}
+                          className="mt-2.5 flex items-center gap-2"
+                        >
+                          <input
+                            type="text"
+                            value={commentDrafts[p.id] || ''}
+                            onChange={(e) => setCommentDrafts((prev) => ({ ...prev, [p.id]: e.target.value }))}
+                            placeholder="Написать комментарий…"
+                            className={`flex-1 rounded-full px-3.5 py-2 text-xs focus:outline-none ${bgInput}`}
+                          />
+                          <button
+                            type="submit"
+                            disabled={!(commentDrafts[p.id] || '').trim()}
+                            style={{ backgroundColor: accentColor }}
+                            className="btn-tactile flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white disabled:opacity-40"
+                          >
+                            <Send className="h-3.5 w-3.5" />
+                          </button>
+                        </form>
+                      </div>
+                    )}
                   </article>
                 );
               })}
@@ -5031,112 +5333,188 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 </div>
               )}
 
-              {polls
-                .filter((pl) => pl.target_id === selectedChannel.slug)
-                .map((pl) => (
-                  <div key={pl.id} className="mx-auto max-w-2xl">
-                    <PollCard
-                      poll={pl}
-                      votes={pollVotes}
-                      myUsername={active.username}
-                      onVote={handleVotePoll}
-                    />
-                  </div>
-                ))}
+              {/* Unified Chronological Channel Timeline: Polls = Posts (oldest -> newest at bottom!) */}
+              {(() => {
+                const timeline: Array<
+                  | { kind: 'post'; ts: number; post: ChannelPostItem }
+                  | { kind: 'poll'; ts: number; poll: PollItem }
+                > = [
+                  ...channelPosts.map((post) => ({
+                    kind: 'post' as const,
+                    ts: Number(post.created_at || 0),
+                    post,
+                  })),
+                  ...polls
+                    .filter((pl) => pl.target_id === selectedChannel.slug)
+                    .map((poll) => ({
+                      kind: 'poll' as const,
+                      ts: Number(poll.created_at || 0),
+                      poll,
+                    })),
+                ];
+                timeline.sort((a, b) => a.ts - b.ts);
 
-              {channelPosts.map((p) => {
-                const postRx = parseReactions(p.reactions, active.username);
-                return (
-                  <article
-                    key={p.id}
-                    className={`mx-auto max-w-2xl rounded-2xl border p-4 shadow-xs ${
-                      dark ? 'border-[#232E3C] bg-[#17212B]' : 'border-[#EAECEF] bg-white'
-                    }`}
-                  >
-                    <div className="mb-2.5 flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2.5">
-                        <div
-                          style={{ backgroundColor: accentColor }}
-                          className="flex h-7 w-7 items-center justify-center overflow-hidden rounded-full text-[11px] font-semibold text-white"
-                        >
-                          {selectedChannel.avatar_url ? (
-                            <SecureAvatarImg
-                              url={selectedChannel.avatar_url}
-                              alt={selectedChannel.title}
-                              className="h-7 w-7 rounded-full object-cover"
-                            />
-                          ) : (
-                            selectedChannel.title[0]?.toUpperCase()
-                          )}
+                return timeline.map((item) => {
+                  if (item.kind === 'poll') {
+                    return (
+                      <div key={`poll_${item.poll.id}`} className="mx-auto max-w-2xl">
+                        <PollCard
+                          poll={item.poll}
+                          votes={pollVotes}
+                          myUsername={active.username}
+                          onVote={handleVotePoll}
+                        />
+                      </div>
+                    );
+                  }
+                  const p = item.post;
+                  const postRx = parseReactions(p.reactions, active.username);
+                  const isCommentsOpen = expandedCommentsPostId === p.id;
+                  const postCmts = commentsByPost[p.id] || [];
+                  return (
+                    <article
+                      key={p.id}
+                      className={`mx-auto max-w-2xl rounded-2xl border p-4 shadow-xs ${
+                        dark ? 'border-[#232E3C] bg-[#17212B]' : 'border-[#EAECEF] bg-white'
+                      }`}
+                    >
+                      <div className="mb-2.5 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5">
+                          <div
+                            style={{ backgroundColor: accentColor }}
+                            className="flex h-7 w-7 items-center justify-center overflow-hidden rounded-full text-[11px] font-semibold text-white"
+                          >
+                            {selectedChannel.avatar_url ? (
+                              <SecureAvatarImg
+                                url={selectedChannel.avatar_url}
+                                alt={selectedChannel.title}
+                                className="h-7 w-7 rounded-full object-cover"
+                              />
+                            ) : (
+                              selectedChannel.title[0]?.toUpperCase()
+                            )}
+                          </div>
+                          <span className={`text-xs font-semibold ${dark ? 'text-[#F5F7FA]' : 'text-[#222222]'}`}>
+                            {selectedChannel.title}
+                          </span>
                         </div>
-                        <span className={`text-xs font-semibold ${dark ? 'text-[#F5F7FA]' : 'text-[#222222]'}`}>
-                          {selectedChannel.title}
+                        <span className={`text-[11px] ${muted}`}>
+                          @{p.author}{p.created_at ? ` · ${fmtTime(p.created_at)}` : ''}
                         </span>
                       </div>
-                      <span className={`text-[11px] ${muted}`}>
-                        @{p.author}{p.created_at ? ` · ${fmtTime(p.created_at)}` : ''}
-                      </span>
-                    </div>
-                    <div className="text-sm leading-relaxed">
-                      <RichMessageText
-                        text={p.text}
-                        mine={false}
-                        token={active.token}
-                        onOpenLightbox={(item) => setLightboxItem(item)}
-                        onMentionClick={(uname) => handleOpenDirectChat(uname)}
-                      />
-                    </div>
+                      <div className="text-sm leading-relaxed">
+                        <RichMessageText
+                          text={p.text}
+                          mine={false}
+                          token={active.token}
+                          onOpenLightbox={(lb) => setLightboxItem(lb)}
+                          onMentionClick={(uname) => handleOpenDirectChat(uname)}
+                        />
+                      </div>
 
-                    <div className={`mt-3 flex flex-wrap items-center justify-between gap-2 border-t ${dividerBorder} pt-2.5`}>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {['🔥', '👍', '❤️', '👏'].map((em) => {
-                          const cnt = postRx.counts[em] || 0;
-                          const isMine = Boolean(postRx.mineMap[em]);
-                          return (
+                      <div className={`mt-3 flex flex-wrap items-center justify-between gap-2 border-t ${dividerBorder} pt-2.5`}>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {['🔥', '👍', '❤️', '👏'].map((em) => {
+                            const cnt = postRx.counts[em] || 0;
+                            const isMine = Boolean(postRx.mineMap[em]);
+                            return (
+                              <button
+                                key={em}
+                                type="button"
+                                onClick={async () => {
+                                  await fetch(`${API_BASE}/api/channels/posts/react`, {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({ token: active.token, post_id: p.id, emoji: em }),
+                                  });
+                                }}
+                                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition-colors ${
+                                  isMine
+                                    ? dark
+                                      ? 'border-[#2AABEE]/50 bg-[#2AABEE]/20 text-[#2AABEE]'
+                                      : 'border-[#0088CC]/40 bg-[#E8F6FE] text-[#0088CC]'
+                                    : dark
+                                      ? 'border-[#232E3C] bg-[#202B36] hover:bg-[#2B3947]'
+                                      : 'border-[#EAECEF] bg-[#F5F7FA] hover:bg-[#E8F6FE]'
+                                }`}
+                              >
+                                <span>{em}</span>
+                                {cnt > 0 ? <span className={`text-[11px] font-medium ${isMine ? '' : muted}`}>{cnt}</span> : null}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <div className={`flex items-center gap-3 text-xs ${muted}`}>
+                          <span className="inline-flex items-center gap-1">
+                            <Eye className="h-3.5 w-3.5" />
+                            <span>{p.views || '1'}</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleTogglePostComments(p)}
+                            className={`inline-flex items-center gap-1 ${brandText} hover:underline`}
+                          >
+                            <MessageSquare className="h-3.5 w-3.5" />
+                            <span>{p.comments_count || '0'} коммент.</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Inline Expandable Comments Panel UNDER Post (oldest -> newest at bottom, input below) */}
+                      {isCommentsOpen && (
+                        <div className={`mt-3 rounded-xl border p-3 ${dividerBorder} ${dark ? 'bg-[#0E1621]/70' : 'bg-[#F8FAFC]'}`}>
+                          <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
+                            {loadingCommentsPostId === p.id ? (
+                              <div className={`flex items-center justify-center gap-1.5 py-3 text-xs ${muted}`}>
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                <span>Загрузка комментариев…</span>
+                              </div>
+                            ) : postCmts.length === 0 ? (
+                              <div className={`py-2 text-center text-xs ${muted}`}>Пока нет комментариев — напишите первым!</div>
+                            ) : (
+                              postCmts.map((c) => (
+                                <div
+                                  key={c.id}
+                                  className={`rounded-xl px-3 py-2 text-xs ${dark ? 'bg-[#17212B]' : 'bg-white border border-[#EAECEF]'}`}
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className={`font-semibold ${brandText}`}>@{c.author}</span>
+                                    <span className={`text-[10px] ${muted}`}>{fmtTime(c.created_at)}</span>
+                                  </div>
+                                  <div className="mt-0.5 whitespace-pre-wrap [overflow-wrap:anywhere]">{c.text}</div>
+                                </div>
+                              ))
+                            )}
+                          </div>
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              handleSendPostComment(p);
+                            }}
+                            className="mt-2.5 flex items-center gap-2"
+                          >
+                            <input
+                              type="text"
+                              value={commentDrafts[p.id] || ''}
+                              onChange={(e) => setCommentDrafts((prev) => ({ ...prev, [p.id]: e.target.value }))}
+                              placeholder="Написать комментарий…"
+                              className={`flex-1 rounded-full px-3.5 py-2 text-xs focus:outline-none ${bgInput}`}
+                            />
                             <button
-                              key={em}
-                              type="button"
-                              onClick={async () => {
-                                await fetch(`${API_BASE}/api/channels/posts/react`, {
-                                  method: 'POST',
-                                  headers: { 'Content-Type': 'application/json' },
-                                  body: JSON.stringify({ token: active.token, post_id: p.id, emoji: em }),
-                                });
-                              }}
-                              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition-colors ${
-                                isMine
-                                  ? dark
-                                    ? 'border-[#2AABEE]/50 bg-[#2AABEE]/20 text-[#2AABEE]'
-                                    : 'border-[#0088CC]/40 bg-[#E8F6FE] text-[#0088CC]'
-                                  : dark
-                                    ? 'border-[#232E3C] bg-[#202B36] hover:bg-[#2B3947]'
-                                    : 'border-[#EAECEF] bg-[#F5F7FA] hover:bg-[#E8F6FE]'
-                              }`}
+                              type="submit"
+                              disabled={!(commentDrafts[p.id] || '').trim()}
+                              style={{ backgroundColor: accentColor }}
+                              className="btn-tactile flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white disabled:opacity-40"
                             >
-                              <span>{em}</span>
-                              {cnt > 0 ? <span className={`text-[11px] font-medium ${isMine ? '' : muted}`}>{cnt}</span> : null}
+                              <Send className="h-3.5 w-3.5" />
                             </button>
-                          );
-                        })}
-                      </div>
-                      <div className={`flex items-center gap-3 text-xs ${muted}`}>
-                        <span className="inline-flex items-center gap-1">
-                          <Eye className="h-3.5 w-3.5" />
-                          <span>{p.views || '1'}</span>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handleOpenPostComments(p)}
-                          className={`inline-flex items-center gap-1 ${brandText} hover:underline`}
-                        >
-                          <MessageSquare className="h-3.5 w-3.5" />
-                          <span>{p.comments_count || '0'} коммент.</span>
-                        </button>
-                      </div>
-                    </div>
-                  </article>
-                );
-              })}
+                          </form>
+                        </div>
+                      )}
+                    </article>
+                  );
+                });
+              })()}
               <div ref={channelBottomRef} />
             </div>
 
@@ -5459,26 +5837,6 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
           targetType={createPollTarget.type}
           onCreated={(pl) => setPolls((prev) => (prev.some((x) => x.id === pl.id) ? prev : [pl, ...prev]))}
           onClose={() => setCreatePollTarget(null)}
-        />
-      )}
-
-      {commentsPost && (selectedChannel || commentsPost.channel_slug) && (
-        <ChannelCommentsModal
-          post={commentsPost}
-          comments={postComments}
-          onSendComment={async (txt) => {
-            await fetch(`${API_BASE}/api/channels/posts/comments`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                token: active.token,
-                post_id: commentsPost.id,
-                slug: selectedChannel?.slug || commentsPost.channel_slug || '',
-                text: txt,
-              }),
-            });
-          }}
-          onClose={() => setCommentsPost(null)}
         />
       )}
 

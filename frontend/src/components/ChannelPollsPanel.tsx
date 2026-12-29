@@ -12,6 +12,7 @@ export interface PollItem {
   is_quiz: string;
   correct_idx: string;
   created_by: string;
+  created_at?: string;
 }
 
 export interface PollVoteItem {
