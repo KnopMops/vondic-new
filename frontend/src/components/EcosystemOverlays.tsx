@@ -1,8 +1,29 @@
-import { useEffect, useState, FormEvent } from 'react';
-import { Plus, X, Eye, Trash2, Clock, Sparkles, ExternalLink } from 'lucide-react';
+import { useEffect, useRef, useState, FormEvent, ChangeEvent } from 'react';
+import {
+  Plus,
+  X,
+  Eye,
+  Trash2,
+  Clock,
+  Sparkles,
+  ExternalLink,
+  ImagePlus,
+  Film,
+  Loader2,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { API_BASE, resolveMediaUrl } from '../lib/config';
 import { safeExternalUrl } from '../lib/security';
+
+const MAX_STORY_BYTES = 10 * 1024 * 1024;
+
+function isVideoMediaUrl(raw?: string): boolean {
+  if (!raw) return false;
+  const clean = raw.split('?')[0].toLowerCase();
+  return clean.endsWith('.mp4') || clean.endsWith('.webm') || clean.endsWith('.mov');
+}
 
 export interface StoryItem {
   id: string;
@@ -56,8 +77,10 @@ export function StoriesStrip({
               style={{ background: st.bg_color || STORY_COLORS[0] }}
               className="flex h-11 w-11 items-center justify-center overflow-hidden rounded-full border-2 border-[#151821] text-xs font-bold text-white"
             >
-              {st.media_url ? (
+              {st.media_url && !isVideoMediaUrl(st.media_url) ? (
                 <img src={resolveMediaUrl(st.media_url)} alt={st.author} className="h-full w-full object-cover" />
+              ) : st.media_url && isVideoMediaUrl(st.media_url) ? (
+                <Film className="h-4 w-4 text-white" />
               ) : (
                 st.author[0]?.toUpperCase()
               )}
@@ -84,6 +107,8 @@ export function StoryViewerModal({
   onClose: () => void;
 }) {
   const [progress, setProgress] = useState(0);
+  const [muted, setMuted] = useState(false);
+  const isVideo = isVideoMediaUrl(story.media_url);
 
   useEffect(() => {
     fetch(`${API_BASE}/api/stories/view`, {
@@ -92,9 +117,10 @@ export function StoryViewerModal({
       body: JSON.stringify({ token, story_id: story.id }),
     }).catch(() => {});
 
+    const durationMs = isVideo ? 15000 : 6000;
     const started = Date.now();
     const id = window.setInterval(() => {
-      const pct = Math.min(100, ((Date.now() - started) / 6000) * 100);
+      const pct = Math.min(100, ((Date.now() - started) / durationMs) * 100);
       setProgress(pct);
       if (pct >= 100) {
         window.clearInterval(id);
@@ -102,7 +128,7 @@ export function StoryViewerModal({
       }
     }, 60);
     return () => window.clearInterval(id);
-  }, [story.id, token, onClose]);
+  }, [story.id, token, onClose, isVideo]);
 
   return (
     <div onClick={onClose} className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4 backdrop-blur-md">
@@ -111,13 +137,22 @@ export function StoryViewerModal({
         style={{ background: story.bg_color || STORY_COLORS[0] }}
         className="relative flex h-[540px] w-full max-w-[340px] flex-col justify-between overflow-hidden rounded-3xl border border-white/15 p-4 shadow-2xl"
       >
-        {story.media_url && (
+        {story.media_url && isVideo ? (
+          <video
+            src={resolveMediaUrl(story.media_url)}
+            autoPlay
+            playsInline
+            muted={muted}
+            onEnded={onClose}
+            className="absolute inset-0 h-full w-full bg-black object-cover"
+          />
+        ) : story.media_url ? (
           <img
             src={resolveMediaUrl(story.media_url)}
             alt=""
             className="pointer-events-none absolute inset-0 h-full w-full object-cover"
           />
-        )}
+        ) : null}
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/55 via-transparent to-black/75" />
 
         <div className="relative z-10 space-y-2.5">
@@ -132,6 +167,16 @@ export function StoryViewerModal({
               <span>@{story.author}</span>
             </div>
             <div className="flex items-center gap-1">
+              {isVideo && (
+                <button
+                  type="button"
+                  onClick={() => setMuted((m) => !m)}
+                  className="rounded-lg bg-black/40 p-1.5 text-white hover:bg-black/60"
+                  title={muted ? 'Включить звук' : 'Без звука'}
+                >
+                  {muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+                </button>
+              )}
               {story.author === myUsername && (
                 <button
                   type="button"
@@ -176,17 +221,56 @@ export function CreateStoryModal({
 }) {
   const [caption, setCaption] = useState('');
   const [bg, setBg] = useState(STORY_COLORS[0]);
+  const [mediaUrl, setMediaUrl] = useState('');
+  const [mediaKind, setMediaKind] = useState<'image' | 'video' | ''>('');
+  const [uploading, setUploading] = useState(false);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  async function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > MAX_STORY_BYTES) {
+      toast.error('Максимальный размер файла для истории — 10 МБ');
+      return;
+    }
+    const ext = file.name.split('.').pop()?.toLowerCase() || '';
+    if (!['png', 'jpg', 'jpeg', 'webp', 'gif', 'mp4', 'webm', 'mov'].includes(ext)) {
+      toast.error('Поддерживаются фото (PNG/JPG/WEBP/GIF) и видео (MP4/WEBM/MOV)');
+      return;
+    }
+    setUploading(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/media/upload?ext=${encodeURIComponent(ext)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: file,
+      });
+      const data = await res.json();
+      if (data.error || !data.url) {
+        toast.error(data.message || 'Не удалось загрузить файл');
+      } else {
+        setMediaUrl(data.url);
+        setMediaKind(data.type === 'video' ? 'video' : 'image');
+        toast.success(data.type === 'video' ? 'Видео загружено в историю' : 'Фото загружено в историю');
+      }
+    } catch {
+      toast.error('Ошибка загрузки медиа');
+    } finally {
+      setUploading(false);
+    }
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!caption.trim()) {
-      toast.error('Введите текст истории');
+    if (!caption.trim() && !mediaUrl) {
+      toast.error('Добавьте текст, фото или видео для истории');
       return;
     }
     const res = await fetch(`${API_BASE}/api/stories/create`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token, caption: caption.trim(), media_url: '', bg_color: bg }),
+      body: JSON.stringify({ token, caption: caption.trim(), media_url: mediaUrl, bg_color: bg }),
     });
     const data = await res.json();
     if (data.error) {
@@ -217,32 +301,88 @@ export function CreateStoryModal({
 
         <div
           style={{ background: bg }}
-          className="flex h-40 items-center justify-center rounded-2xl p-4 text-center text-sm font-semibold text-white"
+          className="relative flex h-48 items-center justify-center overflow-hidden rounded-2xl p-4 text-center text-sm font-semibold text-white"
         >
-          {caption || 'Ваш текст истории...'}
+          {mediaUrl && mediaKind === 'video' ? (
+            <video
+              src={resolveMediaUrl(mediaUrl)}
+              autoPlay
+              muted
+              loop
+              playsInline
+              className="absolute inset-0 h-full w-full bg-black object-cover"
+            />
+          ) : mediaUrl ? (
+            <img
+              src={resolveMediaUrl(mediaUrl)}
+              alt="Превью истории"
+              className="absolute inset-0 h-full w-full object-cover"
+            />
+          ) : null}
+          {mediaUrl && (
+            <button
+              type="button"
+              onClick={() => {
+                setMediaUrl('');
+                setMediaKind('');
+              }}
+              title="Удалить фото/видео"
+              className="absolute right-2 top-2 z-20 rounded-full bg-black/65 p-1.5 text-white hover:bg-black"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+          <span className={`relative z-10 ${mediaUrl && caption ? 'rounded-xl bg-black/50 px-3 py-1.5 backdrop-blur-sm' : ''}`}>
+            {caption || (mediaUrl ? '' : 'Ваш текст, фото или видео...')}
+          </span>
         </div>
 
-        <div className="flex gap-2">
-          {STORY_COLORS.map((c) => (
-            <button
-              key={c}
-              type="button"
-              onClick={() => setBg(c)}
-              style={{ background: c }}
-              className={`h-7 flex-1 rounded-lg border-2 ${bg === c ? 'border-white' : 'border-transparent'}`}
-            />
-          ))}
+        <div className="flex items-center gap-2">
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/*,video/*"
+            onChange={handleFileChange}
+            className="hidden"
+          />
+          <button
+            type="button"
+            disabled={uploading}
+            onClick={() => fileRef.current?.click()}
+            className="btn-tactile inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-[#0D1017] py-2 text-xs font-medium text-white hover:border-[#0077FF]"
+          >
+            {uploading ? <Loader2 className="h-3.5 w-3.5 animate-spin text-[#4F9EFF]" /> : <ImagePlus className="h-3.5 w-3.5 text-[#4F9EFF]" />}
+            <span>{uploading ? 'Загрузка…' : mediaUrl ? 'Заменить фото / видео' : 'Загрузить фото / видео'}</span>
+          </button>
         </div>
+
+        {!mediaUrl && (
+          <div className="flex gap-2">
+            {STORY_COLORS.map((c) => (
+              <button
+                key={c}
+                type="button"
+                onClick={() => setBg(c)}
+                style={{ background: c }}
+                className={`h-7 flex-1 rounded-lg border-2 ${bg === c ? 'border-white' : 'border-transparent'}`}
+              />
+            ))}
+          </div>
+        )}
 
         <textarea
           rows={2}
           value={caption}
           onChange={(e) => setCaption(e.target.value)}
-          placeholder="Что у вас нового?"
+          placeholder="Подпись к истории (необязательно для фото/видео)..."
           className="w-full rounded-xl border border-white/10 bg-[#0D1017] px-3 py-2 text-xs text-white focus:border-[#0077FF] focus:outline-none"
         />
 
-        <button type="submit" className="btn-tactile w-full rounded-xl bg-[#0077FF] py-2.5 text-xs font-semibold text-white">
+        <button
+          type="submit"
+          disabled={uploading}
+          className="btn-tactile w-full rounded-xl bg-[#0077FF] py-2.5 text-xs font-semibold text-white disabled:opacity-50"
+        >
           Опубликовать историю
         </button>
       </form>
