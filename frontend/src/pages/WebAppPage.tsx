@@ -94,6 +94,7 @@ import {
   notifyIncomingCall,
   stopIncomingCallRingtone,
   notifyFriendEvent,
+  notifyChannelPost,
 } from '../lib/notifications';
 import { useSecureMedia } from '../lib/mediaLoader';
 import {
@@ -334,6 +335,15 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   }, [selectedChat]);
 
   const [selectedChannel, setSelectedChannel] = useState<ChannelItem | null>(null);
+  const selectedChannelRef = useRef<ChannelItem | null>(null);
+  useEffect(() => {
+    selectedChannelRef.current = selectedChannel;
+  }, [selectedChannel]);
+  const [subscribedChannels, setSubscribedChannels] = useState<string[]>([]);
+  const subscribedChannelsRef = useRef<string[]>([]);
+  useEffect(() => {
+    subscribedChannelsRef.current = subscribedChannels;
+  }, [subscribedChannels]);
   const [activeCall, setActiveCall] = useState<CallItem | null>(null);
   const activeCallRef = useRef<CallItem | null>(null);
   useEffect(() => {
@@ -616,6 +626,19 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     })
       .then((r) => r.json())
       .then((d) => Array.isArray(d) && setStories(d))
+      .catch(() => {});
+
+    fetch(`${API_BASE}/api/channels/subscriptions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: active.token }),
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        if (Array.isArray(d)) {
+          setSubscribedChannels(d.map((x: { channel_slug?: string }) => x.channel_slug || '').filter(Boolean));
+        }
+      })
       .catch(() => {});
 
     ensureE2eeKeypair(active.username, active.token).catch(() => {});
@@ -908,6 +931,18 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               ...prev.filter((x) => !(x.poll_id === v.poll_id && x.username === v.username)),
               { id: `pv_${v.poll_id}_${v.username}`, poll_id: v.poll_id, username: v.username, option_idx: String(v.option_idx) },
             ]);
+          }
+          if (parsed.event === 'channel.post_new' && parsed.data) {
+            const np = parsed.data;
+            const slug: string = np.channel_slug || '';
+            if (selectedChannelRef.current && selectedChannelRef.current.slug === slug) {
+              setChannelPosts((prev) => (prev.some((p) => p.id === np.id) ? prev : [np, ...prev]));
+            }
+            if (np.author !== active.username && subscribedChannelsRef.current.includes(slug)) {
+              const title = np.channel_title || slug;
+              notifyChannelPost(title, np.text || 'Новый пост');
+              toast.info(`📢 ${title}: ${(np.text || '').slice(0, 80)}`);
+            }
           }
           if (parsed.event === 'channel.post_reacted' && parsed.data) {
             setChannelPosts((prev) =>
@@ -1852,20 +1887,39 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     if (Array.isArray(d)) setPostComments(d);
   }
 
-  async function handleSubscribeChannel(slug: string) {
+  async function handleToggleChannelSubscription(ch: ChannelItem) {
     if (!active) return;
-    await fetch(`${API_BASE}/api/channels/subscribe`, {
+    const isOwner = ch.owner === active.username;
+    const isSub = isOwner || subscribedChannels.includes(ch.slug);
+    if (isOwner) {
+      toast.info('Вы владелец этого канала');
+      return;
+    }
+    const endpoint = isSub ? '/api/channels/unsubscribe' : '/api/channels/subscribe';
+    const res = await fetch(`${API_BASE}${endpoint}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token: active.token, slug }),
+      body: JSON.stringify({ token: active.token, slug: ch.slug }),
     });
-    setChannels((prev) =>
-      prev.map((c) => (c.slug === slug ? { ...c, subscribers: String(Number(c.subscribers || 0) + 1) } : c))
-    );
-    if (selectedChannel?.slug === slug) {
-      setSelectedChannel({ ...selectedChannel, subscribers: String(Number(selectedChannel.subscribers || 0) + 1) });
+    const d = await res.json();
+    if (d.error) {
+      toast.error(d.message || 'Ошибка');
+      return;
     }
-    toast.success('Вы подписались на канал');
+    const nextSubs = d.subscribers !== undefined ? String(d.subscribers) : ch.subscribers;
+    setChannels((prev) =>
+      prev.map((c) => (c.slug === ch.slug ? { ...c, subscribers: nextSubs } : c))
+    );
+    if (selectedChannel?.slug === ch.slug) {
+      setSelectedChannel({ ...selectedChannel, subscribers: nextSubs });
+    }
+    if (isSub) {
+      setSubscribedChannels((prev) => prev.filter((s) => s !== ch.slug));
+      toast.info(`Вы отписались от «${ch.title}»`);
+    } else {
+      setSubscribedChannels((prev) => (prev.includes(ch.slug) ? prev : [...prev, ch.slug]));
+      toast.success(d.already === 'true' ? 'Вы уже подписаны на этот канал' : `Вы подписались на «${ch.title}»`);
+    }
   }
 
   async function handleLogoutAccount(username: string, token: string) {
@@ -1924,6 +1978,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       const data = await res.json();
       if (data.slug) {
         setChannels((prev) => [data, ...prev]);
+        setSubscribedChannels((prev) => (prev.includes(data.slug) ? prev : [...prev, data.slug]));
         setSelectedChannel(data);
         toast.success(`Канал «${data.title}» создан`);
       }
@@ -4019,15 +4074,25 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                     <span>Опрос</span>
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => handleSubscribeChannel(selectedChannel.slug)}
-                  style={{ backgroundColor: accentColor }}
-                  className="btn-tactile inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium text-white"
-                >
-                  <Bell className="h-3.5 w-3.5" />
-                  <span>Подписаться</span>
-                </button>
+                {(() => {
+                  const isOwner = selectedChannel.owner === active.username;
+                  const isSub = isOwner || subscribedChannels.includes(selectedChannel.slug);
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => handleToggleChannelSubscription(selectedChannel)}
+                      style={!isSub ? { backgroundColor: accentColor } : undefined}
+                      className={`btn-tactile inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium ${
+                        isSub
+                          ? 'border border-white/15 bg-white/[0.06] text-white hover:bg-white/10'
+                          : 'text-white'
+                      }`}
+                    >
+                      {isSub ? <Check className="h-3.5 w-3.5 text-[#34D399]" /> : <Bell className="h-3.5 w-3.5" />}
+                      <span>{isOwner ? 'Ваш канал' : isSub ? 'Вы подписаны' : 'Подписаться'}</span>
+                    </button>
+                  );
+                })()}
               </div>
             </header>
 

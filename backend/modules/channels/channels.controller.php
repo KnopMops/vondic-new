@@ -16,7 +16,15 @@ function channels_controller_list(Request $req): string {
 }
 
 function channels_controller_subscribe(Request $req): string {
-    return channels_service_subscribe($req->param("token"), trim($req->param("slug")));
+    return channels_service_subscribe($req->token(), trim($req->param("slug")));
+}
+
+function channels_controller_unsubscribe(Request $req): string {
+    return channels_service_unsubscribe($req->token(), trim($req->param("slug")));
+}
+
+function channels_controller_my_subscriptions(Request $req): string {
+    return channels_service_my_subscriptions($req->token());
 }
 
 function channels_controller_publish(Request $req): string {

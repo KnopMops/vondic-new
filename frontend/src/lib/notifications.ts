@@ -156,3 +156,12 @@ export function notifyFriendEvent(text: string) {
   playNotificationSound('friend');
   showLocalOsNotification('Контакты · Vondic', text, { tag: 'vondic-friend' });
 }
+
+export function notifyChannelPost(channelTitle: string, text: string) {
+  playNotificationSound('message');
+  showLocalOsNotification(
+    `Новый пост · ${channelTitle}`,
+    text,
+    { tag: `vondic-channel-${channelTitle}` }
+  );
+}

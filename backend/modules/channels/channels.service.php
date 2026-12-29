@@ -10,9 +10,10 @@ function channels_service_create(string $token, string $slug, string $title, str
     if ($slug === "" || $safeTitle === "") {
         return json_error("validation_error", "Укажите slug и название канала");
     }
+    $cleanSlug = pg_ident($slug);
     $ins = orm_table("channels");
     $ins->insert([
-        "slug" => pg_ident($slug),
+        "slug" => $cleanSlug,
         "title" => $safeTitle,
         "description" => $safeDesc,
         "owner" => $me,
@@ -20,8 +21,15 @@ function channels_service_create(string $token, string $slug, string $title, str
         "verified" => "false",
         "created_at" => now_ms()
     ]);
+    $subIns = orm_table("channel_subscriptions");
+    $subIns->insert([
+        "id" => "sub_" . $cleanSlug . "_" . $me,
+        "channel_slug" => $cleanSlug,
+        "username" => $me,
+        "created_at" => now_ms()
+    ]);
     return json_created([
-        "slug" => pg_ident($slug),
+        "slug" => $cleanSlug,
         "title" => $safeTitle,
         "owner" => $me,
         "subscribers" => "1"
@@ -36,15 +44,108 @@ function channels_service_list(): string {
     return $q->selectJson();
 }
 
-function channels_service_subscribe(string $token, string $slug): string {
+function channels_service_my_subscriptions(string $token): string {
     $me = auth_get_user($token);
     if ($me === "") {
         return json_error("unauthorized", "Требуется авторизация");
     }
+    $q = orm_table("channel_subscriptions");
+    $q->select("channel_slug");
+    $q->where("username", $me);
+    $q->limit(200);
+    return $q->selectJson();
+}
+
+function channels_service_subscribe(string $token, string $slugRaw): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $slug = pg_ident($slugRaw);
+    $cq = orm_table("channels");
+    $cq->where("slug", $slug);
+    $cq->limit(1);
+    $ch = pg_first_row($cq->selectJson());
+    if ($ch["slug"] === "") {
+        return json_error("not_found", "Канал не найден");
+    }
+    $subId = "sub_" . $slug . "_" . $me;
+    $sq = orm_table("channel_subscriptions");
+    $sq->select("id");
+    $sq->where("id", $subId);
+    $sq->limit(1);
+    $existing = pg_first_row($sq->selectJson());
+    if ($existing["id"] !== "" || $ch["owner"] === $me) {
+        return json_ok([
+            "slug" => $slug,
+            "subscribed" => "true",
+            "already" => "true",
+            "subscribers" => $ch["subscribers"]
+        ]);
+    }
+    $ins = orm_table("channel_subscriptions");
+    $ins->insert([
+        "id" => $subId,
+        "channel_slug" => $slug,
+        "username" => $me,
+        "created_at" => now_ms()
+    ]);
     $q = orm_table("channels");
     $q->where("slug", $slug);
     $q->increment("subscribers", 1);
-    return json_ok(["slug" => $slug, "subscribed" => "true"]);
+    $nextCount = to_int($ch["subscribers"]) + 1;
+    return json_ok([
+        "slug" => $slug,
+        "subscribed" => "true",
+        "already" => "false",
+        "subscribers" => to_string($nextCount)
+    ]);
+}
+
+function channels_service_unsubscribe(string $token, string $slugRaw): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $slug = pg_ident($slugRaw);
+    $cq = orm_table("channels");
+    $cq->where("slug", $slug);
+    $cq->limit(1);
+    $ch = pg_first_row($cq->selectJson());
+    if ($ch["slug"] === "") {
+        return json_error("not_found", "Канал не найден");
+    }
+    if ($ch["owner"] === $me) {
+        return json_error("validation_error", "Владелец не может отписаться от собственного канала");
+    }
+    $subId = "sub_" . $slug . "_" . $me;
+    $sq = orm_table("channel_subscriptions");
+    $sq->select("id");
+    $sq->where("id", $subId);
+    $sq->limit(1);
+    $existing = pg_first_row($sq->selectJson());
+    if ($existing["id"] === "") {
+        return json_ok([
+            "slug" => $slug,
+            "subscribed" => "false",
+            "subscribers" => $ch["subscribers"]
+        ]);
+    }
+    $del = orm_table("channel_subscriptions");
+    $del->where("id", $subId);
+    $del->delete();
+    $q = orm_table("channels");
+    $q->where("slug", $slug);
+    $q->decrement("subscribers", 1);
+    $nextCount = to_int($ch["subscribers"]) - 1;
+    if ($nextCount < 0) {
+        $nextCount = 0;
+    }
+    return json_ok([
+        "slug" => $slug,
+        "subscribed" => "false",
+        "subscribers" => to_string($nextCount)
+    ]);
 }
 
 function channels_service_publish(string $token, string $slug, string $text): string {
@@ -68,6 +169,7 @@ function channels_service_publish(string $token, string $slug, string $text): st
     $safeText = sanitize_text($text);
     $pid = gen_id("post");
     $storedText = vproto_encrypt($safeText, vproto_key());
+    $now = now_ms();
     $ins = orm_table("channel_posts");
     $ins->insert([
         "id" => $pid,
@@ -75,15 +177,22 @@ function channels_service_publish(string $token, string $slug, string $text): st
         "author" => $me,
         "text" => $storedText,
         "views" => "1",
-        "created_at" => now_ms()
+        "created_at" => $now
     ]);
     cache_del("ch_posts:" . $slug);
-    return json_created([
+    $out = json_created([
         "id" => $pid,
         "channel_slug" => $slug,
+        "channel_title" => $ch["title"],
         "author" => $me,
-        "text" => $safeText
+        "text" => $safeText,
+        "views" => "1",
+        "reactions" => "",
+        "comments_count" => "0",
+        "created_at" => $now
     ]);
+    ws_broadcast("{\"event\":\"channel.post_new\",\"data\":" . $out . "}");
+    return $out;
 }
 
 function channels_service_posts(string $slug): string {

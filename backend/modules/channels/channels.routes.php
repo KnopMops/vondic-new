@@ -12,6 +12,12 @@ function channels_routes(Request $req): string {
     if (route_is($req, "POST", "/api/channels/subscribe")) {
         return channels_controller_subscribe($req);
     }
+    if (route_is($req, "POST", "/api/channels/unsubscribe")) {
+        return channels_controller_unsubscribe($req);
+    }
+    if (route_is($req, "POST", "/api/channels/subscriptions")) {
+        return channels_controller_my_subscriptions($req);
+    }
     if (route_is($req, "POST", "/api/channels/posts")) {
         return channels_controller_publish($req);
     }

@@ -1,14 +1,12 @@
 import { useEffect, useState } from 'react';
 import {
-  MessageCircle,
+  Zap,
   ShieldCheck,
-  PhoneCall,
-  Bot,
-  KeyRound,
-  Cpu,
-  ArrowRight,
+  RefreshCw,
+  MessageCircle,
+  Megaphone,
+  Code2,
   Download,
-  Sparkles,
 } from 'lucide-react';
 import { VondicLogo } from '../components/VondicLogo';
 import { getActiveAccount } from '../lib/accounts';
@@ -16,6 +14,51 @@ import { getActiveAccount } from '../lib/accounts';
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
 }
+
+const REASONS = [
+  {
+    icon: MessageCircle,
+    color: '#2AABEE',
+    bg: '#E8F6FE',
+    title: 'Удобство',
+    text: 'Простой, интуитивный интерфейс.',
+  },
+  {
+    icon: ShieldCheck,
+    color: '#22A06B',
+    bg: '#E6F8F0',
+    title: 'Шифрование',
+    text: 'Секретные чаты и удаление по таймеру.',
+  },
+  {
+    icon: RefreshCw,
+    color: '#7C5CFF',
+    bg: '#F0ECFF',
+    title: 'Синхронизация',
+    text: 'Доступ с нескольких устройств одновременно.',
+  },
+  {
+    icon: Zap,
+    color: '#F59E0B',
+    bg: '#FEF6E4',
+    title: 'Скорость',
+    text: 'Сообщения и звонки без задержек.',
+  },
+  {
+    icon: Megaphone,
+    color: '#E11D48',
+    bg: '#FDECF1',
+    title: 'Каналы',
+    text: 'Ленты новостей, опросы и комментарии.',
+  },
+  {
+    icon: Code2,
+    color: '#0077FF',
+    bg: '#E8F2FF',
+    title: 'Открытость',
+    text: 'API, OAuth и боты для разработчиков.',
+  },
+];
 
 export function LandingPage({ onNavigate }: { onNavigate: (path: string) => void }) {
   const active = getActiveAccount();
@@ -31,41 +74,46 @@ export function LandingPage({ onNavigate }: { onNavigate: (path: string) => void
   }, []);
 
   return (
-    <div className="min-h-screen bg-[#0B0E15] text-[#F3F5F8]">
-      {/* Header */}
-      <header className="sticky top-0 z-20 border-b border-white/[0.07] bg-[#0B0E15]/85 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-5 py-3.5">
-          <div className="flex items-center gap-2.5">
-            <VondicLogo size={34} />
-            <span className="text-lg font-bold tracking-tight">Vondic</span>
-            <span className="rounded-full bg-[#0077FF]/15 px-2 py-0.5 text-[10px] font-semibold text-[#4F9EFF]">
-              VPHP v1.0
-            </span>
-          </div>
+    <div className="min-h-screen bg-[#FFFFFF] text-[#222222] selection:bg-[#0088CC]/20">
+      {/* Minimal Top Navigation (Telegram-inspired) */}
+      <header className="border-b border-[#EAECEF]">
+        <div className="mx-auto flex h-12 max-w-4xl items-center justify-between px-5 text-[14px]">
+          <nav className="flex items-center gap-6">
+            <span className="border-b-2 border-[#0088CC] py-3 font-medium text-[#0088CC]">Главная</span>
+            <a href="#features" className="text-[#555555] transition-colors hover:text-[#0088CC]">
+              Возможности
+            </a>
+            <button
+              type="button"
+              onClick={() => onNavigate('/web')}
+              className="text-[#555555] transition-colors hover:text-[#0088CC]"
+            >
+              Web-версия
+            </button>
+          </nav>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-4 text-[13px]">
             {active ? (
               <button
                 type="button"
                 onClick={() => onNavigate('/web')}
-                className="btn-tactile inline-flex items-center gap-1.5 rounded-xl bg-[#0077FF] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1985FF]"
+                className="font-medium text-[#0088CC] hover:underline"
               >
-                <span>Открыть чаты (@{active.username})</span>
-                <ArrowRight className="h-3.5 w-3.5" />
+                @{active.username}
               </button>
             ) : (
               <>
                 <button
                   type="button"
                   onClick={() => onNavigate('/login')}
-                  className="rounded-xl border border-white/10 px-4 py-2 text-xs font-medium text-white hover:bg-white/[0.06]"
+                  className="text-[#0088CC] hover:underline"
                 >
                   Войти
                 </button>
                 <button
                   type="button"
                   onClick={() => onNavigate('/register')}
-                  className="btn-tactile rounded-xl bg-[#0077FF] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1985FF]"
+                  className="text-[#555555] hover:text-[#0088CC]"
                 >
                   Регистрация
                 </button>
@@ -75,34 +123,32 @@ export function LandingPage({ onNavigate }: { onNavigate: (path: string) => void
         </div>
       </header>
 
-      {/* Hero */}
-      <main className="mx-auto max-w-6xl px-5 py-16 md:py-24">
-        <div className="mx-auto max-w-3xl text-center">
-          <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-[#0077FF]/30 bg-[#0077FF]/10 px-3.5 py-1.5 text-xs font-medium text-[#7CC0FF]">
-            <Sparkles className="h-3.5 w-3.5" />
-            <span>Мессенджер · Каналы · HD-звонки · E2EE · Bot SDK</span>
-          </div>
+      {/* Clean Centered Hero */}
+      <main className="mx-auto max-w-4xl px-5">
+        <section className="flex flex-col items-center pb-14 pt-16 text-center">
+          <VondicLogo size={88} />
 
-          <h1 className="text-4xl font-bold tracking-tight text-white sm:text-5xl md:text-6xl">
-            Быстрое общение без компромиссов в{' '}
-            <span className="bg-gradient-to-r from-[#0077FF] via-[#4F9EFF] to-[#34D399] bg-clip-text text-transparent">
-              Vondic
-            </span>
-          </h1>
-
-          <p className="mx-auto mt-5 max-w-2xl text-sm leading-relaxed text-[#9AA4B5] sm:text-base">
-            Чаты, каналы с комментариями и опросами, 24-часовые истории, HD-звонки 48 kHz с демонстрацией экрана 1080p60, клиентские E2EE секретные чаты и открытая платформа ботов на базе нативного компилятора VPHP v1.0.
-          </p>
+          <h1 className="mt-5 text-[32px] font-semibold tracking-tight text-[#222222]">Vondic</h1>
+          <p className="mt-1 text-[17px] text-[#8C8C8C]">новая эра в общении</p>
 
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
             <button
               type="button"
               onClick={() => onNavigate('/web')}
-              className="btn-tactile inline-flex items-center gap-2 rounded-2xl bg-[#0077FF] px-6 py-3.5 text-sm font-semibold text-white shadow-lg shadow-[#0077FF]/25 hover:bg-[#1985FF]"
+              className="btn-tactile rounded-full bg-[#0088CC] px-7 py-2.5 text-[14px] font-medium text-white transition-colors hover:bg-[#0077B5]"
             >
-              <MessageCircle className="h-4 w-4" />
-              <span>Открыть Web-версию</span>
+              Войти в Web
             </button>
+
+            {!active && (
+              <button
+                type="button"
+                onClick={() => onNavigate('/login')}
+                className="btn-tactile rounded-full border border-[#D8DDE3] bg-white px-7 py-2.5 text-[14px] font-medium text-[#222222] transition-colors hover:border-[#0088CC] hover:text-[#0088CC]"
+              >
+                Войти в аккаунт
+              </button>
+            )}
 
             {installEvent && (
               <button
@@ -111,70 +157,52 @@ export function LandingPage({ onNavigate }: { onNavigate: (path: string) => void
                   await installEvent.prompt();
                   setInstallEvent(null);
                 }}
-                className="btn-tactile inline-flex items-center gap-2 rounded-2xl border border-white/15 bg-white/[0.06] px-6 py-3.5 text-sm font-semibold text-white hover:bg-white/10"
+                className="btn-tactile inline-flex items-center gap-1.5 rounded-full border border-[#D8DDE3] bg-white px-5 py-2.5 text-[14px] font-medium text-[#0088CC] hover:border-[#0088CC]"
               >
                 <Download className="h-4 w-4" />
                 <span>Установить PWA</span>
               </button>
             )}
-
-            {!active && (
-              <button
-                type="button"
-                onClick={() => onNavigate('/register')}
-                className="btn-tactile inline-flex items-center gap-2 rounded-2xl border border-white/10 bg-[#141822] px-6 py-3.5 text-sm font-medium text-[#D6DCE6] hover:bg-white/[0.07]"
-              >
-                <span>Создать аккаунт</span>
-                <ArrowRight className="h-4 w-4" />
-              </button>
-            )}
           </div>
-        </div>
+        </section>
 
-        {/* Feature Grid */}
-        <div className="mt-16 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {[
-            {
-              icon: MessageCircle,
-              title: 'Чаты, каналы и истории',
-              desc: 'Ответы, пересылка, закрепы, видеокружочки, альбомы, опросы, комментарии в каналах, кастомные папки и 24ч Stories.',
-            },
-            {
-              icon: PhoneCall,
-              title: 'Звонки HD + Демонстрация',
-              desc: 'Opus 48 kHz с DSP-шумоподавлением, выбор микрофона/камеры, Push-to-Talk, VAD-индикатор и готовность к LiveKit SFU.',
-            },
-            {
-              icon: ShieldCheck,
-              title: 'E2EE Секретные чаты и 2FA',
-              desc: 'Клиентское шифрование ECDH P-256 + AES-256-GCM с таймером самоуничтожения, 2FA, чёрный список и трекер сессий.',
-            },
-            {
-              icon: Bot,
-              title: 'BotFather, SDK и Mini Apps',
-              desc: 'aiogram-стиль SDK на Python и нативном PHP, inline/нижние клавиатуры, модальные формы и встроенные Mini Apps.',
-            },
-            {
-              icon: KeyRound,
-              title: 'OAuth 2.0 и Public API v1',
-              desc: 'Кнопка «Войти через Vondic» для сторонних сайтов и защищённый Public API по ключу X-API-Key из настроек.',
-            },
-            {
-              icon: Cpu,
-              title: 'Нативный движок VPHP v1.0',
-              desc: 'Собственный компилятор PHP → C++20 без внешней папки runtime/, с AST tree-shaking, пулом потоков и PostgreSQL.',
-            },
-          ].map((f) => (
-            <div key={f.title} className="rounded-2xl border border-white/[0.08] bg-[#131722] p-5">
-              <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-[#0077FF]/15 text-[#4F9EFF]">
-                <f.icon className="h-5 w-5" />
+        {/* Clean Minimal Reasons Grid (no heavy cards/borders, Telegram-style) */}
+        <section id="features" className="border-t border-[#EAECEF] py-14">
+          <h2 className="mb-10 text-center text-[22px] font-semibold text-[#222222]">
+            Почему выбирают Vondic
+          </h2>
+
+          <div className="grid gap-x-8 gap-y-10 sm:grid-cols-2 md:grid-cols-3">
+            {REASONS.map((item) => (
+              <div key={item.title} className="flex flex-col items-center text-center">
+                <div
+                  style={{ backgroundColor: item.bg, color: item.color }}
+                  className="mb-3.5 flex h-16 w-16 items-center justify-center rounded-full"
+                >
+                  <item.icon className="h-7 w-7" />
+                </div>
+                <h3 className="text-[18px] font-semibold text-[#0088CC]">{item.title}</h3>
+                <p className="mt-1 max-w-[220px] text-[14px] leading-snug text-[#555555]">{item.text}</p>
               </div>
-              <h3 className="text-sm font-semibold text-white">{f.title}</h3>
-              <p className="mt-1.5 text-xs leading-relaxed text-[#8A94A6]">{f.desc}</p>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        </section>
       </main>
+
+      <footer className="border-t border-[#EAECEF] py-6 text-center text-[13px] text-[#8C8C8C]">
+        <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-center gap-5 px-5">
+          <span>Vondic</span>
+          <button type="button" onClick={() => onNavigate('/web')} className="hover:text-[#0088CC]">
+            Web-версия
+          </button>
+          <button type="button" onClick={() => onNavigate('/login')} className="hover:text-[#0088CC]">
+            Войти
+          </button>
+          <button type="button" onClick={() => onNavigate('/register')} className="hover:text-[#0088CC]">
+            Регистрация
+          </button>
+        </div>
+      </footer>
     </div>
   );
 }

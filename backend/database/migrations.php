@@ -150,5 +150,13 @@ function db_migrate(): void {
         log_info("Миграция v9_db_indexes применена (15 индексов PostgreSQL)");
     }
 
+    if (!db_migration_applied("v10_channel_subscriptions")) {
+        pg_sql("CREATE TABLE IF NOT EXISTS channel_subscriptions (id TEXT PRIMARY KEY, channel_slug TEXT NOT NULL, username TEXT NOT NULL, created_at BIGINT NOT NULL)");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_ch_subs_user ON channel_subscriptions (username, channel_slug)");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_ch_subs_slug ON channel_subscriptions (channel_slug)");
+        db_migration_mark("v10_channel_subscriptions");
+        log_info("Миграция v10_channel_subscriptions применена");
+    }
+
     log_info("Схема PostgreSQL актуальна (versioned migrations)");
 }
