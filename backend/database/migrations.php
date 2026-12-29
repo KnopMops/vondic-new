@@ -130,5 +130,25 @@ function db_migrate(): void {
         log_info("Миграция v8_ecosystem применена");
     }
 
+    if (!db_migration_applied("v9_db_indexes")) {
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_messages_chat_ts ON messages (chat_id, ts DESC)");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_messages_author ON messages (author)");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_messages_scheduled ON messages (chat_id, scheduled_at) WHERE scheduled_at > 0");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_messages_expires ON messages (chat_id, expires_at) WHERE expires_at > 0");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions (username, created_at DESC)");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_friendships_pair ON friendships (user_name, friend_name, status)");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_channel_posts_slug_ts ON channel_posts (channel_slug, created_at DESC)");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_channel_comments_post ON channel_comments (post_id, created_at ASC)");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_polls_target ON polls (target_id, created_at DESC)");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_poll_votes_poll ON poll_votes (poll_id, username)");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_stories_expires ON stories (expires_at DESC)");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_blocked_pair ON blocked_users (blocker, blocked)");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_oauth_owner ON oauth_clients (owner)");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_oauth_apikey ON oauth_clients (api_key)");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_users_apikey ON users (api_key)");
+        db_migration_mark("v9_db_indexes");
+        log_info("Миграция v9_db_indexes применена (15 индексов PostgreSQL)");
+    }
+
     log_info("Схема PostgreSQL актуальна (versioned migrations)");
 }

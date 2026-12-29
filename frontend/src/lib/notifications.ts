@@ -1,6 +1,27 @@
-// PWA registration, Web Audio notification chime, and native OS/Push notifications
+// PWA registration, Web Audio notification chimes, repeating Call Ringtone, and local OS/SW notifications
 
 let audioCtx: AudioContext | null = null;
+let ringtoneTimer: number | null = null;
+
+function getAudioContext(): AudioContext | null {
+  try {
+    const Ctx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!Ctx) return null;
+    if (!audioCtx) audioCtx = new Ctx();
+    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+    return audioCtx;
+  } catch {
+    return null;
+  }
+}
+
+function isMutedNow(): boolean {
+  if (localStorage.getItem('vondic_notif_sound') === 'false') return true;
+  const muteUntil = Number(localStorage.getItem('vondic_notif_mute_until') || '0');
+  return muteUntil > Date.now();
+}
 
 export function registerVondicPwa() {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
@@ -15,55 +36,123 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
   return Notification.requestPermission();
 }
 
-export function playNotificationSound() {
+function showLocalOsNotification(title: string, body: string, opts?: { tag?: string; requireInteraction?: boolean; alwaysShow?: boolean }) {
+  const muteUntil = Number(localStorage.getItem('vondic_notif_mute_until') || '0');
+  if (muteUntil > Date.now()) return;
+  if (!opts?.alwaysShow && typeof document !== 'undefined' && document.visibilityState === 'visible') return;
+  if (typeof window === 'undefined' || !('Notification' in window) || Notification.permission !== 'granted') return;
+
   try {
-    if (localStorage.getItem('vondic_notif_sound') === 'false') return;
-    const muteUntil = Number(localStorage.getItem('vondic_notif_mute_until') || '0');
-    if (muteUntil > Date.now()) return;
+    const nOpts: NotificationOptions = {
+      body: body.slice(0, 140),
+      icon: '/logo.png',
+      tag: opts?.tag,
+      requireInteraction: opts?.requireInteraction,
+      data: { url: '/web' },
+    };
+    if (navigator.serviceWorker?.controller) {
+      navigator.serviceWorker.ready.then((reg) => reg.showNotification(title, nOpts));
+    } else {
+      new Notification(title, nOpts);
+    }
+  } catch {
+    // ignore
+  }
+}
 
-    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!Ctx) return;
-    if (!audioCtx) audioCtx = new Ctx();
-    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
-
-    const now = audioCtx.currentTime;
-    const osc = audioCtx.createOscillator();
-    const gain = audioCtx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(660, now);
-    osc.frequency.exponentialRampToValueAtTime(880, now + 0.09);
+export function playNotificationSound(kind: 'message' | 'mention' | 'friend' = 'message') {
+  if (isMutedNow()) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = kind === 'mention' ? 'triangle' : 'sine';
+    if (kind === 'mention') {
+      osc.frequency.setValueAtTime(784, now);
+      osc.frequency.setValueAtTime(1046.5, now + 0.08);
+    } else if (kind === 'friend') {
+      osc.frequency.setValueAtTime(523.25, now);
+      osc.frequency.exponentialRampToValueAtTime(784, now + 0.14);
+    } else {
+      osc.frequency.setValueAtTime(660, now);
+      osc.frequency.exponentialRampToValueAtTime(880, now + 0.09);
+    }
     gain.gain.setValueAtTime(0.0001, now);
     gain.gain.exponentialRampToValueAtTime(0.11, now + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
     osc.connect(gain);
-    gain.connect(audioCtx.destination);
+    gain.connect(ctx.destination);
     osc.start(now);
-    osc.stop(now + 0.24);
+    osc.stop(now + 0.25);
   } catch {
     // ignore autoplay restriction
   }
 }
 
-export function notifyIncomingMessage(title: string, body: string) {
-  const muteUntil = Number(localStorage.getItem('vondic_notif_mute_until') || '0');
-  if (muteUntil > Date.now()) return;
-  playNotificationSound();
-  if (typeof document !== 'undefined' && document.visibilityState === 'visible') return;
-  if (typeof window === 'undefined' || !('Notification' in window) || Notification.permission !== 'granted') return;
-
+function playRingtoneBurst() {
+  if (isMutedNow()) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
   try {
-    if (navigator.serviceWorker?.controller) {
-      navigator.serviceWorker.ready.then((reg) => {
-        reg.showNotification(title, {
-          body: body.slice(0, 120),
-          icon: '/vondic-logo.png',
-          data: { url: '/web' },
-        });
-      });
-    } else {
-      new Notification(title, { body: body.slice(0, 120), icon: '/vondic-logo.png' });
+    const now = ctx.currentTime;
+    const notes = [
+      { f: 523.25, t: 0.0, d: 0.18 },
+      { f: 659.25, t: 0.2, d: 0.18 },
+      { f: 783.99, t: 0.4, d: 0.28 },
+      { f: 659.25, t: 0.72, d: 0.22 },
+    ];
+    for (const n of notes) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(n.f, now + n.t);
+      gain.gain.setValueAtTime(0.0001, now + n.t);
+      gain.gain.exponentialRampToValueAtTime(0.14, now + n.t + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + n.t + n.d);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + n.t);
+      osc.stop(now + n.t + n.d + 0.02);
     }
   } catch {
     // ignore
   }
+}
+
+export function startIncomingCallRingtone() {
+  stopIncomingCallRingtone();
+  playRingtoneBurst();
+  ringtoneTimer = window.setInterval(playRingtoneBurst, 2200);
+}
+
+export function stopIncomingCallRingtone() {
+  if (ringtoneTimer !== null) {
+    window.clearInterval(ringtoneTimer);
+    ringtoneTimer = null;
+  }
+}
+
+export function notifyIncomingCall(caller: string, withVideo: boolean) {
+  startIncomingCallRingtone();
+  showLocalOsNotification(
+    `Входящий ${withVideo ? 'видеозвонок' : 'звонок'} · Vondic`,
+    `Звонит @${caller} — откройте Vondic, чтобы ответить`,
+    { tag: 'vondic-incoming-call', requireInteraction: true, alwaysShow: true }
+  );
+}
+
+export function notifyIncomingMessage(title: string, body: string, isMention = false) {
+  playNotificationSound(isMention ? 'mention' : 'message');
+  showLocalOsNotification(
+    isMention ? `${title} упомянул(а) вас` : title,
+    body,
+    { tag: `vondic-msg-${title}` }
+  );
+}
+
+export function notifyFriendEvent(text: string) {
+  playNotificationSound('friend');
+  showLocalOsNotification('Контакты · Vondic', text, { tag: 'vondic-friend' });
 }

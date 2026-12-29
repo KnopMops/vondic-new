@@ -40,7 +40,7 @@ function auth_service_register(string $username, string $password, string $displ
     ]);
 }
 
-function auth_service_login(string $username, string $password): string {
+function auth_service_login(string $username, string $password, string $twoFaCode = ""): string {
     $ip = req_client_ip();
     $bfKey = "login_fail:" . $ip . ":" . strtolower($username);
     $fails = to_int(cache_get($bfKey));
@@ -62,6 +62,35 @@ function auth_service_login(string $username, string $password): string {
         cache_set($bfKey, to_string($fails + 1), 300);
         log_security("Неверный пароль при входе: user=@{$username} ip={$ip}");
         return json_error("invalid_credentials", "Неверный пароль");
+    }
+
+    // Enforce 2FA email code if enabled on account!
+    $has2fa = ($user["two_fa_enabled"] === "t" || $user["two_fa_enabled"] === "true") && $user["email"] !== "";
+    if ($has2fa) {
+        $cleanCode = trim($twoFaCode);
+        if ($cleanCode === "") {
+            $code = gen_code_6();
+            cache_set("login_2fa:" . $username, $code, 300);
+            $uEmail = $user["email"];
+            mail_send(
+                $uEmail,
+                "Vondic: код для входа в аккаунт",
+                "Здравствуйте, @{$username}!\n\nВаш 6-значный код для входа в Vondic: {$code}\nКод действует 5 минут. IP входа: {$ip}."
+            );
+            return json_ok([
+                "requires_2fa" => "true",
+                "username" => $username,
+                "email" => $uEmail,
+                "message" => "На почту {$uEmail} отправлен 6-значный код подтверждения"
+            ]);
+        }
+        $expected = cache_get("login_2fa:" . $username);
+        if ($expected === "" || $expected !== $cleanCode) {
+            cache_set($bfKey, to_string($fails + 1), 300);
+            log_security("Неверный 2FA-код при входе: user=@{$username} ip={$ip}");
+            return json_error("invalid_2fa_code", "Неверный или истёкший 6-значный код 2FA");
+        }
+        cache_del("login_2fa:" . $username);
     }
 
     cache_del($bfKey);
@@ -164,4 +193,15 @@ function auth_service_2fa_verify(string $token, string $code): string {
         "two_fa_enabled" => "true",
         "email" => $email
     ]);
+}
+
+function auth_service_2fa_disable(string $token): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $q = orm_table("users");
+    $q->where("username", $me);
+    $q->update(["two_fa_enabled" => "false"]);
+    return json_ok(["two_fa_enabled" => "false"]);
 }

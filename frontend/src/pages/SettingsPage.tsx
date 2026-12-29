@@ -75,6 +75,7 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
   const [codeSent, setCodeSent] = useState(false);
+  const [twoFaEnabled, setTwoFaEnabled] = useState(false);
   const [sessions, setSessions] = useState<TrackedSession[]>([]);
   const [currentSessionHash, setCurrentSessionHash] = useState('');
 
@@ -109,6 +110,9 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
           if (u.bio) setBio(u.bio);
           if (u.avatar_url) setAvatarUrl(u.avatar_url);
           if (u.email) setEmail(u.email);
+          if (u.two_fa_enabled === 't' || u.two_fa_enabled === 'true' || u.two_fa_enabled === true) {
+            setTwoFaEnabled(true);
+          }
           if (u.theme) {
             setTheme(u.theme);
             localStorage.setItem('vondic_theme', u.theme);
@@ -223,7 +227,26 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
   async function handleVerify2fa() {
     const res = await trpc.auth.verify2fa.mutate({ token: active!.token, code });
     if (res.error) toast.error(res.message);
-    else toast.success('2FA успешно включена!');
+    else {
+      setTwoFaEnabled(true);
+      setCodeSent(false);
+      setCode('');
+      toast.success('2FA включена и сохранена — теперь при входе потребуется 6-значный код!');
+    }
+  }
+
+  async function handleDisable2fa() {
+    const res = await fetch(`${API_BASE}/api/auth/2fa/disable`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: active!.token }),
+    });
+    const data = await res.json();
+    if (data.error) toast.error(data.message);
+    else {
+      setTwoFaEnabled(false);
+      toast.info('2FA отключена');
+    }
   }
 
   const isLight = theme === 'light';
@@ -394,6 +417,23 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
             {tab === 'security' && (
               <div className="space-y-4">
                 <h2 className="text-lg font-semibold">Приватность и 2FA</h2>
+                {twoFaEnabled && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#10B981]/35 bg-[#10B981]/12 px-4 py-3">
+                    <div className="text-xs">
+                      <div className="font-semibold text-[#34D399]">Двухфакторная защита (2FA) активна</div>
+                      <div className="mt-0.5 text-[11px] text-[#A3ACBC]">
+                        При каждом входе на {email || 'почту'} отправляется одноразовый 6-значный код.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleDisable2fa}
+                      className="rounded-lg bg-red-500/15 px-3 py-1.5 text-[11px] font-medium text-red-400 hover:bg-red-500/25"
+                    >
+                      Отключить 2FA
+                    </button>
+                  </div>
+                )}
                 <div className="flex gap-2">
                   <input
                     type="email"

@@ -17,6 +17,7 @@ import { toast } from 'sonner';
 import { API_BASE } from '../lib/config';
 import { safeExternalUrl } from '../lib/security';
 import { useSecureMedia } from '../lib/mediaLoader';
+import { compressImageToWebp, compressVideoToWebm, isImageFileName, isVideoFileName } from '../lib/mediaCompress';
 
 function SecureStoryImg({ url, alt, className }: { url: string; alt: string; className: string }) {
   const src = useSecureMedia(url);
@@ -257,17 +258,21 @@ export function CreateStoryModal({
       toast.error('Максимальный размер файла для истории — 10 МБ');
       return;
     }
-    const ext = file.name.split('.').pop()?.toLowerCase() || '';
-    if (!['png', 'jpg', 'jpeg', 'webp', 'gif', 'mp4', 'webm', 'mov'].includes(ext)) {
-      toast.error('Поддерживаются фото (PNG/JPG/WEBP/GIF) и видео (MP4/WEBM/MOV)');
+    const isImg = isImageFileName(file.name);
+    const isVid = isVideoFileName(file.name);
+    if (!isImg && !isVid) {
+      toast.error('Поддерживаются фото (авто-конвертация в WebP) и видео (сжатый WebM)');
       return;
     }
     setUploading(true);
     try {
-      const res = await fetch(`${API_BASE}/api/media/upload?ext=${encodeURIComponent(ext)}`, {
+      const prepared = isImg
+        ? await compressImageToWebp(file, 1440, 0.82)
+        : await compressVideoToWebm(file, 1080, 800_000);
+      const res = await fetch(`${API_BASE}/api/media/upload?ext=${encodeURIComponent(prepared.ext)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/octet-stream' },
-        body: file,
+        body: prepared.blob,
       });
       const data = await res.json();
       if (data.error || !data.url) {

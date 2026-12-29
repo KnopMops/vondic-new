@@ -89,8 +89,19 @@ import {
   type StoryItem,
 } from '../components/EcosystemOverlays';
 import { ensureE2eeKeypair, e2eeEncrypt, e2eeDecrypt } from '../lib/e2ee';
-import { notifyIncomingMessage } from '../lib/notifications';
+import {
+  notifyIncomingMessage,
+  notifyIncomingCall,
+  stopIncomingCallRingtone,
+  notifyFriendEvent,
+} from '../lib/notifications';
 import { useSecureMedia } from '../lib/mediaLoader';
+import {
+  compressImageToWebp,
+  compressVideoToWebm,
+  isImageFileName,
+  isVideoFileName,
+} from '../lib/mediaCompress';
 
 function SecureAvatarImg({ url, alt, className }: { url: string; alt: string; className: string }) {
   const src = useSecureMedia(url);
@@ -337,7 +348,15 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   const incomingCallRef = useRef<{ room: CallItem; from: string; withVideo?: boolean } | null>(null);
   useEffect(() => {
     incomingCallRef.current = incomingCall;
-  }, [incomingCall]);
+    if (incomingCall && !activeCall) {
+      notifyIncomingCall(incomingCall.from, Boolean(incomingCall.withVideo));
+    } else {
+      stopIncomingCallRingtone();
+    }
+    return () => {
+      stopIncomingCallRingtone();
+    };
+  }, [incomingCall, activeCall]);
   const [showConnInfo, setShowConnInfo] = useState(false);
   const [rtcStats, setRtcStats] = useState<RtcConnectionStats>({
     iceState: 'new',
@@ -820,6 +839,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             setSelectedChat((cur) => (cur && cur.id === delId ? null : cur));
           }
           if (parsed.event === 'friend.update') {
+            notifyFriendEvent('Обновление в списке контактов или новая заявка в друзья');
             fetch(`${API_BASE}/api/friends/list`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -871,7 +891,9 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               }
             } else if (mAuthor !== active.username && mChatId) {
               setUnreadCounts((prev) => ({ ...prev, [mChatId]: (prev[mChatId] || 0) + 1 }));
-              notifyIncomingMessage(`@${mAuthor}`, getMessagePreviewText(parsed.data.text || 'Новое сообщение'));
+              const rawTxt: string = parsed.data.text || '';
+              const isMention = rawTxt.toLowerCase().includes(`@${active.username.toLowerCase()}`);
+              notifyIncomingMessage(`@${mAuthor}`, getMessagePreviewText(rawTxt || 'Новое сообщение'), isMention);
             }
           }
           if (parsed.event === 'story.new' && parsed.data) {
@@ -1309,16 +1331,15 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     e.target.value = '';
     if (files.length === 0) return;
 
-    const imgExts = ['png', 'jpg', 'jpeg', 'gif', 'webp'];
-    const allImages = files.length > 1 && files.every((f) => imgExts.includes(f.name.split('.').pop()?.toLowerCase() || ''));
+    const allImages = files.length > 1 && files.every((f) => isImageFileName(f.name));
     if (allImages) {
       setUploading(true);
       notifyTyping('uploading');
       try {
         const urls: string[] = [];
         for (const f of files.slice(0, 8)) {
-          const ext = f.name.split('.').pop()?.toLowerCase() || 'jpg';
-          const up = await uploadSingleBlob(f, ext, f.name);
+          const { blob, ext } = await compressImageToWebp(f, 1920, 0.82);
+          const up = await uploadSingleBlob(blob, ext, f.name);
           if (up?.url) urls.push(up.url);
         }
         if (urls.length > 1) {
@@ -1334,8 +1355,21 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     }
 
     for (const file of files.slice(0, 5)) {
-      const ext = file.name.split('.').pop()?.toLowerCase() || '';
-      await uploadMediaBlob(file, ext, file.name);
+      if (isImageFileName(file.name)) {
+        try {
+          const { blob, ext } = await compressImageToWebp(file, 1920, 0.82);
+          await uploadMediaBlob(blob, ext, file.name);
+        } catch {
+          toast.error('Не удалось сжать изображение в WebP');
+        }
+      } else if (isVideoFileName(file.name)) {
+        toast.info('Сжатие видео в WebM…');
+        const { blob, ext } = await compressVideoToWebm(file, 1280, 850_000);
+        await uploadMediaBlob(blob, ext, file.name);
+      } else {
+        const ext = file.name.split('.').pop()?.toLowerCase() || '';
+        await uploadMediaBlob(file, ext, file.name);
+      }
     }
   }
 
@@ -1358,7 +1392,16 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       if (isVideoNote) {
         videoNoteStreamRef.current = stream;
       }
-      const rec = new MediaRecorder(stream);
+      const recOpts: MediaRecorderOptions = isVideoNote
+        ? {
+            mimeType: MediaRecorder.isTypeSupported('video/webm;codecs=vp8,opus')
+              ? 'video/webm;codecs=vp8,opus'
+              : 'video/webm',
+            videoBitsPerSecond: 600_000,
+            audioBitsPerSecond: 64_000,
+          }
+        : { audioBitsPerSecond: 48_000 };
+      const rec = new MediaRecorder(stream, recOpts);
       recChunksRef.current = [];
       rec.ondataavailable = (ev) => {
         if (ev.data.size > 0) recChunksRef.current.push(ev.data);

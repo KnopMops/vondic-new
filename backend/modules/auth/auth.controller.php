@@ -13,7 +13,8 @@ function auth_controller_register(Request $req): string {
 function auth_controller_login(Request $req): string {
     return auth_service_login(
         trim($req->param("username")),
-        $req->param("password")
+        $req->param("password"),
+        trim($req->param("code"))
     );
 }
 
@@ -43,6 +44,10 @@ function auth_controller_2fa_send(Request $req): string {
 
 function auth_controller_2fa_verify(Request $req): string {
     return auth_service_2fa_verify($req->token(), trim($req->param("code")));
+}
+
+function auth_controller_2fa_disable(Request $req): string {
+    return auth_service_2fa_disable($req->token());
 }
 
 function auth_controller_sessions(Request $req): string {

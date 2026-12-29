@@ -21,6 +21,9 @@ function auth_routes(Request $req): string {
     if (route_is($req, "POST", "/api/auth/2fa/verify")) {
         return auth_controller_2fa_verify($req);
     }
+    if (route_is($req, "POST", "/api/auth/2fa/disable")) {
+        return auth_controller_2fa_disable($req);
+    }
     if (route_is($req, "POST", "/api/auth/sessions") || route_is($req, "GET", "/api/auth/sessions")) {
         return auth_controller_sessions($req);
     }

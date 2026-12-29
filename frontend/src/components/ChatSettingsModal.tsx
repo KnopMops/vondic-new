@@ -24,6 +24,7 @@ import { toast } from 'sonner';
 import { API_BASE, resolveMediaUrl } from '../lib/config';
 import { exportChatHistory } from './EcosystemOverlays';
 import { useSecureMedia, downloadSecureMedia } from '../lib/mediaLoader';
+import { compressImageToWebp, isImageFileName } from '../lib/mediaCompress';
 
 function SecureThumb({ rawUrl, className }: { rawUrl: string; className: string }) {
   const src = useSecureMedia(rawUrl);
@@ -176,17 +177,17 @@ export function ChatSettingsModal({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    const ext = file.name.split('.').pop()?.toLowerCase() || '';
-    if (!['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(ext)) {
-      toast.error('Поддерживаются только PNG/JPG/WEBP/GIF');
+    if (!isImageFileName(file.name)) {
+      toast.error('Поддерживаются только изображения (сохраняются в WebP)');
       return;
     }
     setUploadingAvatar(true);
     try {
+      const { blob, ext } = await compressImageToWebp(file, 512, 0.84);
       const res = await fetch(`${API_BASE}/api/media/upload?ext=${encodeURIComponent(ext)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/octet-stream' },
-        body: file,
+        body: blob,
       });
       const data = await res.json();
       if (data.url) {
