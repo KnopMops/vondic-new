@@ -25,6 +25,10 @@ function handle(string $method, string $path, string $body): string {
         return html_page(cfg("title"), "<h1>" . cfg("title") . " API</h1>");
     }
 
+    if (route_is($req, "GET", "/health")) {
+        return "{\"status\":\"ok\",\"service\":\"vondic\",\"kafka\":" . kafka_status() . "}";
+    }
+
     $res = auth_routes($req);
     if ($res !== "") { return $res; }
 

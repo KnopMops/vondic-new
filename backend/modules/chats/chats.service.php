@@ -462,6 +462,7 @@ function chats_service_send_message(
     ]);
     if ($scheduledAt <= now_ms()) {
         ws_broadcast("{\"event\":\"message.new\",\"data\":" . $json . "}");
+        kafka_publish("vondic.messages", $chatId, $json);
     }
 
     // Dispatch to @BotFather or any user-created bot in this DM chat

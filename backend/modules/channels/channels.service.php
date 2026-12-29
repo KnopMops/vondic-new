@@ -194,6 +194,7 @@ function channels_service_publish(string $token, string $slug, string $text): st
         "created_at" => $now
     ]);
     ws_broadcast("{\"event\":\"channel.post_new\",\"data\":" . $out . "}");
+    kafka_publish("vondic.events", $slug, $out);
     return $out;
 }
 

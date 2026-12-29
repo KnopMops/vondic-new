@@ -77,8 +77,10 @@ if (false) {
     function is_private_ip(string $ip): bool { return false; }
     function geoip_lookup(string $ip): string { return "{}"; }
 
-    // --- Network, Mail, Link Preview, KV Store ---
+    // --- Network, Mail, Kafka Broker, Link Preview, KV Store ---
     function mail_send(string $to, string $subject, string $body): bool { return true; }
+    function kafka_publish(string $topic, string $key, string $payload): bool { return true; }
+    function kafka_status(): string { return "{}"; }
     function http_get(string $url): string { return ""; }
     function http_post_json(string $url, string $jsonBody): string { return ""; }
     function link_preview_fetch(string $url): string { return "{}"; }
