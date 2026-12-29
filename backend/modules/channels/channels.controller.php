@@ -40,8 +40,13 @@ function channels_controller_update(Request $req): string {
         $req->token(),
         trim($req->param("slug")),
         trim($req->param("title")),
-        trim($req->param("description"))
+        trim($req->param("description")),
+        trim($req->param("avatar_url"))
     );
+}
+
+function channels_controller_delete(Request $req): string {
+    return channels_service_delete($req->token(), trim($req->param("slug")));
 }
 
 function channels_controller_react_post(Request $req): string {

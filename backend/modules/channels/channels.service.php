@@ -31,6 +31,8 @@ function channels_service_create(string $token, string $slug, string $title, str
     return json_created([
         "slug" => $cleanSlug,
         "title" => $safeTitle,
+        "description" => $safeDesc,
+        "avatar_url" => "",
         "owner" => $me,
         "subscribers" => "1"
     ]);
@@ -38,7 +40,7 @@ function channels_service_create(string $token, string $slug, string $title, str
 
 function channels_service_list(): string {
     $q = orm_table("channels");
-    $q->select("slug, title, description, owner, subscribers, verified");
+    $q->select("slug, title, description, avatar_url, owner, subscribers, verified");
     $q->orderBy("subscribers", "DESC");
     $q->limit(50);
     return $q->selectJson();
@@ -209,7 +211,13 @@ function channels_service_posts(string $slug): string {
     return vproto_decrypt_json($raw, vproto_key());
 }
 
-function channels_service_update(string $token, string $slug, string $title, string $description): string {
+function channels_service_update(
+    string $token,
+    string $slug,
+    string $title,
+    string $description,
+    string $avatarUrl = ""
+): string {
     $me = auth_get_user($token);
     if ($me === "") {
         return json_error("unauthorized", "Требуется авторизация");
@@ -226,19 +234,73 @@ function channels_service_update(string $token, string $slug, string $title, str
     }
     $newTitle = ($title !== "") ? sanitize_text($title) : $ch["title"];
     $newDesc = sanitize_text($description);
+    $newAvatar = ($avatarUrl === "") ? "" : safe_url($avatarUrl);
     $u = orm_table("channels");
     $u->where("slug", $slug);
     $u->update([
         "title" => $newTitle,
-        "description" => $newDesc
+        "description" => $newDesc,
+        "avatar_url" => $newAvatar
     ]);
-    return json_ok([
+    $out = json_ok([
         "slug" => $slug,
         "title" => $newTitle,
         "description" => $newDesc,
+        "avatar_url" => $newAvatar,
         "owner" => $ch["owner"],
         "subscribers" => $ch["subscribers"]
     ]);
+    ws_broadcast("{\"event\":\"channel.updated\",\"data\":" . $out . "}");
+    return $out;
+}
+
+function channels_service_delete(string $token, string $slug): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    if ($slug === "") {
+        return json_error("validation_error", "Укажите slug канала");
+    }
+    $cq = orm_table("channels");
+    $cq->where("slug", $slug);
+    $cq->limit(1);
+    $ch = pg_first_row($cq->selectJson());
+    if ($ch["slug"] === "") {
+        return json_error("not_found", "Канал не найден");
+    }
+    if ($ch["owner"] !== "" && $ch["owner"] !== $me) {
+        return json_error("forbidden", "Удалить канал может только его владелец");
+    }
+
+    $dc = orm_table("channel_comments");
+    $dc->where("channel_slug", $slug);
+    $dc->delete();
+
+    $dp = orm_table("channel_posts");
+    $dp->where("channel_slug", $slug);
+    $dp->delete();
+
+    $ds = orm_table("channel_subscriptions");
+    $ds->where("channel_slug", $slug);
+    $ds->delete();
+
+    $dpl = orm_table("polls");
+    $dpl->where("target_id", $slug);
+    $dpl->delete();
+
+    $dch = orm_table("channels");
+    $dch->where("slug", $slug);
+    $dch->delete();
+
+    cache_del("ch_posts:" . $slug);
+
+    $out = json_ok([
+        "slug" => $slug,
+        "deleted" => "true"
+    ]);
+    ws_broadcast("{\"event\":\"channel.deleted\",\"data\":" . $out . "}");
+    return $out;
 }
 
 function channels_build_reactions_summary(string $postId): string {

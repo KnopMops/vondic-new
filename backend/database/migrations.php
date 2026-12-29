@@ -167,5 +167,11 @@ function db_migrate(): void {
         log_info("Миграция v11_reactions_and_pins применена");
     }
 
+    if (!db_migration_applied("v12_channel_avatar")) {
+        pg_sql("ALTER TABLE channels ADD COLUMN IF NOT EXISTS avatar_url TEXT NOT NULL DEFAULT ''");
+        db_migration_mark("v12_channel_avatar");
+        log_info("Миграция v12_channel_avatar применена");
+    }
+
     log_info("Схема PostgreSQL актуальна (versioned migrations)");
 }

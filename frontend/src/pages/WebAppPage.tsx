@@ -58,10 +58,19 @@ import {
   Radio,
   FolderPlus,
   AppWindow,
+  Menu,
+  Bold,
+  Italic,
+  Strikethrough,
+  Code,
+  EyeOff,
+  Eraser,
+  ChevronRight,
 } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
 import { VondicLogo } from '../components/VondicLogo';
 import { ChatSettingsModal, getWallpaperCss } from '../components/ChatSettingsModal';
+import { ChannelSettingsModal } from '../components/ChannelSettingsModal';
 import { CreateGroupModal } from '../components/CreateGroupModal';
 import {
   RichMessageText,
@@ -150,6 +159,8 @@ interface ChatItem {
 interface ChannelItem {
   slug: string;
   title: string;
+  description?: string;
+  avatar_url?: string;
   owner?: string;
   subscribers: string;
 }
@@ -502,6 +513,19 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [activeMiniApp, setActiveMiniApp] = useState<{ title: string; url: string; botUsername: string } | null>(null);
   const [inputText, setInputText] = useState('');
+  const [composerMenuOpen, setComposerMenuOpen] = useState(false);
+  const [channelSettingsOpen, setChannelSettingsOpen] = useState(false);
+  const [formatMenu, setFormatMenu] = useState<{
+    x: number;
+    y: number;
+    start: number;
+    end: number;
+    target: 'chat' | 'channel';
+    subOpen: boolean;
+  } | null>(null);
+  const chatInputRef = useRef<HTMLInputElement | null>(null);
+  const channelInputRef = useRef<HTMLInputElement | null>(null);
+  const recCancelRef = useRef(false);
   const [replyTo, setReplyTo] = useState<MessageItem | null>(null);
   const [editingMsg, setEditingMsg] = useState<MessageItem | null>(null);
   const [botKeyboard, setBotKeyboard] = useState<BotKeyboardState | null>(null);
@@ -991,6 +1015,22 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               const title = np.channel_title || slug;
               notifyChannelPost(title, np.text || 'Новый пост');
               toast.info(`📢 ${title}: ${(np.text || '').slice(0, 80)}`);
+            }
+          }
+          if (parsed.event === 'channel.updated' && parsed.data) {
+            const cu = parsed.data;
+            setChannels((prev) => prev.map((c) => (c.slug === cu.slug ? { ...c, ...cu } : c)));
+            if (selectedChannelRef.current && selectedChannelRef.current.slug === cu.slug) {
+              setSelectedChannel((prev) => (prev ? { ...prev, ...cu } : prev));
+            }
+          }
+          if (parsed.event === 'channel.deleted' && parsed.data) {
+            const dSlug = parsed.data.slug;
+            setChannels((prev) => prev.filter((c) => c.slug !== dSlug));
+            setSubscribedChannels((prev) => prev.filter((s) => s !== dSlug));
+            if (selectedChannelRef.current && selectedChannelRef.current.slug === dSlug) {
+              setSelectedChannel(null);
+              setChannelPosts([]);
             }
           }
           if (parsed.event === 'channel.post_reacted' && parsed.data) {
@@ -1492,8 +1532,70 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     }
   }
 
-  async function handleToggleMediaRecord() {
+  function handleInputContextMenu(e: React.MouseEvent<HTMLInputElement>, target: 'chat' | 'channel') {
+    const el = e.currentTarget;
+    const start = el.selectionStart ?? 0;
+    const end = el.selectionEnd ?? 0;
+    if (start === end) {
+      setFormatMenu(null);
+      return; // No text selected — keep standard browser context menu
+    }
+    e.preventDefault();
+    const x = Math.min(e.clientX, window.innerWidth - 230);
+    const y = Math.max(16, Math.min(e.clientY, window.innerHeight - 280));
+    setFormatMenu({ x, y, start, end, target, subOpen: false });
+  }
+
+  function applyTextFormat(kind: 'bold' | 'italic' | 'strike' | 'code' | 'codeblock' | 'spoiler' | 'clear') {
+    if (!formatMenu) return;
+    const { start, end, target } = formatMenu;
+    const before = inputText.slice(0, start);
+    const sel = inputText.slice(start, end);
+    const after = inputText.slice(end);
+    let formatted = sel;
+    if (kind === 'bold') formatted = `**${sel}**`;
+    else if (kind === 'italic') formatted = `*${sel}*`;
+    else if (kind === 'strike') formatted = `~~${sel}~~`;
+    else if (kind === 'code') formatted = `\`${sel}\``;
+    else if (kind === 'codeblock') formatted = `\`\`\`\n${sel}\n\`\`\``;
+    else if (kind === 'spoiler') formatted = `||${sel}||`;
+    else if (kind === 'clear') {
+      formatted = sel
+        .replace(/```[\s\S]*?```/g, (m) => m.slice(3, -3).trim())
+        .replace(/(\*\*|\|\||~~|`|[*])/g, '');
+    }
+    const next = before + formatted + after;
+    setInputText(next);
+    if (target === 'chat' && selectedChat && !editingMsg) {
+      saveDraft(selectedChat.id, next);
+    }
+    setFormatMenu(null);
+    window.requestAnimationFrame(() => {
+      const refEl = target === 'chat' ? chatInputRef.current : channelInputRef.current;
+      if (refEl) {
+        refEl.focus();
+        const caret = before.length + formatted.length;
+        refEl.setSelectionRange(caret, caret);
+      }
+    });
+  }
+
+  function cancelMediaRecord() {
+    if (!recording) return;
+    recCancelRef.current = true;
+    mediaRecRef.current?.stop();
+    setRecording(false);
+    notifyTyping('stop');
+    if (recTimerRef.current) {
+      window.clearInterval(recTimerRef.current);
+      recTimerRef.current = null;
+    }
+    toast.info('Запись отменена');
+  }
+
+  async function handleToggleMediaRecord(modeOverride?: 'voice' | 'videonote') {
     if (recording) {
+      recCancelRef.current = false;
       mediaRecRef.current?.stop();
       setRecording(false);
       notifyTyping('stop');
@@ -1503,7 +1605,10 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       }
       return;
     }
-    const isVideoNote = recordMode === 'videonote';
+    const effMode = modeOverride || recordMode;
+    if (modeOverride) setRecordMode(modeOverride);
+    const isVideoNote = effMode === 'videonote';
+    recCancelRef.current = false;
     try {
       const stream = await navigator.mediaDevices.getUserMedia(
         isVideoNote ? { audio: true, video: { width: { ideal: 360 }, height: { ideal: 360 }, facingMode: 'user' } } : { audio: true }
@@ -1528,6 +1633,11 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       rec.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
         videoNoteStreamRef.current = null;
+        if (recCancelRef.current) {
+          recCancelRef.current = false;
+          recChunksRef.current = [];
+          return;
+        }
         const blob = new Blob(recChunksRef.current, { type: isVideoNote ? 'video/webm' : 'audio/webm' });
         if (blob.size > 300) {
           await uploadMediaBlob(blob, isVideoNote ? 'videonote_webm' : 'audio_webm');
@@ -3002,8 +3112,12 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                       selectedChannel?.slug === ch.slug ? bgActive : bgItem
                     }`}
                   >
-                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#0088CC] text-white">
-                      <Hash className="h-5 w-5" />
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#0088CC] text-white">
+                      {ch.avatar_url ? (
+                        <SecureAvatarImg url={ch.avatar_url} alt={ch.title} className="h-11 w-11 rounded-full object-cover" />
+                      ) : (
+                        <Hash className="h-5 w-5" />
+                      )}
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-sm font-semibold">{ch.title}</div>
@@ -4153,7 +4267,70 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                   </div>
                 )}
 
-                <form onSubmit={handleSend} className="flex items-center gap-2 p-3">
+                {composerMenuOpen && (
+                  <div
+                    className={`absolute bottom-full left-3 z-30 mb-2 w-56 rounded-2xl border p-1.5 shadow-xl ${bgSurface}`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setComposerMenuOpen(false);
+                        setCreatePollTarget({ id: selectedChat.id, type: 'chat' });
+                      }}
+                      className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium ${bgItem}`}
+                    >
+                      <BarChart3 className={`h-4 w-4 ${brandText}`} />
+                      <span>Создать опрос</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setComposerMenuOpen(false);
+                        handleToggleMediaRecord('voice');
+                      }}
+                      className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium ${bgItem}`}
+                    >
+                      <Mic className="h-4 w-4 text-[#22A06B]" />
+                      <span>Голосовое (ГС)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setComposerMenuOpen(false);
+                        handleToggleMediaRecord('videonote');
+                      }}
+                      className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium ${bgItem}`}
+                    >
+                      <CircleDot className="h-4 w-4 text-[#7C5CFF]" />
+                      <span>Видеокружочек</span>
+                    </button>
+                    {!editingMsg && inputText.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setComposerMenuOpen(false);
+                          setScheduleOpen(true);
+                        }}
+                        className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium ${bgItem}`}
+                      >
+                        <Clock className="h-4 w-4 text-amber-500" />
+                        <span>Отложенная отправка</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                <form
+                  onSubmit={(e) => {
+                    if (recording) {
+                      e.preventDefault();
+                      handleToggleMediaRecord();
+                      return;
+                    }
+                    handleSend(e);
+                  }}
+                  className="flex items-center gap-1.5 p-3"
+                >
                   <input
                     ref={fileInputRef}
                     type="file"
@@ -4162,49 +4339,87 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                     onChange={handleFileSelected}
                     className="hidden"
                   />
+
+                  {/* 3-bars unified menu: Poll, Voice (ГС), Video Note (Кружок) in ALL chats */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPickerOpen(false);
+                      setComposerMenuOpen((o) => !o);
+                    }}
+                    title="Опрос, голосовое (ГС), видеокружочек"
+                    className={`btn-tactile flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${
+                      composerMenuOpen
+                        ? dark
+                          ? 'bg-[#2AABEE]/20 text-[#2AABEE]'
+                          : 'bg-[#E8F6FE] text-[#0088CC]'
+                        : `${muted} ${bgItem} ${hoverText}`
+                    }`}
+                  >
+                    <Menu className="h-4 w-4" />
+                  </button>
+
                   <button
                     type="button"
                     disabled={uploading}
-                    onClick={() => fileInputRef.current?.click()}
+                    onClick={() => {
+                      setComposerMenuOpen(false);
+                      fileInputRef.current?.click();
+                    }}
                     title="Прикрепить фото (можно несколько), видео или документ (до 10 МБ)"
-                    className={`btn-tactile flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${muted} ${bgItem}`}
+                    className={`btn-tactile flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${muted} ${bgItem} ${hoverText}`}
                   >
                     {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Paperclip className="h-4 w-4" />}
                   </button>
 
                   <button
                     type="button"
-                    onClick={() => setPickerOpen((o) => !o)}
+                    onClick={() => {
+                      setComposerMenuOpen(false);
+                      setPickerOpen((o) => !o);
+                    }}
                     title="Эмодзи, стикеры и GIF"
                     className={`btn-tactile flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${
                       pickerOpen
                         ? dark
                           ? 'bg-[#2AABEE]/20 text-[#2AABEE]'
                           : 'bg-[#E8F6FE] text-[#0088CC]'
-                        : `${muted} ${bgItem}`
+                        : `${muted} ${bgItem} ${hoverText}`
                     }`}
                   >
                     <Smile className="h-4 w-4" />
                   </button>
 
                   {recording ? (
-                    <div className="flex flex-1 items-center gap-2 rounded-full bg-red-500/15 px-4 py-2.5 text-xs font-medium text-red-400">
-                      <span className="h-2 w-2 animate-pulse rounded-full bg-red-500" />
-                      <span>
-                        {recordMode === 'videonote' ? 'Запись видеокружочка...' : 'Запись голосового...'} 0:{String(recordSec).padStart(2, '0')}
-                      </span>
+                    <div className="flex flex-1 items-center justify-between gap-2 rounded-full bg-red-500/15 px-4 py-2 text-xs font-medium text-red-500">
+                      <div className="flex items-center gap-2">
+                        <span className="h-2 w-2 animate-pulse rounded-full bg-red-500" />
+                        <span>
+                          {recordMode === 'videonote' ? 'Запись видеокружочка…' : 'Запись голосового…'} 0:{String(recordSec).padStart(2, '0')}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={cancelMediaRecord}
+                        className="rounded-full px-2 py-0.5 text-[11px] font-medium text-red-500 hover:bg-red-500/15"
+                      >
+                        Отмена
+                      </button>
                     </div>
                   ) : (
                     <input
+                      ref={chatInputRef}
                       type="text"
                       value={inputText}
+                      onFocus={() => setComposerMenuOpen(false)}
+                      onContextMenu={(e) => handleInputContextMenu(e, 'chat')}
                       onChange={(e) => {
                         const v = e.target.value;
                         setInputText(v);
                         if (!editingMsg) saveDraft(selectedChat.id, v);
                         if (v.trim()) notifyTyping('typing');
                       }}
-                      placeholder="Сообщение… (**жирный**, ||спойлер||, `код`)"
+                      placeholder="Сообщение… (выделите текст + ПКМ для форматирования)"
                       className={`flex-1 rounded-full px-4 py-2.5 text-sm focus:outline-none ${bgInput}`}
                     />
                   )}
@@ -4220,63 +4435,18 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                     </button>
                   )}
 
-                  {inputText.trim() ? (
-                    <div className="flex shrink-0 items-center gap-1">
-                      {!editingMsg && (
-                        <button
-                          type="button"
-                          onClick={() => setScheduleOpen(true)}
-                          title="Отложенная отправка"
-                          className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-full ${muted} ${bgItem} hover:text-[#4F9EFF]`}
-                        >
-                          <Clock className="h-4 w-4" />
-                        </button>
-                      )}
-                      <button
-                        type="submit"
-                        style={{ backgroundColor: accentColor }}
-                        className="btn-tactile flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white"
-                      >
-                        <Send className="h-4 w-4" />
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="flex shrink-0 items-center gap-1">
-                      {!recording && (
-                        <button
-                          type="button"
-                          onClick={() => setRecordMode((m) => (m === 'voice' ? 'videonote' : 'voice'))}
-                          title={recordMode === 'voice' ? 'Переключить на видеокружочек' : 'Переключить на голосовое'}
-                          className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-full text-xs ${muted} ${bgItem} ${hoverText}`}
-                        >
-                          {recordMode === 'voice' ? <CircleDot className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={handleToggleMediaRecord}
-                        title={
-                          recording
-                            ? 'Остановить и отправить'
-                            : recordMode === 'videonote'
-                              ? 'Записать видеокружочек'
-                              : 'Записать голосовое'
-                        }
-                        style={!recording ? { backgroundColor: accentColor } : undefined}
-                        className={`btn-tactile flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white ${
-                          recording ? 'bg-red-500' : ''
-                        }`}
-                      >
-                        {recording ? (
-                          <Square className="h-4 w-4" />
-                        ) : recordMode === 'videonote' ? (
-                          <CircleDot className="h-4 w-4" />
-                        ) : (
-                          <Mic className="h-4 w-4" />
-                        )}
-                      </button>
-                    </div>
-                  )}
+                  {/* Right side: ONLY Send button */}
+                  <button
+                    type="submit"
+                    disabled={!recording && !inputText.trim()}
+                    title={recording ? 'Остановить и отправить запись' : 'Отправить'}
+                    style={recording ? undefined : { backgroundColor: accentColor }}
+                    className={`btn-tactile flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white transition-opacity disabled:opacity-40 ${
+                      recording ? 'bg-red-500 hover:bg-red-600' : ''
+                    }`}
+                  >
+                    <Send className="h-4 w-4" />
+                  </button>
                 </form>
               </div>
             )}
@@ -4363,16 +4533,40 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
         ) : !callExpanded && section === 'channels' && selectedChannel ? (
           <>
             <header className={`flex h-14 shrink-0 items-center justify-between border-b px-4 ${bgSurface}`}>
-              <div className="flex items-center gap-3">
+              <div className="flex min-w-0 items-center gap-3">
                 <button type="button" onClick={() => setSelectedChannel(null)} className="rounded-lg p-1.5 md:hidden">
                   <ArrowLeft className="h-5 w-5" />
                 </button>
-                <div>
-                  <div className="text-sm font-semibold">{selectedChannel.title}</div>
-                  <div className={`text-[11px] ${muted}`}>{selectedChannel.subscribers} подписчиков</div>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setChannelSettingsOpen(true)}
+                  title="Настройки и описание канала"
+                  className={`flex min-w-0 items-center gap-3 rounded-xl px-1.5 py-1 text-left transition-colors ${bgItem}`}
+                >
+                  <div
+                    style={{ backgroundColor: accentColor }}
+                    className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full text-xs font-semibold text-white"
+                  >
+                    {selectedChannel.avatar_url ? (
+                      <SecureAvatarImg
+                        url={selectedChannel.avatar_url}
+                        alt={selectedChannel.title}
+                        className="h-9 w-9 rounded-full object-cover"
+                      />
+                    ) : (
+                      <Hash className="h-4 w-4" />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-semibold">{selectedChannel.title}</div>
+                    <div className={`truncate text-[11px] ${muted}`}>
+                      {selectedChannel.subscribers} подписчиков
+                      {selectedChannel.description ? ` · ${selectedChannel.description}` : ''}
+                    </div>
+                  </div>
+                </button>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex shrink-0 items-center gap-2">
                 {(!selectedChannel.owner || selectedChannel.owner === active.username) && (
                   <button
                     type="button"
@@ -4383,6 +4577,14 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                     <span>Опрос</span>
                   </button>
                 )}
+                <button
+                  type="button"
+                  title="Настройки канала"
+                  onClick={() => setChannelSettingsOpen(true)}
+                  className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-full ${muted} ${bgItem} ${hoverText}`}
+                >
+                  <SlidersHorizontal className="h-4 w-4" />
+                </button>
                 {(() => {
                   const isOwner = selectedChannel.owner === active.username;
                   const isSub = isOwner || subscribedChannels.includes(selectedChannel.slug);
@@ -4434,9 +4636,17 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                       <div className="flex items-center gap-2.5">
                         <div
                           style={{ backgroundColor: accentColor }}
-                          className="flex h-7 w-7 items-center justify-center rounded-full text-[11px] font-semibold text-white"
+                          className="flex h-7 w-7 items-center justify-center overflow-hidden rounded-full text-[11px] font-semibold text-white"
                         >
-                          {selectedChannel.title[0]?.toUpperCase()}
+                          {selectedChannel.avatar_url ? (
+                            <SecureAvatarImg
+                              url={selectedChannel.avatar_url}
+                              alt={selectedChannel.title}
+                              className="h-7 w-7 rounded-full object-cover"
+                            />
+                          ) : (
+                            selectedChannel.title[0]?.toUpperCase()
+                          )}
                         </div>
                         <span className={`text-xs font-semibold ${dark ? 'text-[#F5F7FA]' : 'text-[#222222]'}`}>
                           {selectedChannel.title}
@@ -4444,7 +4654,15 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                       </div>
                       <span className={`text-[11px] ${muted}`}>@{p.author}</span>
                     </div>
-                    <p className="whitespace-pre-wrap [overflow-wrap:anywhere] text-sm leading-relaxed">{p.text}</p>
+                    <div className="text-sm leading-relaxed">
+                      <RichMessageText
+                        text={p.text}
+                        mine={false}
+                        token={active.token}
+                        onOpenLightbox={(item) => setLightboxItem(item)}
+                        onMentionClick={(uname) => handleOpenDirectChat(uname)}
+                      />
+                    </div>
 
                     <div className={`mt-3 flex flex-wrap items-center justify-between gap-2 border-t ${dividerBorder} pt-2.5`}>
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -4501,16 +4719,19 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             {!selectedChannel.owner || selectedChannel.owner === active.username ? (
               <form onSubmit={handleSend} className={`flex shrink-0 items-center gap-2 border-t p-3 ${bgSurface}`}>
                 <input
+                  ref={channelInputRef}
                   type="text"
                   value={inputText}
+                  onContextMenu={(e) => handleInputContextMenu(e, 'channel')}
                   onChange={(e) => setInputText(e.target.value)}
-                  placeholder="Опубликовать пост..."
+                  placeholder="Опубликовать пост… (выделите текст + ПКМ для форматирования)"
                   className={`flex-1 rounded-full px-4 py-2.5 text-sm focus:outline-none ${bgInput}`}
                 />
                 <button
                   type="submit"
+                  disabled={!inputText.trim()}
                   style={{ backgroundColor: accentColor }}
-                  className="btn-tactile flex h-10 w-10 items-center justify-center rounded-full text-white"
+                  className="btn-tactile flex h-10 w-10 items-center justify-center rounded-full text-white disabled:opacity-40"
                 >
                   <Send className="h-4 w-4" />
                 </button>
@@ -4740,6 +4961,100 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
           botUsername={activeMiniApp.botUsername}
           token={active.token}
           onClose={() => setActiveMiniApp(null)}
+        />
+      )}
+
+      {/* Right-Click Text Formatting Context Menu */}
+      {formatMenu && (
+        <div
+          className="fixed inset-0 z-50"
+          onClick={() => setFormatMenu(null)}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setFormatMenu(null);
+          }}
+        >
+          <div
+            style={{ left: formatMenu.x, top: formatMenu.y }}
+            onClick={(e) => e.stopPropagation()}
+            className={`fixed z-50 w-56 rounded-2xl border p-1.5 shadow-2xl ${bgSurface}`}
+          >
+            <button
+              type="button"
+              onClick={() => setFormatMenu((prev) => (prev ? { ...prev, subOpen: !prev.subOpen } : null))}
+              onMouseEnter={() => setFormatMenu((prev) => (prev ? { ...prev, subOpen: true } : null))}
+              className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-semibold ${brandText} ${bgItem}`}
+            >
+              <span className="inline-flex items-center gap-2">
+                <Bold className="h-3.5 w-3.5" />
+                <span>Форматировать</span>
+              </span>
+              <ChevronRight className={`h-3.5 w-3.5 transition-transform ${formatMenu.subOpen ? 'rotate-90' : ''}`} />
+            </button>
+
+            {formatMenu.subOpen && (
+              <div className={`my-1 space-y-0.5 border-y py-1 ${dividerBorder}`}>
+                {(
+                  [
+                    ['bold', Bold, 'Жирный', '**…**'],
+                    ['italic', Italic, 'Курсив', '*…*'],
+                    ['strike', Strikethrough, 'Зачёркнутый', '~~…~~'],
+                    ['code', Code, 'Моноширинный', '`…`'],
+                    ['codeblock', Code, 'Блок кода', '```'],
+                    ['spoiler', EyeOff, 'Скрытый (спойлер)', '||…||'],
+                    ['clear', Eraser, 'Обычный текст', ''],
+                  ] as const
+                ).map(([kind, Icon, label, hint]) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    onClick={() => applyTextFormat(kind)}
+                    className={`flex w-full items-center justify-between rounded-xl px-3 py-1.5 text-xs ${bgItem}`}
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <Icon className={`h-3.5 w-3.5 ${muted}`} />
+                      <span>{label}</span>
+                    </span>
+                    {hint && <span className={`font-mono text-[10px] ${muted}`}>{hint}</span>}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                const sel = inputText.slice(formatMenu.start, formatMenu.end);
+                navigator.clipboard?.writeText(sel);
+                setFormatMenu(null);
+              }}
+              className={`flex w-full items-center gap-2 rounded-xl px-3 py-1.5 text-xs ${bgItem}`}
+            >
+              <Copy className={`h-3.5 w-3.5 ${muted}`} />
+              <span>Копировать</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {channelSettingsOpen && selectedChannel && (
+        <ChannelSettingsModal
+          channel={selectedChannel}
+          myUsername={active.username}
+          token={active.token}
+          dark={dark}
+          accentColor={accentColor}
+          onClose={() => setChannelSettingsOpen(false)}
+          onUpdated={(upd) => {
+            setSelectedChannel(upd);
+            setChannels((prev) => prev.map((c) => (c.slug === upd.slug ? { ...c, ...upd } : c)));
+          }}
+          onDeleted={(delSlug) => {
+            setChannels((prev) => prev.filter((c) => c.slug !== delSlug));
+            setSubscribedChannels((prev) => prev.filter((s) => s !== delSlug));
+            setSelectedChannel(null);
+            setChannelPosts([]);
+          }}
         />
       )}
 
