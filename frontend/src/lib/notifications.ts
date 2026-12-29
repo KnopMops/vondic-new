@@ -2,6 +2,9 @@
 
 let audioCtx: AudioContext | null = null;
 let ringtoneTimer: number | null = null;
+let ringtoneAutoStopTimer: number | null = null;
+let activeRingtoneGain: GainNode | null = null;
+let activeRingtoneOscs: OscillatorNode[] = [];
 
 function getAudioContext(): AudioContext | null {
   try {
@@ -91,12 +94,45 @@ export function playNotificationSound(kind: 'message' | 'mention' | 'friend' = '
   }
 }
 
+function stopActiveRingtoneNodes() {
+  if (activeRingtoneGain) {
+    try {
+      activeRingtoneGain.gain.cancelScheduledValues(0);
+      activeRingtoneGain.gain.value = 0;
+      activeRingtoneGain.disconnect();
+    } catch {
+      // ignore
+    }
+    activeRingtoneGain = null;
+  }
+  for (const osc of activeRingtoneOscs) {
+    try {
+      osc.stop();
+      osc.disconnect();
+    } catch {
+      // ignore
+    }
+  }
+  activeRingtoneOscs = [];
+}
+
 function playRingtoneBurst() {
   if (isMutedNow()) return;
   const ctx = getAudioContext();
   if (!ctx) return;
+  // Never queue oscillators while AudioContext is suspended (prevents delayed replay after Accept!)
+  if (ctx.state !== 'running') {
+    ctx.resume().catch(() => {});
+    return;
+  }
+  stopActiveRingtoneNodes();
   try {
     const now = ctx.currentTime;
+    const master = ctx.createGain();
+    master.gain.setValueAtTime(1, now);
+    master.connect(ctx.destination);
+    activeRingtoneGain = master;
+
     const notes = [
       { f: 523.25, t: 0.0, d: 0.18 },
       { f: 659.25, t: 0.2, d: 0.18 },
@@ -112,9 +148,10 @@ function playRingtoneBurst() {
       gain.gain.exponentialRampToValueAtTime(0.14, now + n.t + 0.02);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + n.t + n.d);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(master);
       osc.start(now + n.t);
       osc.stop(now + n.t + n.d + 0.02);
+      activeRingtoneOscs.push(osc);
     }
   } catch {
     // ignore
@@ -125,6 +162,8 @@ export function startIncomingCallRingtone() {
   stopIncomingCallRingtone();
   playRingtoneBurst();
   ringtoneTimer = window.setInterval(playRingtoneBurst, 2200);
+  // Safety cap: never ring longer than 35 seconds
+  ringtoneAutoStopTimer = window.setTimeout(stopIncomingCallRingtone, 35000);
 }
 
 export function stopIncomingCallRingtone() {
@@ -132,6 +171,11 @@ export function stopIncomingCallRingtone() {
     window.clearInterval(ringtoneTimer);
     ringtoneTimer = null;
   }
+  if (ringtoneAutoStopTimer !== null) {
+    window.clearTimeout(ringtoneAutoStopTimer);
+    ringtoneAutoStopTimer = null;
+  }
+  stopActiveRingtoneNodes();
 }
 
 export function notifyIncomingCall(caller: string, withVideo: boolean) {

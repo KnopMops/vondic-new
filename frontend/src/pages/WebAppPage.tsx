@@ -241,8 +241,8 @@ function GroupPeerTile({
       audioRef.current.volume = volume;
       audioRef.current.play().catch(() => {});
     }
-    if (peer.hasVideo && videoRef.current) {
-      videoRef.current.srcObject = peer.stream;
+    if (videoRef.current) {
+      videoRef.current.srcObject = peer.hasVideo ? peer.stream : null;
     }
   }, [peer.stream, peer.hasVideo, volume]);
 
@@ -550,6 +550,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteStreamRef = useRef<MediaStream | null>(null);
   const [hasRemoteVideo, setHasRemoteVideo] = useState(false);
+  const [remotePeerName, setRemotePeerName] = useState('');
 
   const [messages, setMessages] = useState<MessageItem[]>([]);
   const [chatPins, setChatPins] = useState<ChatPinItem[]>([]);
@@ -1279,11 +1280,13 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
           }
           if (parsed.event === 'call.invite' && parsed.data && parsed.data.to === active.username) {
             const d = parsed.data;
-            setIncomingCall({
-              room: { id: d.room_id, title: d.title || d.from, codec: 'opus-48khz-hd', participants: '1' },
-              from: d.from,
-              withVideo: d.with_video === 'true',
-            });
+            if (!activeCallRef.current || activeCallRef.current.id !== d.room_id) {
+              setIncomingCall({
+                room: { id: d.room_id, title: d.title || d.from, codec: 'opus-48khz-hd', participants: '1' },
+                from: d.from,
+                withVideo: d.with_video === 'true',
+              });
+            }
           }
           if (parsed.event === 'call.declined' && parsed.data) {
             const roomId = parsed.data.room_id;
@@ -1947,6 +1950,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   }
 
   function stopAllMedia() {
+    stopIncomingCallRingtone();
     rtcRef.current?.close();
     rtcRef.current = null;
     dspRef.current?.close();
@@ -1955,9 +1959,14 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     localStreamRef.current = null;
     screenStreamRef.current?.getTracks().forEach((t) => t.stop());
     screenStreamRef.current = null;
+    if (localVideoRef.current) localVideoRef.current.srcObject = null;
+    if (screenVideoRef.current) screenVideoRef.current.srcObject = null;
+    if (remoteVideoRef.current) remoteVideoRef.current.srcObject = null;
+    if (remoteAudioRef.current) remoteAudioRef.current.srcObject = null;
     setCamOff(true);
     setScreenSharing(false);
     setHasRemoteVideo(false);
+    setRemotePeerName('');
     setGroupPeers([]);
     setCallExpanded(false);
     setCallCollapsed(false);
@@ -1973,31 +1982,30 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     });
   }
 
-  // Ensure <video> refs reliably attach streams once rendered
+  // Ensure <video> refs reliably attach/clear streams (prevents frozen last frame on disable!)
   useEffect(() => {
-    if (!camOff && localVideoRef.current && localStreamRef.current) {
-      localVideoRef.current.srcObject = localStreamRef.current;
-    }
+    if (!localVideoRef.current) return;
+    localVideoRef.current.srcObject = !camOff && localStreamRef.current ? localStreamRef.current : null;
   }, [camOff, activeCall]);
 
   useEffect(() => {
-    if (screenSharing && screenVideoRef.current && screenStreamRef.current) {
-      screenVideoRef.current.srcObject = screenStreamRef.current;
-    }
+    if (!screenVideoRef.current) return;
+    screenVideoRef.current.srcObject = screenSharing && screenStreamRef.current ? screenStreamRef.current : null;
   }, [screenSharing, activeCall]);
 
   useEffect(() => {
-    if (hasRemoteVideo && remoteVideoRef.current && remoteStreamRef.current) {
-      remoteVideoRef.current.srcObject = remoteStreamRef.current;
-    }
+    if (!remoteVideoRef.current) return;
+    remoteVideoRef.current.srcObject = hasRemoteVideo && remoteStreamRef.current ? remoteStreamRef.current : null;
   }, [hasRemoteVideo, activeCall]);
 
   async function handleJoinCall(room: CallItem, opts?: { withVideo?: boolean; withScreen?: boolean }) {
     if (!active) return;
+    stopIncomingCallRingtone();
     if (room.status === 'closed') {
       toast.error('Этот звонок уже закрыт — подключиться нельзя');
       return;
     }
+    const callerHint = incomingCallRef.current?.room.id === room.id ? incomingCallRef.current.from : '';
     setIncomingCall(null);
 
     const joinRes = await fetch(`${API_BASE}/api/calls/join`, {
@@ -2019,6 +2027,11 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       active_members: joinData?.active_members ?? room.active_members,
     };
     const isGroupCall = mergedRoom.is_group === 't' || mergedRoom.is_group === 'true';
+    const otherFromMembers = (mergedRoom.active_members || '')
+      .split(',')
+      .map((s) => s.trim())
+      .find((u) => u && u !== active.username);
+    setRemotePeerName(otherFromMembers || callerHint || (mergedRoom.title !== active.username ? mergedRoom.title : ''));
 
     setActiveCall(mergedRoom);
     setCallCollapsed(false);
@@ -2058,9 +2071,12 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             remoteAudioRef.current.srcObject = remoteStream;
             remoteAudioRef.current.play().catch(() => {});
           }
-          if (hasVid && remoteVideoRef.current) {
-            remoteVideoRef.current.srcObject = remoteStream;
+          if (remoteVideoRef.current) {
+            remoteVideoRef.current.srcObject = hasVid ? remoteStream : null;
           }
+        },
+        (peerName) => {
+          if (peerName && peerName !== active.username) setRemotePeerName(peerName);
         }
       );
     }
@@ -2141,6 +2157,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   }
 
   async function handleDeclineIncoming() {
+    stopIncomingCallRingtone();
     if (!active || !incomingCall) return;
     await fetch(`${API_BASE}/api/calls/decline`, {
       method: 'POST',
@@ -3843,56 +3860,76 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                     <span className="mt-1 text-[10px] text-[#7C8594]">Ожидание участников…</span>
                   </div>
                 )
-              ) : (
-                <div
-                  onClick={() => {
-                    if (hasRemoteVideo) setCallExpanded((v) => !v);
-                  }}
-                  title={hasRemoteVideo ? 'Нажмите, чтобы развернуть / свернуть' : undefined}
-                  className={`relative h-full w-full min-h-0 min-w-0 overflow-hidden rounded-xl border-2 bg-[#0D1117] transition-all ${
-                    hasRemoteVideo ? 'cursor-pointer' : ''
-                  } ${
-                    remoteSpeaking ? 'border-[#4BB34B] shadow-[0_0_20px_rgba(75,179,75,0.35)]' : 'border-white/[0.08]'
-                  }`}
-                >
-                  {hasRemoteVideo ? (
-                    <video ref={remoteVideoRef} autoPlay muted playsInline className="absolute inset-0 h-full w-full bg-black object-contain" />
-                  ) : (
-                    <div className="flex h-full w-full flex-col items-center justify-center">
-                      <Headphones className={`h-7 w-7 ${rtcStats.iceState === 'connected' ? 'text-[#4BB34B]' : 'text-[#7C8594]'}`} />
-                      <span className="mt-2 text-xs text-[#A3ACBC]">
-                        {rtcStats.iceState === 'connected' || rtcStats.iceState === 'completed'
-                          ? 'Собеседник на связи'
-                          : 'Ожидание...'}
-                      </span>
-                    </div>
-                  )}
+              ) : (() => {
+                const otherMember = (activeCall.active_members || '')
+                  .split(',')
+                  .map((s) => s.trim())
+                  .find((u) => u && u !== active.username);
+                const peerDisplay =
+                  otherMember ||
+                  remotePeerName ||
+                  (activeCall.title && activeCall.title !== active.username ? activeCall.title : 'Участник');
+                const isConnected = rtcStats.iceState === 'connected' || rtcStats.iceState === 'completed';
+                return (
                   <div
-                    onClick={(e) => e.stopPropagation()}
-                    className="absolute bottom-2 right-2 z-10 flex items-center gap-1.5 rounded-lg bg-black/65 px-2 py-1 text-[10px] text-white"
+                    onClick={() => {
+                      if (hasRemoteVideo) setCallExpanded((v) => !v);
+                    }}
+                    title={hasRemoteVideo ? 'Нажмите, чтобы развернуть / свернуть' : undefined}
+                    className={`relative h-full w-full min-h-0 min-w-0 overflow-hidden rounded-xl border-2 bg-[#0D1117] transition-all ${
+                      hasRemoteVideo ? 'cursor-pointer' : ''
+                    } ${
+                      remoteSpeaking ? 'border-[#4BB34B] shadow-[0_0_20px_rgba(75,179,75,0.35)]' : 'border-white/[0.08]'
+                    }`}
                   >
-                    <Volume2 className="h-3 w-3 text-[#4F9EFF]" />
-                    <input
-                      type="range"
-                      min="0"
-                      max="1"
-                      step="0.05"
-                      value={remoteVolume}
-                      onChange={(e) => {
-                        const v = Number(e.target.value);
-                        setRemoteVolume(v);
-                        if (remoteAudioRef.current) remoteAudioRef.current.volume = v;
-                      }}
-                      className="w-16 accent-[#0077FF]"
-                      title="Громкость собеседника"
-                    />
-                    <span>{Math.round(remoteVolume * 100)}%</span>
+                    {hasRemoteVideo ? (
+                      <video ref={remoteVideoRef} autoPlay muted playsInline className="absolute inset-0 h-full w-full bg-black object-contain" />
+                    ) : (
+                      <div className="flex h-full w-full flex-col items-center justify-center">
+                        <div
+                          style={{ backgroundColor: isConnected ? '#22A06B' : accentColor }}
+                          className={`flex h-12 w-12 items-center justify-center rounded-full text-base font-bold text-white transition-all ${
+                            remoteSpeaking ? 'ring-4 ring-[#4BB34B] scale-105' : 'ring-4 ring-white/10'
+                          }`}
+                        >
+                          {peerDisplay[0]?.toUpperCase()}
+                        </div>
+                        <span className="mt-2 text-xs font-medium text-white">@{peerDisplay}</span>
+                        <span className={`mt-0.5 text-[10px] ${isConnected ? 'text-[#4BB34B]' : 'text-[#8A94A6]'}`}>
+                          {isConnected ? 'В звонке · HD' : 'Ожидание подключения…'}
+                        </span>
+                      </div>
+                    )}
+                    <span className="absolute bottom-2 left-2 z-10 rounded-md bg-black/65 px-2 py-0.5 text-[10px] text-white">
+                      @{peerDisplay}
+                    </span>
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="absolute bottom-2 right-2 z-10 flex items-center gap-1.5 rounded-lg bg-black/65 px-2 py-1 text-[10px] text-white"
+                    >
+                      <Volume2 className="h-3 w-3 text-[#4F9EFF]" />
+                      <input
+                        type="range"
+                        min="0"
+                        max="1"
+                        step="0.05"
+                        value={remoteVolume}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          setRemoteVolume(v);
+                          if (remoteAudioRef.current) remoteAudioRef.current.volume = v;
+                        }}
+                        className="w-16 accent-[#0077FF]"
+                        title="Громкость собеседника"
+                      />
+                      <span>{Math.round(remoteVolume * 100)}%</span>
+                    </div>
+                    <span className="absolute top-2 right-2 z-10 rounded bg-black/65 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-[#7CC0FF]">
+                      {sfuMode === 'sfu' ? 'LiveKit SFU' : 'P2P HD'}
+                    </span>
                   </div>
-                  <span className="absolute top-2 right-2 z-10 rounded bg-black/65 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-[#7CC0FF]">
-                    {sfuMode === 'sfu' ? 'LiveKit SFU' : 'P2P HD'}
-                  </span>
-                </div>
-              )}
+                );
+              })()}
             </div>
 
             {callDevicesOpen && (

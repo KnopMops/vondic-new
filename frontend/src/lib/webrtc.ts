@@ -92,6 +92,9 @@ export class VondicRtcSession {
   private localAudioTrack: MediaStreamTrack | null = null;
   private localVideoTrack: MediaStreamTrack | null = null;
   private isScreenShare = false;
+  private remoteVideoEnabled = true;
+  private onRemoteStreamCb: (stream: MediaStream, hasVideo: boolean) => void;
+  private onPeerNameCb?: (name: string) => void;
   private remoteStream: MediaStream;
   private pendingIce: RTCIceCandidateInit[] = [];
   private statsTimer: number | null = null;
@@ -105,11 +108,14 @@ export class VondicRtcSession {
     username: string,
     getWs: () => WebSocket | null,
     onStats: (stats: RtcConnectionStats) => void,
-    onRemoteStream: (stream: MediaStream, hasVideo: boolean) => void
+    onRemoteStream: (stream: MediaStream, hasVideo: boolean) => void,
+    onPeerName?: (name: string) => void
   ) {
     this.roomId = roomId;
     this.username = username;
     this.getWs = getWs;
+    this.onRemoteStreamCb = onRemoteStream;
+    this.onPeerNameCb = onPeerName;
     this.remoteStream = new MediaStream();
 
     const customStun = localStorage.getItem('vondic_stun_url');
@@ -154,10 +160,12 @@ export class VondicRtcSession {
         this.remoteStream.addTrack(track);
       }
       const checkMedia = () => {
-        const hasLiveVideo = this.remoteStream
-          .getVideoTracks()
-          .some((t) => t.readyState === 'live' && !t.muted);
-        onRemoteStream(this.remoteStream, hasLiveVideo);
+        const hasLiveVideo =
+          this.remoteVideoEnabled &&
+          this.remoteStream
+            .getVideoTracks()
+            .some((t) => t.readyState === 'live' && !t.muted);
+        this.onRemoteStreamCb(this.remoteStream, hasLiveVideo);
       };
       track.onunmute = checkMedia;
       track.onmute = checkMedia;
@@ -315,10 +323,17 @@ export class VondicRtcSession {
       videoTx.direction = 'sendrecv';
       await videoTx.sender.replaceTrack(track).catch(() => {});
       await this.applyBitrateProfile(isScreenShare);
-      if (this.pc.signalingState === 'stable' && this.pc.remoteDescription) {
+      if (this.pc.signalingState === 'stable' && this.pc.remoteDescription && track) {
         await this.createOffer();
       }
     }
+    // Notify remote peer immediately so turning off webcam/screen never leaves a frozen last frame!
+    this.sendSignal({
+      event: 'webrtc.video_state',
+      room_id: this.roomId,
+      from: this.username,
+      enabled: Boolean(track),
+    });
   }
 
   private sendSignal(payload: Record<string, unknown>, retries = 4) {
@@ -358,14 +373,31 @@ export class VondicRtcSession {
     event: string;
     room_id?: string;
     from?: string;
+    enabled?: boolean;
     sdp?: RTCSessionDescriptionInit;
     candidate?: RTCIceCandidateInit;
   }) {
     if (msg.from === this.username) return;
     if (msg.room_id && msg.room_id !== this.roomId) return;
+    if (msg.from) this.onPeerNameCb?.(msg.from);
+
+    if (msg.event === 'webrtc.video_state') {
+      this.remoteVideoEnabled = Boolean(msg.enabled);
+      const hasLiveVideo =
+        this.remoteVideoEnabled &&
+        this.remoteStream.getVideoTracks().some((t) => t.readyState === 'live' && !t.muted);
+      this.onRemoteStreamCb(this.remoteStream, hasLiveVideo);
+      return;
+    }
 
     if (msg.event === 'webrtc.join') {
       await this.createOffer();
+      this.sendSignal({
+        event: 'webrtc.video_state',
+        room_id: this.roomId,
+        from: this.username,
+        enabled: Boolean(this.localVideoTrack),
+      });
     } else if (msg.event === 'webrtc.offer' && msg.sdp) {
       if (this.pc.signalingState !== 'stable') {
         await this.pc.setLocalDescription({ type: 'rollback' }).catch(() => {});
@@ -386,6 +418,12 @@ export class VondicRtcSession {
         room_id: this.roomId,
         from: this.username,
         sdp: answer,
+      });
+      this.sendSignal({
+        event: 'webrtc.video_state',
+        room_id: this.roomId,
+        from: this.username,
+        enabled: Boolean(this.localVideoTrack),
       });
     } else if (msg.event === 'webrtc.answer' && msg.sdp) {
       if (this.pc.signalingState === 'have-local-offer') {
@@ -425,6 +463,7 @@ interface MeshPeerEntry {
   stream: MediaStream;
   pendingIce: RTCIceCandidateInit[];
   hasVideo: boolean;
+  videoEnabled: boolean;
 }
 
 // Basic WebRTC Mesh Group Call Manager (Unified Plan two-way audio/video/screen + rejoin)
@@ -532,6 +571,7 @@ export class VondicGroupRtcManager {
       stream,
       pendingIce: [],
       hasVideo: false,
+      videoEnabled: true,
     };
     this.peers.set(remoteUser, entry);
 
@@ -561,9 +601,11 @@ export class VondicGroupRtcManager {
         entry.stream.addTrack(track);
       }
       const updateVid = () => {
-        entry.hasVideo = entry.stream
-          .getVideoTracks()
-          .some((t) => t.readyState === 'live' && !t.muted);
+        entry.hasVideo =
+          entry.videoEnabled &&
+          entry.stream
+            .getVideoTracks()
+            .some((t) => t.readyState === 'live' && !t.muted);
         this.emitPeers();
       };
       track.onunmute = updateVid;
@@ -632,11 +674,17 @@ export class VondicGroupRtcManager {
       if (videoTx) {
         videoTx.direction = 'sendrecv';
         await videoTx.sender.replaceTrack(track).catch(() => {});
-        if (entry.pc.signalingState === 'stable' && entry.pc.remoteDescription) {
+        if (entry.pc.signalingState === 'stable' && entry.pc.remoteDescription && track) {
           await this.offerTo(uname).catch(() => {});
         }
       }
     }
+    this.sendSignal({
+      event: 'webrtc.group_video_state',
+      room_id: this.roomId,
+      from: this.username,
+      enabled: Boolean(track),
+    });
   }
 
   async setDataSaver(enabled: boolean, isScreenShare = false) {
@@ -670,6 +718,7 @@ export class VondicGroupRtcManager {
     room_id?: string;
     from?: string;
     to?: string;
+    enabled?: boolean;
     sdp?: RTCSessionDescriptionInit;
     candidate?: RTCIceCandidateInit;
   }) {
@@ -677,8 +726,27 @@ export class VondicGroupRtcManager {
     if (msg.room_id && msg.room_id !== this.roomId) return;
     if (msg.to && msg.to !== this.username) return;
 
+    if (msg.event === 'webrtc.group_video_state') {
+      const entry = this.peers.get(msg.from);
+      if (entry) {
+        entry.videoEnabled = Boolean(msg.enabled);
+        entry.hasVideo =
+          entry.videoEnabled &&
+          entry.stream.getVideoTracks().some((t) => t.readyState === 'live' && !t.muted);
+        this.emitPeers();
+      }
+      return;
+    }
+
     if (msg.event === 'webrtc.group_join') {
       await this.offerTo(msg.from).catch(() => {});
+      this.sendSignal({
+        event: 'webrtc.group_video_state',
+        room_id: this.roomId,
+        from: this.username,
+        to: msg.from,
+        enabled: Boolean(this.localVideoTrack),
+      });
     } else if (msg.event === 'webrtc.group_leave') {
       this.removePeer(msg.from);
     } else if (msg.event === 'webrtc.group_offer' && msg.sdp) {
@@ -702,6 +770,13 @@ export class VondicGroupRtcManager {
         from: this.username,
         to: msg.from,
         sdp: answer,
+      });
+      this.sendSignal({
+        event: 'webrtc.group_video_state',
+        room_id: this.roomId,
+        from: this.username,
+        to: msg.from,
+        enabled: Boolean(this.localVideoTrack),
       });
     } else if (msg.event === 'webrtc.group_answer' && msg.sdp) {
       const entry = this.peers.get(msg.from);
