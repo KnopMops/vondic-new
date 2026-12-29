@@ -73,10 +73,12 @@ export function StoriesStrip({
   stories,
   onAddStory,
   onOpenStory,
+  dark = false,
 }: {
   stories: StoryItem[];
   onAddStory: () => void;
   onOpenStory: (story: StoryItem) => void;
+  dark?: boolean;
 }) {
   return (
     <div className="flex items-center gap-2.5 overflow-x-auto px-3 pb-2.5 pt-1 scrollbar-none">
@@ -85,10 +87,18 @@ export function StoriesStrip({
         onClick={onAddStory}
         className="flex shrink-0 flex-col items-center gap-1 text-center"
       >
-        <div className="flex h-12 w-12 items-center justify-center rounded-full border-2 border-dashed border-[#0077FF]/60 bg-[#0077FF]/10 text-[#4F9EFF] hover:bg-[#0077FF]/20">
-          <Plus className="h-5 w-5" />
+        <div
+          className={`flex h-11 w-11 items-center justify-center rounded-full border border-dashed transition-colors ${
+            dark
+              ? 'border-[#2AABEE]/50 bg-[#2AABEE]/10 text-[#2AABEE] hover:bg-[#2AABEE]/20'
+              : 'border-[#0088CC]/45 bg-[#E8F6FE] text-[#0088CC] hover:bg-[#D8EFFC]'
+          }`}
+        >
+          <Plus className="h-4 w-4" />
         </div>
-        <span className="max-w-[54px] truncate text-[10px] text-[#8A94A6]">История</span>
+        <span className={`max-w-[54px] truncate text-[10px] ${dark ? 'text-[#7F91A4]' : 'text-[#8C95A2]'}`}>
+          История
+        </span>
       </button>
 
       {stories.map((st) => (
@@ -98,10 +108,12 @@ export function StoriesStrip({
           onClick={() => onOpenStory(st)}
           className="flex shrink-0 flex-col items-center gap-1 text-center"
         >
-          <div className="rounded-full bg-gradient-to-tr from-[#0077FF] via-[#7C3AED] to-[#EC4899] p-[2px]">
+          <div className="rounded-full bg-gradient-to-tr from-[#0088CC] via-[#2AABEE] to-[#22A06B] p-[2px]">
             <div
               style={{ background: st.bg_color || STORY_COLORS[0] }}
-              className="flex h-11 w-11 items-center justify-center overflow-hidden rounded-full border-2 border-[#151821] text-xs font-bold text-white"
+              className={`flex h-10 w-10 items-center justify-center overflow-hidden rounded-full border-2 text-xs font-bold text-white ${
+                dark ? 'border-[#17212B]' : 'border-white'
+              }`}
             >
               {st.media_url && !isVideoMediaUrl(st.media_url) ? (
                 <SecureStoryImg url={st.media_url} alt={st.author} className="h-full w-full object-cover" />
@@ -112,7 +124,9 @@ export function StoriesStrip({
               )}
             </div>
           </div>
-          <span className="max-w-[54px] truncate text-[10px] text-white/85">@{st.author}</span>
+          <span className={`max-w-[54px] truncate text-[10px] ${dark ? 'text-[#DCE3EB]' : 'text-[#555555]'}`}>
+            @{st.author}
+          </span>
         </button>
       ))}
     </div>

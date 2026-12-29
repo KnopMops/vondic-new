@@ -310,8 +310,11 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   const accounts = getAccounts();
   const active = getActiveAccount();
 
-  const [themeMode, setThemeMode] = useState(() => localStorage.getItem('vondic_theme') || 'dark');
-  const [accentColor, setAccentColor] = useState(() => localStorage.getItem('vondic_accent') || '#0077FF');
+  const [themeMode, setThemeMode] = useState(() => localStorage.getItem('vondic_theme') || 'light');
+  const [accentColor, setAccentColor] = useState(() => {
+    const saved = localStorage.getItem('vondic_accent');
+    return !saved || saved === '#0077FF' || saved === '#2D81E0' ? '#0088CC' : saved;
+  });
   const [fontSizePx, setFontSizePx] = useState(() => Number(localStorage.getItem('vondic_font_size') || '14'));
   const dark = themeMode !== 'light';
 
@@ -522,6 +525,13 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     const next = dark ? 'light' : 'dark';
     setThemeMode(next);
     localStorage.setItem('vondic_theme', next);
+    if (active?.token) {
+      fetch(`${API_BASE}/api/users/me`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: active.token, theme: next }),
+      }).catch(() => {});
+    }
   }
 
   // Load initial data + presence (all authenticated calls pass token in raw JSON body)
@@ -558,16 +568,16 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       })
       .catch(() => {});
 
-    // Load saved user personalization from PostgreSQL
+    // Load saved user personalization from PostgreSQL (respect local theme toggle if already set)
     fetch(`${API_BASE}/api/users/me`, postJson)
       .then((r) => r.json())
       .then((u) => {
         if (u && !u.error) {
-          if (u.theme) {
+          if (u.theme && !localStorage.getItem('vondic_theme')) {
             setThemeMode(u.theme);
             localStorage.setItem('vondic_theme', u.theme);
           }
-          if (u.accent_color) {
+          if (u.accent_color && u.accent_color !== '#2D81E0' && u.accent_color !== '#0077FF') {
             setAccentColor(u.accent_color);
             localStorage.setItem('vondic_accent', u.accent_color);
           }
@@ -2146,38 +2156,54 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
 
   if (!active) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-[#000000] p-6 text-white">
+      <div
+        className={`flex min-h-screen flex-col items-center justify-center p-6 transition-colors ${
+          dark ? 'bg-[#17212B] text-[#F5F7FA]' : 'bg-[#FFFFFF] text-[#222222]'
+        }`}
+      >
         {vpnBanner && (
-          <div className="mb-6 flex max-w-md items-center justify-between gap-3 rounded-2xl border border-amber-500/35 bg-amber-500/15 px-4 py-3 text-left text-xs font-semibold text-amber-300">
-            <div className="flex items-center gap-2.5">
-              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+          <div
+            className={`mb-6 flex max-w-md items-center justify-between gap-3 rounded-full border px-4 py-2 text-left text-xs font-medium ${
+              dark
+                ? 'border-amber-500/35 bg-amber-500/15 text-amber-300'
+                : 'border-amber-300 bg-amber-50 text-amber-800'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" />
               <span>Отключите VPN для корректной работы Vondic</span>
             </div>
             <button
               type="button"
               onClick={dismissVpnBanner}
-              className="shrink-0 rounded-md p-1 text-amber-300 hover:bg-amber-500/20"
+              className="shrink-0 rounded-full p-1 hover:bg-amber-500/20"
               title="Закрыть и больше не показывать"
             >
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
         )}
-        <VondicLogo size={54} />
-        <h1 className="mt-4 text-xl font-bold">Vondic Web</h1>
-        <p className="mt-1.5 text-sm text-[#828282]">Войдите или создайте аккаунт</p>
-        <div className="mt-6 flex gap-3">
+        <VondicLogo size={72} />
+        <h1 className="mt-5 text-[28px] font-semibold tracking-tight">Vondic Web</h1>
+        <p className={`mt-1 text-[15px] ${dark ? 'text-[#8B9EB0]' : 'text-[#8C8C8C]'}`}>
+          Войдите или создайте аккаунт
+        </p>
+        <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
           <button
             type="button"
             onClick={() => onNavigate('/login')}
-            className="btn-tactile rounded-xl bg-[#0077FF] px-6 py-2.5 text-sm font-medium text-white hover:bg-[#1985FF]"
+            className="btn-tactile rounded-full bg-[#0088CC] px-7 py-2.5 text-sm font-medium text-white hover:bg-[#0077B5]"
           >
             Войти
           </button>
           <button
             type="button"
             onClick={() => onNavigate('/register')}
-            className="btn-tactile rounded-xl bg-[#4BB34B] px-6 py-2.5 text-sm font-medium text-white hover:bg-[#52C452]"
+            className={`btn-tactile rounded-full border px-7 py-2.5 text-sm font-medium transition-colors ${
+              dark
+                ? 'border-[#2E3C4E] bg-[#1F2C39] text-[#F5F7FA] hover:border-[#2AABEE] hover:text-[#2AABEE]'
+                : 'border-[#D8DDE3] bg-white text-[#222222] hover:border-[#0088CC] hover:text-[#0088CC]'
+            }`}
           >
             Регистрация
           </button>
@@ -2190,17 +2216,24 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     themeMode === 'midnight'
       ? 'bg-[#090B14] text-[#E8ECF5]'
       : dark
-        ? 'bg-[#0E1117] text-[#E1E3E6]'
-        : 'bg-[#E6EBEE] text-[#000000]';
+        ? 'bg-[#0E1621] text-[#F5F7FA]'
+        : 'bg-[#F4F6F9] text-[#222222]';
   const bgSurface =
     themeMode === 'midnight'
       ? 'bg-[#111524] border-[#1E243B]'
       : dark
-        ? 'bg-[#17191E] border-[#262932]'
-        : 'bg-[#FFFFFF] border-[#DCE1E6]';
-  const bgItem = dark ? 'hover:bg-white/[0.06]' : 'hover:bg-[#F2F4F7]';
-  const bgInput = dark ? 'bg-white/[0.06] text-white placeholder-[#7C8594]' : 'bg-[#F2F4F7] text-black placeholder-[#6B7685]';
-  const muted = dark ? 'text-[#7C8594]' : 'text-[#6B7685]';
+        ? 'bg-[#17212B] border-[#232E3C]'
+        : 'bg-[#FFFFFF] border-[#EAECEF]';
+  const bgItem = dark ? 'hover:bg-[#202B36]' : 'hover:bg-[#F5F7FA]';
+  const bgActive = dark ? 'bg-[#2B5278]/35' : 'bg-[#E8F6FE]';
+  const bgInput = dark
+    ? 'bg-[#242F3D] text-[#F5F7FA] placeholder-[#7F91A4]'
+    : 'bg-[#F2F4F7] text-[#222222] placeholder-[#8C95A2]';
+  const muted = dark ? 'text-[#7F91A4]' : 'text-[#8C95A2]';
+  const dotRing = themeMode === 'midnight' ? 'border-[#111524]' : dark ? 'border-[#17212B]' : 'border-white';
+  const dividerBorder = dark ? 'border-[#232E3C]' : 'border-[#EAECEF]';
+  const hoverText = dark ? 'hover:text-[#F5F7FA]' : 'hover:text-[#222222]';
+  const brandText = dark ? 'text-[#2AABEE]' : 'text-[#0088CC]';
 
   const hasDetailOpen = Boolean(selectedChat || selectedChannel || activeCall);
 
@@ -2269,11 +2302,13 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
 
-      {/* 1. Desktop Labeled Navigation Rail (Vondic Obsidian style) */}
-      <aside className={`relative hidden w-[74px] shrink-0 flex-col items-center justify-between border-r py-3.5 md:flex ${bgSurface}`}>
+      {/* 1. Desktop Minimalist Navigation Rail */}
+      <aside className={`relative hidden w-[68px] shrink-0 flex-col items-center justify-between border-r py-3.5 md:flex ${bgSurface}`}>
         <div className="flex w-full flex-col items-center gap-4 px-1.5">
-          <VondicLogo size={36} />
-          <nav className="flex w-full flex-col gap-1.5">
+          <button type="button" onClick={() => onNavigate('/')} title="На главную Vondic" className="btn-tactile">
+            <VondicLogo size={34} />
+          </button>
+          <nav className="flex w-full flex-col gap-1">
             {(
               [
                 ['chats', MessageCircle, 'Чаты'],
@@ -2287,9 +2322,12 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 type="button"
                 title={label}
                 onClick={() => setSection(key)}
-                style={section === key ? { backgroundColor: accentColor } : undefined}
-                className={`btn-tactile flex w-full flex-col items-center justify-center gap-1 rounded-2xl py-2.5 transition-all ${
-                  section === key ? 'text-white shadow-md' : `${muted} ${bgItem}`
+                className={`btn-tactile flex w-full flex-col items-center justify-center gap-1 rounded-xl py-2 transition-colors ${
+                  section === key
+                    ? dark
+                      ? 'bg-[#2AABEE]/15 text-[#2AABEE]'
+                      : 'bg-[#E8F6FE] text-[#0088CC]'
+                    : `${muted} ${bgItem}`
                 }`}
               >
                 <Icon className="h-[19px] w-[19px]" />
@@ -2299,12 +2337,12 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
           </nav>
         </div>
 
-        <div className="flex flex-col items-center gap-2.5">
+        <div className="flex flex-col items-center gap-2">
           <button
             type="button"
             onClick={toggleTheme}
-            title="Сменить тему"
-            className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-xl ${muted} ${bgItem}`}
+            title={dark ? 'Светлая тема' : 'Тёмная тема'}
+            className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-full ${muted} ${bgItem} ${hoverText}`}
           >
             {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </button>
@@ -2312,7 +2350,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             type="button"
             onClick={() => onNavigate('/settings')}
             title="Настройки"
-            className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-xl ${muted} ${bgItem}`}
+            className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-full ${muted} ${bgItem} ${hoverText}`}
           >
             <Settings className="h-4 w-4" />
           </button>
@@ -2321,16 +2359,16 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             onClick={() => setAccountMenuOpen((v) => !v)}
             title={`@${active.username}`}
             style={{ backgroundColor: accentColor }}
-            className="relative flex h-9 w-9 items-center justify-center rounded-full text-xs font-bold text-white ring-2 ring-white/10"
+            className="relative flex h-9 w-9 items-center justify-center rounded-full text-xs font-semibold text-white"
           >
             {active.username[0]?.toUpperCase()}
-            <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-[#17191E] bg-[#4BB34B]" />
+            <span className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 ${dotRing} bg-[#22A06B]`} />
           </button>
         </div>
 
         {accountMenuOpen && (
-          <div className={`absolute bottom-3 left-16 z-50 w-60 rounded-2xl border p-2.5 shadow-2xl ${bgSurface}`}>
-            <div className={`px-2 py-1 text-[11px] font-medium ${muted}`}>
+          <div className={`absolute bottom-3 left-16 z-50 w-60 rounded-2xl border p-2 shadow-xl ${bgSurface}`}>
+            <div className={`px-2.5 py-1 text-[11px] font-medium ${muted}`}>
               Аккаунты ({accounts.length}/{MAX_ACCOUNTS})
             </div>
             {accounts.map((acc) => (
@@ -2347,7 +2385,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 >
                   <span
                     className={`h-2 w-2 rounded-full ${
-                      acc.username === active.username ? 'bg-[#4BB34B]' : 'bg-white/20'
+                      acc.username === active.username ? 'bg-[#22A06B]' : dark ? 'bg-white/20' : 'bg-[#D8DDE3]'
                     }`}
                   />
                   <span>@{acc.username}</span>
@@ -2355,7 +2393,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 <button
                   type="button"
                   onClick={() => handleLogoutAccount(acc.username, acc.token)}
-                  className={`p-1 ${muted} hover:text-red-400`}
+                  className={`p-1 ${muted} hover:text-red-500`}
                 >
                   <LogOut className="h-3.5 w-3.5" />
                 </button>
@@ -2368,7 +2406,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                   setAccountMenuOpen(false);
                   onNavigate('/login');
                 }}
-                className="mt-1 flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-medium text-[#0077FF] hover:bg-[#0077FF]/10"
+                className={`mt-1 flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-medium ${brandText} ${bgItem}`}
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>Добавить аккаунт</span>
@@ -2537,10 +2575,11 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               <>
                 <StoriesStrip
                   stories={stories}
+                  dark={dark}
                   onAddStory={() => setCreateStoryOpen(true)}
                   onOpenStory={(st) => setActiveStory(st)}
                 />
-                <div className="flex items-center gap-0.5 overflow-x-auto border-b border-white/[0.07] px-2.5 mb-2 scrollbar-none">
+                <div className={`flex items-center gap-0.5 overflow-x-auto border-b ${dividerBorder} px-2.5 mb-1.5 scrollbar-none`}>
                   {(
                     [
                       ['all', 'Все'],
@@ -2563,7 +2602,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                           }
                         }}
                         className={`relative shrink-0 px-2.5 pb-2.5 pt-1 text-center text-xs font-medium transition-colors ${
-                          isActive ? 'text-white' : `${muted} hover:text-white/85`
+                          isActive ? brandText : `${muted} ${hoverText}`
                         }`}
                       >
                         {label}
@@ -2596,7 +2635,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                         }}
                         title="Правый клик — удалить папку"
                         className={`relative shrink-0 px-2.5 pb-2.5 pt-1 text-center text-xs font-medium transition-colors ${
-                          isActive ? 'text-white' : `${muted} hover:text-white/85`
+                          isActive ? brandText : `${muted} ${hoverText}`
                         }`}
                       >
                         {cf.title}
@@ -2613,7 +2652,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                     type="button"
                     onClick={() => setCreateFolderOpen(true)}
                     title="Создать папку чатов"
-                    className={`shrink-0 rounded-lg p-1.5 pb-2.5 ${muted} hover:text-white`}
+                    className={`shrink-0 rounded-lg p-1.5 pb-2.5 ${muted} ${hoverText}`}
                   >
                     <FolderPlus className="h-3.5 w-3.5" />
                   </button>
@@ -2632,8 +2671,8 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                         existingSaved || { id: `saved_${active.username}`, title: 'Избранное', is_group: 'false' }
                       );
                     }}
-                    className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left ${
-                      selectedChat?.id === `saved_${active.username}` ? 'bg-[#0077FF]/15' : bgItem
+                    className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ${
+                      selectedChat?.id === `saved_${active.username}` ? bgActive : bgItem
                     }`}
                   >
                     <div
@@ -2651,19 +2690,19 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                   <button
                     type="button"
                     onClick={() => handleOpenDirectChat('BotFather')}
-                    className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left ${
+                    className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ${
                       selectedChat && getChatDisplayTitle(selectedChat, active.username).toLowerCase() === 'botfather'
-                        ? 'bg-[#0077FF]/15'
+                        ? bgActive
                         : bgItem
                     }`}
                   >
-                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#0077FF] to-[#06B6D4] text-white">
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#2AABEE] text-white">
                       <BotIcon className="h-5 w-5" />
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
                         <span className="truncate text-sm font-semibold">BotFather</span>
-                        <span className="rounded bg-[#0077FF]/20 px-1.5 py-0.5 text-[9px] font-bold text-[#3390EC]">
+                        <span className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${dark ? 'bg-[#2AABEE]/20 text-[#2AABEE]' : 'bg-[#E8F6FE] text-[#0088CC]'}`}>
                           BOT
                         </span>
                       </div>
@@ -2685,11 +2724,11 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                         key={c.id}
                         type="button"
                         onClick={() => setSelectedChat(c)}
-                        className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left ${
-                          selectedChat?.id === c.id ? 'bg-[#0077FF]/15' : bgItem
+                        className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ${
+                          selectedChat?.id === c.id ? bgActive : bgItem
                         }`}
                       >
-                        <div className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-sm font-bold text-white ${isBot ? 'bg-gradient-to-br from-[#0077FF] to-[#06B6D4]' : 'bg-gradient-to-br from-[#0077FF] to-[#7C3AED]'}`}>
+                        <div className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-sm font-semibold text-white ${isBot ? 'bg-[#2AABEE]' : 'bg-[#54A9EB]'}`}>
                           {c.avatar_url ? (
                             <SecureAvatarImg url={c.avatar_url} alt={displayTitle} className="h-11 w-11 rounded-full object-cover" />
                           ) : isBot ? (
@@ -2699,8 +2738,8 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                           )}
                           {peer && !isBot && (
                             <span
-                              className={`absolute right-0 bottom-0 h-3 w-3 rounded-full border-2 border-[#17191E] ${
-                                isOnline ? 'bg-[#4BB34B]' : 'bg-[#6B7685]'
+                              className={`absolute right-0 bottom-0 h-3 w-3 rounded-full border-2 ${dotRing} ${
+                                isOnline ? 'bg-[#22A06B]' : 'bg-[#9CA6B2]'
                               }`}
                             />
                           )}
@@ -2710,17 +2749,17 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                             <div className="flex min-w-0 items-center gap-1.5">
                               <span className="truncate text-sm font-semibold">{displayTitle}</span>
                               {isBot && (
-                                <span className="rounded bg-[#0077FF]/20 px-1.5 py-0.5 text-[9px] font-bold text-[#3390EC]">
+                                <span className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${dark ? 'bg-[#2AABEE]/20 text-[#2AABEE]' : 'bg-[#E8F6FE] text-[#0088CC]'}`}>
                                   BOT
                                 </span>
                               )}
                             </div>
                             <div className="flex shrink-0 items-center gap-1">
                               {(c.muted === 't' || c.muted === 'true') && <BellOff className="h-3 w-3 text-amber-400" />}
-                              {(c.pinned === 't' || c.pinned === 'true') && <Pin className="h-3 w-3 text-[#4F9EFF]" />}
+                              {(c.pinned === 't' || c.pinned === 'true') && <Pin className={`h-3 w-3 ${brandText}`} />}
                               {unread > 0 && (
                                 <span
-                                  style={{ backgroundColor: c.muted === 't' || c.muted === 'true' ? '#4B5563' : accentColor }}
+                                  style={{ backgroundColor: c.muted === 't' || c.muted === 'true' ? '#8C95A2' : accentColor }}
                                   className="inline-flex min-w-[18px] items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-bold text-white"
                                 >
                                   {unread > 99 ? '99+' : unread}
@@ -2731,11 +2770,11 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                           <div
                             className={`truncate text-xs ${
                               typingInfo
-                                ? 'text-[#4F9EFF] animate-pulse'
+                                ? `${brandText} animate-pulse`
                                 : draftText
-                                  ? 'text-rose-400'
+                                  ? 'text-rose-500'
                                   : isOnline
-                                    ? 'text-[#4BB34B]'
+                                    ? 'text-[#22A06B]'
                                     : muted
                             }`}
                           >
@@ -2778,13 +2817,13 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                             key={`contact_${contactName}`}
                             type="button"
                             onClick={() => handleOpenDirectChat(contactName)}
-                            className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left ${bgItem}`}
+                            className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ${bgItem}`}
                           >
-                            <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#0077FF] to-[#4BB34B] text-sm font-bold text-white">
+                            <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#22A06B] text-sm font-semibold text-white">
                               {contactName[0]?.toUpperCase()}
                               <span
-                                className={`absolute right-0 bottom-0 h-3 w-3 rounded-full border-2 border-[#17191E] ${
-                                  isOnline ? 'bg-[#4BB34B]' : 'bg-[#6B7685]'
+                                className={`absolute right-0 bottom-0 h-3 w-3 rounded-full border-2 ${dotRing} ${
+                                  isOnline ? 'bg-[#22A06B]' : 'bg-[#9CA6B2]'
                                 }`}
                               />
                             </div>
@@ -2793,7 +2832,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                                 <span className="truncate text-sm font-semibold">{contactName}</span>
                                 <span className={`text-[10px] ${muted}`}>контакт</span>
                               </div>
-                              <div className={`truncate text-xs ${isOnline ? 'text-[#4BB34B]' : muted}`}>
+                              <div className={`truncate text-xs ${isOnline ? 'text-[#22A06B]' : muted}`}>
                                 {isOnline
                                   ? 'Онлайн'
                                   : lastSeenMap[contactName]
@@ -2813,11 +2852,11 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                     key={ch.slug}
                     type="button"
                     onClick={() => setSelectedChannel(ch)}
-                    className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left ${
-                      selectedChannel?.slug === ch.slug ? 'bg-[#0077FF]/15' : bgItem
+                    className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ${
+                      selectedChannel?.slug === ch.slug ? bgActive : bgItem
                     }`}
                   >
-                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#06B6D4] to-[#0077FF] text-white">
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#0088CC] text-white">
                       <Hash className="h-5 w-5" />
                     </div>
                     <div className="min-w-0 flex-1">
@@ -2833,12 +2872,12 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                     key={room.id}
                     type="button"
                     onClick={() => handleJoinCall(room)}
-                    className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left ${
-                      activeCall?.id === room.id ? 'bg-[#4BB34B]/15' : bgItem
+                    className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left transition-colors ${
+                      activeCall?.id === room.id ? 'bg-[#22A06B]/15' : bgItem
                     }`}
                   >
                     <div className="flex items-center gap-3">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#4BB34B]/15 text-[#4BB34B]">
+                      <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#22A06B]/15 text-[#22A06B]">
                         <Headphones className="h-5 w-5" />
                       </div>
                       <div>
@@ -2848,7 +2887,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                         </div>
                       </div>
                     </div>
-                    <span className="rounded-lg bg-[#4BB34B] px-2.5 py-1 text-[11px] font-semibold text-white">
+                    <span className="rounded-full bg-[#22A06B] px-3 py-1 text-[11px] font-medium text-white">
                       Войти
                     </span>
                   </button>
@@ -2862,17 +2901,17 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                   return (
                     <div key={f.id} className={`flex items-center justify-between rounded-xl px-3 py-2.5 ${bgItem}`}>
                       <div className="flex items-center gap-3">
-                        <div className="relative flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-[#0077FF] to-[#EC4899] text-xs font-bold text-white">
+                        <div className="relative flex h-10 w-10 items-center justify-center rounded-full bg-[#54A9EB] text-xs font-semibold text-white">
                           {other[0]?.toUpperCase()}
                           <span
-                            className={`absolute right-0 bottom-0 h-2.5 w-2.5 rounded-full border-2 border-[#17191E] ${
-                              isOnline ? 'bg-[#4BB34B]' : 'bg-[#6B7685]'
+                            className={`absolute right-0 bottom-0 h-2.5 w-2.5 rounded-full border-2 ${dotRing} ${
+                              isOnline ? 'bg-[#22A06B]' : 'bg-[#9CA6B2]'
                             }`}
                           />
                         </div>
                         <div>
                           <div className="text-sm font-semibold">@{other}</div>
-                          <div className={`text-xs ${isOnline ? 'text-[#4BB34B]' : muted}`}>
+                          <div className={`text-xs ${isOnline ? 'text-[#22A06B]' : muted}`}>
                             {f.status === 'accepted'
                               ? isOnline
                                 ? 'Онлайн'
@@ -2890,7 +2929,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                           <button
                             type="button"
                             onClick={() => handleAcceptFriend(f.id)}
-                            className="btn-tactile flex h-8 w-8 items-center justify-center rounded-lg bg-[#4BB34B] text-white"
+                            className="btn-tactile flex h-8 w-8 items-center justify-center rounded-full bg-[#22A06B] text-white"
                           >
                             <Check className="h-4 w-4" />
                           </button>
@@ -2898,7 +2937,11 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                         <button
                           type="button"
                           onClick={() => handleOpenDirectChat(other)}
-                          className="btn-tactile rounded-lg bg-[#0077FF]/15 px-2.5 py-1.5 text-[11px] font-medium text-[#0077FF] hover:bg-[#0077FF] hover:text-white"
+                          className={`btn-tactile rounded-full px-3 py-1.5 text-[11px] font-medium transition-colors ${
+                            dark
+                              ? 'bg-[#2AABEE]/15 text-[#2AABEE] hover:bg-[#0088CC] hover:text-white'
+                              : 'bg-[#E8F6FE] text-[#0088CC] hover:bg-[#0088CC] hover:text-white'
+                          }`}
                         >
                           Написать
                         </button>
@@ -2906,7 +2949,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                           type="button"
                           title="Удалить"
                           onClick={() => handleRemoveFriend(f.id)}
-                          className={`rounded-lg p-1.5 ${muted} hover:text-red-400`}
+                          className={`rounded-full p-1.5 ${muted} hover:text-red-500`}
                         >
                           <X className="h-3.5 w-3.5" />
                         </button>
@@ -3245,7 +3288,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                   type="button"
                   onClick={() => setChatSettingsOpen(true)}
                   title="Настройки и персонализация чата"
-                  className="flex min-w-0 items-center gap-3 rounded-xl px-1.5 py-1 text-left transition-colors hover:bg-white/[0.05]"
+                  className={`flex min-w-0 items-center gap-3 rounded-xl px-1.5 py-1 text-left transition-colors ${bgItem}`}
                 >
                   {selectedChat.avatar_url ? (
                     <SecureAvatarImg
@@ -3313,8 +3356,8 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                     setChatSearchQ('');
                     setChatSearchIdx(0);
                   }}
-                  className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-xl ${
-                    chatSearchOpen ? 'bg-[#0077FF]/20 text-[#4F9EFF]' : `${muted} ${bgItem} hover:text-white`
+                  className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-full ${
+                    chatSearchOpen ? (dark ? 'bg-[#2AABEE]/20 text-[#2AABEE]' : 'bg-[#E8F6FE] text-[#0088CC]') : `${muted} ${bgItem} ${hoverText}`
                   }`}
                 >
                   <Search className="h-4 w-4" />
@@ -3423,7 +3466,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                       setChatSearchIdx(prev);
                       jumpToMessage(matched[prev].id);
                     }}
-                    className={`rounded-lg p-1 ${muted} hover:text-white disabled:opacity-30`}
+                    className={`rounded-lg p-1 ${muted} ${hoverText} disabled:opacity-30`}
                   >
                     <ChevronUp className="h-4 w-4" />
                   </button>
@@ -3436,7 +3479,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                       setChatSearchIdx(next);
                       jumpToMessage(matched[next].id);
                     }}
-                    className={`rounded-lg p-1 ${muted} hover:text-white disabled:opacity-30`}
+                    className={`rounded-lg p-1 ${muted} ${hoverText} disabled:opacity-30`}
                   >
                     <ChevronDown className="h-4 w-4" />
                   </button>
@@ -3446,7 +3489,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                       setChatSearchOpen(false);
                       setChatSearchQ('');
                     }}
-                    className={`rounded-lg p-1 ${muted} hover:text-white`}
+                    className={`rounded-lg p-1 ${muted} ${hoverText}`}
                   >
                     <X className="h-4 w-4" />
                   </button>
@@ -3479,7 +3522,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                     type="button"
                     title="Открепить"
                     onClick={() => handlePinMessage(latestPin)}
-                    className={`rounded-lg p-1 ${muted} hover:text-white`}
+                    className={`rounded-lg p-1 ${muted} ${hoverText}`}
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -3503,7 +3546,11 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                     type="button"
                     disabled={loadingOlder}
                     onClick={loadOlderMessages}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-[#151922]/85 px-3.5 py-1.5 text-[11px] font-medium text-[#A3ACBC] hover:text-white"
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[11px] font-medium transition-colors ${
+                      dark
+                        ? 'border-[#232E3C] bg-[#17212B]/90 text-[#8B9EB0] hover:text-[#F5F7FA]'
+                        : 'border-[#EAECEF] bg-white/95 text-[#6B7685] shadow-xs hover:text-[#222222]'
+                    }`}
                   >
                     {loadingOlder && <Loader2 className="h-3 w-3 animate-spin" />}
                     <span>{loadingOlder ? 'Загрузка истории…' : 'Загрузить ранние сообщения'}</span>
@@ -3553,8 +3600,8 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                             : mine
                               ? 'px-3.5 py-2 shadow-sm text-white rounded-br-md'
                               : dark
-                                ? 'px-3.5 py-2 shadow-sm bg-[#17191E] border border-[#262932] rounded-bl-md'
-                                : 'px-3.5 py-2 shadow-sm bg-white border border-[#DCE1E6] rounded-bl-md'
+                                ? 'px-3.5 py-2 shadow-sm bg-[#182533] border border-[#232E3C] text-[#F5F7FA] rounded-bl-md'
+                                : 'px-3.5 py-2 shadow-xs bg-white border border-[#EAECEF] text-[#222222] rounded-bl-md'
                         }`}
                       >
                         {!mine && !isSticker && (
@@ -3747,7 +3794,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                           type="button"
                           title={isPinned ? 'Открепить' : 'Закрепить'}
                           onClick={() => handlePinMessage(m)}
-                          className={`rounded-lg p-1 ${isPinned ? 'text-[#4F9EFF]' : `${muted} hover:text-white`}`}
+                          className={`rounded-lg p-1 ${isPinned ? brandText : `${muted} ${hoverText}`}`}
                         >
                           <Pin className="h-3.5 w-3.5" />
                         </button>
@@ -3758,7 +3805,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                             navigator.clipboard?.writeText(m.text);
                             toast.success('Скопировано');
                           }}
-                          className={`rounded-lg p-1 ${muted} hover:text-white`}
+                          className={`rounded-lg p-1 ${muted} ${hoverText}`}
                         >
                           <Copy className="h-3.5 w-3.5" />
                         </button>
@@ -3771,7 +3818,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                               setEditingMsg(m);
                               setInputText(m.text);
                             }}
-                            className={`rounded-lg p-1 ${muted} hover:text-white`}
+                            className={`rounded-lg p-1 ${muted} ${hoverText}`}
                           >
                             <Pencil className="h-3.5 w-3.5" />
                           </button>
@@ -3873,7 +3920,11 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                     onClick={() => setPickerOpen((o) => !o)}
                     title="Эмодзи, стикеры и GIF"
                     className={`btn-tactile flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${
-                      pickerOpen ? 'bg-[#0077FF]/20 text-[#4F9EFF]' : `${muted} ${bgItem}`
+                      pickerOpen
+                        ? dark
+                          ? 'bg-[#2AABEE]/20 text-[#2AABEE]'
+                          : 'bg-[#E8F6FE] text-[#0088CC]'
+                        : `${muted} ${bgItem}`
                     }`}
                   >
                     <Smile className="h-4 w-4" />
@@ -3939,7 +3990,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                           type="button"
                           onClick={() => setRecordMode((m) => (m === 'voice' ? 'videonote' : 'voice'))}
                           title={recordMode === 'voice' ? 'Переключить на видеокружочек' : 'Переключить на голосовое'}
-                          className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-full text-xs ${muted} ${bgItem} hover:text-white`}
+                          className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-full text-xs ${muted} ${bgItem} ${hoverText}`}
                         >
                           {recordMode === 'voice' ? <CircleDot className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
                         </button>
@@ -3954,8 +4005,9 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                               ? 'Записать видеокружочек'
                               : 'Записать голосовое'
                         }
+                        style={!recording ? { backgroundColor: accentColor } : undefined}
                         className={`btn-tactile flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white ${
-                          recording ? 'bg-red-500' : 'bg-[#0077FF]'
+                          recording ? 'bg-red-500' : ''
                         }`}
                       >
                         {recording ? (
@@ -3985,7 +4037,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                       <button
                         type="button"
                         onClick={() => setShowInputOverride(true)}
-                        className={`text-[11px] ${muted} hover:text-white`}
+                        className={`text-[11px] ${muted} ${hoverText}`}
                       >
                         Ввести текст
                       </button>
@@ -3994,7 +4046,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                       <button
                         type="button"
                         onClick={() => setBotKeyboard(null)}
-                        className={`text-[11px] ${muted} hover:text-white`}
+                        className={`text-[11px] ${muted} ${hoverText}`}
                       >
                         Скрыть
                       </button>
@@ -4068,9 +4120,9 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                   <button
                     type="button"
                     onClick={() => setCreatePollTarget({ id: selectedChannel.slug, type: 'channel' })}
-                    className={`btn-tactile inline-flex items-center gap-1.5 rounded-xl border border-white/10 px-3 py-1.5 text-xs font-medium ${muted} hover:text-white`}
+                    className={`btn-tactile inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium ${dividerBorder} ${muted} ${bgItem} ${hoverText}`}
                   >
-                    <BarChart3 className="h-3.5 w-3.5 text-[#4F9EFF]" />
+                    <BarChart3 className={`h-3.5 w-3.5 ${brandText}`} />
                     <span>Опрос</span>
                   </button>
                 )}
@@ -4082,13 +4134,15 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                       type="button"
                       onClick={() => handleToggleChannelSubscription(selectedChannel)}
                       style={!isSub ? { backgroundColor: accentColor } : undefined}
-                      className={`btn-tactile inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium ${
+                      className={`btn-tactile inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors ${
                         isSub
-                          ? 'border border-white/15 bg-white/[0.06] text-white hover:bg-white/10'
+                          ? dark
+                            ? 'border border-[#2E3C4E] bg-[#1F2C39] text-[#F5F7FA] hover:bg-[#243444]'
+                            : 'border border-[#D8DDE3] bg-white text-[#222222] hover:border-[#0088CC]'
                           : 'text-white'
                       }`}
                     >
-                      {isSub ? <Check className="h-3.5 w-3.5 text-[#34D399]" /> : <Bell className="h-3.5 w-3.5" />}
+                      {isSub ? <Check className="h-3.5 w-3.5 text-[#22A06B]" /> : <Bell className="h-3.5 w-3.5" />}
                       <span>{isOwner ? 'Ваш канал' : isSub ? 'Вы подписаны' : 'Подписаться'}</span>
                     </button>
                   );
@@ -4121,25 +4175,27 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 return (
                   <article
                     key={p.id}
-                    className={`mx-auto max-w-2xl rounded-2xl border p-4 shadow-sm ${
-                      dark ? 'border-white/[0.08] bg-[#181B20]' : 'border-[#DCE1E6] bg-white'
+                    className={`mx-auto max-w-2xl rounded-2xl border p-4 shadow-xs ${
+                      dark ? 'border-[#232E3C] bg-[#17212B]' : 'border-[#EAECEF] bg-white'
                     }`}
                   >
                     <div className="mb-2.5 flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2.5">
                         <div
                           style={{ backgroundColor: accentColor }}
-                          className="flex h-7 w-7 items-center justify-center rounded-full text-[11px] font-bold text-white"
+                          className="flex h-7 w-7 items-center justify-center rounded-full text-[11px] font-semibold text-white"
                         >
                           {selectedChannel.title[0]?.toUpperCase()}
                         </div>
-                        <span className="text-xs font-semibold text-white">{selectedChannel.title}</span>
+                        <span className={`text-xs font-semibold ${dark ? 'text-[#F5F7FA]' : 'text-[#222222]'}`}>
+                          {selectedChannel.title}
+                        </span>
                       </div>
                       <span className={`text-[11px] ${muted}`}>@{p.author}</span>
                     </div>
                     <p className="whitespace-pre-wrap [overflow-wrap:anywhere] text-sm leading-relaxed">{p.text}</p>
 
-                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] pt-2.5">
+                    <div className={`mt-3 flex flex-wrap items-center justify-between gap-2 border-t ${dividerBorder} pt-2.5`}>
                       <div className="flex flex-wrap items-center gap-1.5">
                         {['🔥', '👍', '❤️', '👏'].map((em) => (
                           <button
@@ -4152,14 +4208,18 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                                 body: JSON.stringify({ token: active.token, post_id: p.id, emoji: em }),
                               });
                             }}
-                            className="inline-flex items-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-1 text-xs hover:bg-white/10"
+                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition-colors ${
+                              dark
+                                ? 'border-[#232E3C] bg-[#202B36] hover:bg-[#2B3947]'
+                                : 'border-[#EAECEF] bg-[#F5F7FA] hover:bg-[#E8F6FE]'
+                            }`}
                           >
                             <span>{em}</span>
-                            {reactionMap[em] ? <span className="text-[11px] text-[#A3ACBC]">{reactionMap[em]}</span> : null}
+                            {reactionMap[em] ? <span className={`text-[11px] ${muted}`}>{reactionMap[em]}</span> : null}
                           </button>
                         ))}
                       </div>
-                      <div className="flex items-center gap-3 text-xs text-[#8A94A6]">
+                      <div className={`flex items-center gap-3 text-xs ${muted}`}>
                         <span className="inline-flex items-center gap-1">
                           <Eye className="h-3.5 w-3.5" />
                           <span>{p.views || '1'}</span>
@@ -4167,7 +4227,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                         <button
                           type="button"
                           onClick={() => handleOpenPostComments(p)}
-                          className="inline-flex items-center gap-1 text-[#4F9EFF] hover:underline"
+                          className={`inline-flex items-center gap-1 ${brandText} hover:underline`}
                         >
                           <MessageSquare className="h-3.5 w-3.5" />
                           <span>{p.comments_count || '0'} коммент.</span>
@@ -4204,11 +4264,15 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
           </>
         ) : !callExpanded ? (
           <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
-            <VondicLogo size={52} />
-            <h3 className="mt-4 text-base font-semibold">Выберите чат, канал или звонок</h3>
-            <p className={`mt-1 text-xs ${muted}`}>
-              Нажмите «+» в списке слева, чтобы создать новый диалог.
-            </p>
+            <div
+              className={`rounded-full border px-5 py-2 text-xs font-medium ${
+                dark
+                  ? 'border-[#232E3C] bg-[#17212B] text-[#8B9EB0]'
+                  : 'border-[#EAECEF] bg-white text-[#6B7685] shadow-xs'
+              }`}
+            >
+              Выберите чат, канал или нажмите «+» слева
+            </div>
           </div>
         ) : null}
       </main>

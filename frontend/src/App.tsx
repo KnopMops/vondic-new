@@ -12,10 +12,20 @@ const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ de
 const WebAppPage = lazy(() => import('./pages/WebAppPage').then((m) => ({ default: m.WebAppPage })));
 
 function PageFallback() {
+  const isDark =
+    localStorage.getItem('vondic_theme') === 'dark' || localStorage.getItem('vondic_theme') === 'midnight';
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[#0D1017] text-xs text-[#8A94A6]">
-      <div className="flex items-center gap-2.5 rounded-2xl border border-white/[0.08] bg-[#151923] px-5 py-3">
-        <span className="h-2.5 w-2.5 animate-ping rounded-full bg-[#0077FF]" />
+    <div
+      className={`flex min-h-screen items-center justify-center text-xs ${
+        isDark ? 'bg-[#17212B] text-[#8B9EB0]' : 'bg-[#FFFFFF] text-[#8C95A2]'
+      }`}
+    >
+      <div
+        className={`flex items-center gap-2.5 rounded-full border px-5 py-2.5 ${
+          isDark ? 'border-[#232E3C] bg-[#1F2C39]' : 'border-[#EAECEF] bg-[#F8FAFC]'
+        }`}
+      >
+        <span className="h-2 w-2 animate-ping rounded-full bg-[#0088CC]" />
         <span>Загрузка Vondic…</span>
       </div>
     </div>
