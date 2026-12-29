@@ -41,3 +41,4 @@ media/
 BOT_SDK_PLAN.md
 
 deploy/
+/nginx/
