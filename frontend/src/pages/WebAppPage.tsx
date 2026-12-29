@@ -305,6 +305,40 @@ function isMessageReadByOther(m: MessageItem, myUsername: string): boolean {
     .some((u) => u && u !== myUsername);
 }
 
+interface ChatPinItem {
+  id: string;
+  chat_id: string;
+  message_id: string;
+  pinned_by: string;
+  scope: 'all' | 'self' | string;
+  created_at?: string;
+}
+
+function parseReactions(raw: string | undefined, myUsername: string): {
+  entries: Array<{ emoji: string; count: number; mine: boolean }>;
+  counts: Record<string, number>;
+  mineMap: Record<string, boolean>;
+} {
+  const counts: Record<string, number> = {};
+  const mineMap: Record<string, boolean> = {};
+  const order: string[] = [];
+  if (!raw) return { entries: [], counts, mineMap };
+  for (const tok of raw.split(' ').filter(Boolean)) {
+    const sep = tok.indexOf('|');
+    const em = sep >= 0 ? tok.slice(0, sep) : tok;
+    const uname = sep >= 0 ? tok.slice(sep + 1) : '';
+    if (!em) continue;
+    if (!(em in counts)) order.push(em);
+    counts[em] = (counts[em] || 0) + 1;
+    if (uname && uname === myUsername) mineMap[em] = true;
+  }
+  return {
+    entries: order.map((emoji) => ({ emoji, count: counts[emoji], mine: Boolean(mineMap[emoji]) })),
+    counts,
+    mineMap,
+  };
+}
+
 export function WebAppPage({ onNavigate }: WebAppPageProps) {
   const [, setTick] = useState(0);
   const accounts = getAccounts();
@@ -431,6 +465,11 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   const [hasRemoteVideo, setHasRemoteVideo] = useState(false);
 
   const [messages, setMessages] = useState<MessageItem[]>([]);
+  const [chatPins, setChatPins] = useState<ChatPinItem[]>([]);
+  const [activePinIdx, setActivePinIdx] = useState(0);
+  const [pinChoiceMsg, setPinChoiceMsg] = useState<MessageItem | null>(null);
+  const [allPinsModalOpen, setAllPinsModalOpen] = useState(false);
+  const pinnedEntriesRef = useRef<Array<{ msg: MessageItem; scope: 'all' | 'self'; pinnedBy: string }>>([]);
   const [channelPosts, setChannelPosts] = useState<ChannelPostItem[]>([]);
   const [decryptedMap, setDecryptedMap] = useState<Record<string, string>>({});
 
@@ -984,9 +1023,30 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             );
           }
           if (parsed.event === 'message.pinned' && parsed.data) {
+            const pd = parsed.data;
             setMessages((prev) =>
-              prev.map((m) => (m.id === parsed.data.id ? { ...m, pinned: parsed.data.pinned } : m))
+              prev.map((m) => (m.id === pd.id ? { ...m, pinned: pd.pinned } : m))
             );
+            if (selectedChatRef.current && pd.chat_id === selectedChatRef.current.id) {
+              if (pd.pinned === 'true' || pd.pinned === 't') {
+                setChatPins((prev) => {
+                  const key = `pin_${pd.chat_id}_${pd.id}_all`;
+                  if (prev.some((x) => x.message_id === pd.id && x.scope === 'all')) return prev;
+                  return [
+                    ...prev,
+                    {
+                      id: key,
+                      chat_id: pd.chat_id,
+                      message_id: pd.id,
+                      pinned_by: pd.pinned_by || '',
+                      scope: pd.scope || 'all',
+                    },
+                  ];
+                });
+              } else {
+                setChatPins((prev) => prev.filter((x) => !(x.message_id === pd.id && x.scope === 'all')));
+              }
+            }
           }
           if (parsed.event === 'message.read' && parsed.data) {
             const { chat_id: rChatId, reader } = parsed.data;
@@ -1134,7 +1194,21 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     setChatSearchOpen(false);
     setChatSearchQ('');
     setHasMoreMessages(false);
+    setChatPins([]);
+    setActivePinIdx(0);
+    setAllPinsModalOpen(false);
     setInputText(drafts[selectedChat.id] || '');
+
+    fetch(`${API_BASE}/api/chats/pins`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: active.token, chat_id: selectedChat.id }),
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        if (Array.isArray(d)) setChatPins(d);
+      })
+      .catch(() => {});
 
     setUnreadCounts((prev) => {
       if (!prev[selectedChat.id]) return prev;
@@ -2088,17 +2162,89 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     setBotModalValues({});
   }
 
-  async function handlePinMessage(msg: MessageItem) {
-    if (!active) return;
-    const nextPin = !(msg.pinned === 't' || msg.pinned === 'true');
-    await fetch(`${API_BASE}/api/chats/messages/pin`, {
+  async function handlePinMessage(msg: MessageItem, scope?: 'all' | 'self') {
+    if (!active || !selectedChat) return;
+    const curPin = chatPins.find((p) => p.message_id === msg.id);
+    const isLegacyPinned = msg.pinned === 't' || msg.pinned === 'true';
+    const isCurrentlyPinned = Boolean(curPin || isLegacyPinned);
+
+    // If unpinned and no explicit scope chosen yet, ask scope (except Saved Messages which is always 'self')
+    if (!isCurrentlyPinned && !scope) {
+      if (selectedChat.id.startsWith('saved_')) {
+        return handlePinMessage(msg, 'self');
+      }
+      setPinChoiceMsg(msg);
+      return;
+    }
+
+    const nextPin = !isCurrentlyPinned;
+    const effScope: 'all' | 'self' = nextPin
+      ? (scope || 'all')
+      : (curPin?.scope === 'self' && !isLegacyPinned ? 'self' : 'all');
+
+    const res = await fetch(`${API_BASE}/api/chats/messages/pin`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token: active.token, message_id: msg.id, pinned: nextPin ? 'true' : 'false' }),
+      body: JSON.stringify({
+        token: active.token,
+        message_id: msg.id,
+        pinned: nextPin ? 'true' : 'false',
+        scope: effScope,
+      }),
     });
-    setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, pinned: nextPin ? 'true' : 'false' } : m)));
-    toast.success(nextPin ? 'Сообщение закреплено' : 'Сообщение откреплено');
+    const d = await res.json();
+    if (d.error) {
+      toast.error(d.message || 'Не удалось изменить закрепление');
+      return;
+    }
+
+    if (nextPin) {
+      const pid = effScope === 'self' ? `pin_${selectedChat.id}_${msg.id}_${active.username}` : `pin_${selectedChat.id}_${msg.id}_all`;
+      setChatPins((prev) => [
+        ...prev.filter((x) => !(x.message_id === msg.id && x.scope === effScope)),
+        { id: pid, chat_id: selectedChat.id, message_id: msg.id, pinned_by: active.username, scope: effScope },
+      ]);
+      if (effScope === 'all') {
+        setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, pinned: 'true' } : m)));
+      }
+      toast.success(effScope === 'self' ? 'Закреплено только у вас' : 'Закреплено для всех');
+    } else {
+      setChatPins((prev) => prev.filter((x) => x.message_id !== msg.id));
+      if (effScope === 'all') {
+        setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, pinned: 'false' } : m)));
+      }
+      toast.success('Сообщение откреплено');
+    }
   }
+
+  function syncActivePinFromScroll() {
+    const listEl = msgListRef.current;
+    const entries = pinnedEntriesRef.current;
+    if (!listEl || entries.length <= 1) {
+      setActivePinIdx(Math.max(0, entries.length - 1));
+      return;
+    }
+    const containerBottom = listEl.getBoundingClientRect().bottom;
+    let chosen = 0;
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const el = document.getElementById(`msg-${entries[i].msg.id}`);
+      if (!el) {
+        chosen = i;
+        break;
+      }
+      const rect = el.getBoundingClientRect();
+      if (rect.top <= containerBottom - 16) {
+        chosen = i;
+        break;
+      }
+    }
+    setActivePinIdx(chosen);
+  }
+
+  useEffect(() => {
+    const id = window.requestAnimationFrame(() => syncActivePinFromScroll());
+    return () => window.cancelAnimationFrame(id);
+  }, [chatPins.length, messages.length, selectedChat?.id]);
 
   async function handleForwardToChat(targetChatId: string) {
     if (!forwardMsg) return;
@@ -3497,35 +3643,118 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               );
             })()}
 
-            {/* Pinned Message Banner */}
+            {/* Telegram-style Multi-Pin Scroll-Aware Banner */}
             {(() => {
-              const pinnedMsgs = messages.filter((m) => m.pinned === 't' || m.pinned === 'true');
-              const latestPin = pinnedMsgs[pinnedMsgs.length - 1];
-              if (!latestPin) return null;
+              const pinMap = new Map<string, { scope: 'all' | 'self'; pinnedBy: string }>();
+              for (const p of chatPins) {
+                if (p.scope === 'all' || p.pinned_by === active.username) {
+                  const existing = pinMap.get(p.message_id);
+                  if (!existing || p.scope === 'all') {
+                    pinMap.set(p.message_id, {
+                      scope: p.scope === 'self' ? 'self' : 'all',
+                      pinnedBy: p.pinned_by,
+                    });
+                  }
+                }
+              }
+              const entries: Array<{ msg: MessageItem; scope: 'all' | 'self'; pinnedBy: string }> = [];
+              for (const m of messages) {
+                const rec = pinMap.get(m.id);
+                if (rec) {
+                  entries.push({ msg: m, scope: rec.scope, pinnedBy: rec.pinnedBy });
+                } else if (m.pinned === 't' || m.pinned === 'true') {
+                  entries.push({ msg: m, scope: 'all', pinnedBy: '' });
+                }
+              }
+              pinnedEntriesRef.current = entries;
+              if (entries.length === 0) return null;
+
+              const safePinIdx = Math.min(Math.max(0, activePinIdx), entries.length - 1);
+              const currentPin = entries[safePinIdx];
+              const maxSegs = Math.min(entries.length, 4);
+              const segOffset = Math.max(0, safePinIdx - maxSegs + 1);
+
               return (
                 <div className={`flex shrink-0 items-center justify-between gap-3 border-b px-4 py-2 ${bgSurface}`}>
                   <button
                     type="button"
-                    onClick={() => jumpToMessage(latestPin.id)}
+                    onClick={() => {
+                      const targetEl = document.getElementById(`msg-${currentPin.msg.id}`);
+                      const listEl = msgListRef.current;
+                      if (entries.length > 1 && targetEl && listEl) {
+                        const tRect = targetEl.getBoundingClientRect();
+                        const lRect = listEl.getBoundingClientRect();
+                        const isVisible = tRect.top >= lRect.top && tRect.bottom <= lRect.bottom;
+                        if (isVisible) {
+                          const prevIdx = (safePinIdx - 1 + entries.length) % entries.length;
+                          setActivePinIdx(prevIdx);
+                          jumpToMessage(entries[prevIdx].msg.id);
+                          return;
+                        }
+                      }
+                      jumpToMessage(currentPin.msg.id);
+                    }}
                     className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
                   >
-                    <span className="h-7 w-0.5 shrink-0 rounded-full bg-[#4F9EFF]" />
-                    <Pin className="h-3.5 w-3.5 shrink-0 text-[#4F9EFF]" />
-                    <div className="min-w-0">
-                      <div className="text-[11px] font-semibold text-[#4F9EFF]">
-                        Закреплённое сообщение{pinnedMsgs.length > 1 ? ` (${pinnedMsgs.length})` : ''}
+                    {/* Telegram vertical multi-pin bar indicator */}
+                    <div className="flex h-8 w-1 shrink-0 flex-col justify-between gap-0.5">
+                      {Array.from({ length: maxSegs }).map((_, i) => {
+                        const idx = segOffset + i;
+                        const activeBar = idx === safePinIdx;
+                        return (
+                          <span
+                            key={idx}
+                            style={activeBar ? { backgroundColor: accentColor } : undefined}
+                            className={`w-0.5 flex-1 rounded-full transition-colors ${
+                              activeBar ? '' : dark ? 'bg-white/20' : 'bg-[#D8DDE3]'
+                            }`}
+                          />
+                        );
+                      })}
+                    </div>
+                    <Pin className={`h-3.5 w-3.5 shrink-0 ${brandText}`} />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className={`text-[11px] font-semibold ${brandText}`}>
+                          Закреплённое сообщение{entries.length > 1 ? ` #${safePinIdx + 1}` : ''}
+                        </span>
+                        <span
+                          className={`rounded-full px-1.5 py-0.2 text-[9px] font-medium ${
+                            currentPin.scope === 'self'
+                              ? dark
+                                ? 'bg-amber-500/15 text-amber-300'
+                                : 'bg-amber-50 text-amber-700'
+                              : dark
+                                ? 'bg-[#2AABEE]/15 text-[#2AABEE]'
+                                : 'bg-[#E8F6FE] text-[#0088CC]'
+                          }`}
+                        >
+                          {currentPin.scope === 'self' ? 'только у вас' : 'у всех'}
+                        </span>
                       </div>
-                      <div className={`truncate text-xs ${muted}`}>{getMessagePreviewText(latestPin.text)}</div>
+                      <div className={`truncate text-xs ${muted}`}>{getMessagePreviewText(currentPin.msg.text)}</div>
                     </div>
                   </button>
-                  <button
-                    type="button"
-                    title="Открепить"
-                    onClick={() => handlePinMessage(latestPin)}
-                    className={`rounded-lg p-1 ${muted} ${hoverText}`}
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
+                  <div className="flex shrink-0 items-center gap-1">
+                    {entries.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setAllPinsModalOpen(true)}
+                        title="Все закреплённые сообщения"
+                        className={`rounded-full px-2 py-1 text-[11px] font-medium ${brandText} ${bgItem}`}
+                      >
+                        {entries.length} закрепл.
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      title="Открепить это сообщение"
+                      onClick={() => handlePinMessage(currentPin.msg)}
+                      className={`rounded-lg p-1 ${muted} ${hoverText}`}
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 </div>
               );
             })()}
@@ -3536,6 +3765,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 if (e.currentTarget.scrollTop < 60 && hasMoreMessages && !loadingOlder) {
                   loadOlderMessages();
                 }
+                syncActivePinFromScroll();
               }}
               style={{ background: getWallpaperCss(selectedChat.wallpaper) }}
               className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6 space-y-2.5 transition-all"
@@ -3578,8 +3808,10 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 const mine = m.author === active.username;
                 const activeBubbleAccent = selectedChat.accent_color || accentColor;
                 const isSticker = isStickerMessage(m.text);
-                const isPinned = m.pinned === 't' || m.pinned === 'true';
+                const msgPinRec = chatPins.find((p) => p.message_id === m.id && (p.scope === 'all' || p.pinned_by === active.username));
+                const isPinned = Boolean(msgPinRec || m.pinned === 't' || m.pinned === 'true');
                 const isRead = mine && (selectedChat.id.startsWith('saved_') || isMessageReadByOther(m, active.username));
+                const parsedRx = parseReactions(m.reactions, active.username);
                 return (
                   <div
                     id={`msg-${m.id}`}
@@ -3733,17 +3965,36 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                             </>
                           );
                         })()}
-                        {m.reactions && (
+                        {parsedRx.entries.length > 0 && (
                           <div className="mt-1.5 flex flex-wrap gap-1">
-                            {m.reactions.split(' ').filter(Boolean).map((em, idx) => (
-                              <span key={idx} className="rounded-full bg-black/20 px-1.5 py-0.5 text-xs">
-                                {em}
-                              </span>
+                            {parsedRx.entries.map((rx) => (
+                              <button
+                                key={rx.emoji}
+                                type="button"
+                                onClick={() => handleReactMessage(m.id, rx.emoji)}
+                                title={rx.mine ? 'Нажмите, чтобы убрать реакцию' : 'Поставить реакцию'}
+                                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs transition-colors ${
+                                  rx.mine
+                                    ? mine
+                                      ? 'bg-white/25 text-white ring-1 ring-white/50'
+                                      : dark
+                                        ? 'bg-[#2AABEE]/25 text-[#2AABEE] ring-1 ring-[#2AABEE]/40'
+                                        : 'bg-[#E8F6FE] text-[#0088CC] ring-1 ring-[#0088CC]/35'
+                                    : mine
+                                      ? 'bg-black/20 text-white/90 hover:bg-black/30'
+                                      : dark
+                                        ? 'bg-white/[0.08] text-[#DCE3EB] hover:bg-white/[0.14]'
+                                        : 'bg-[#F2F4F7] text-[#222222] hover:bg-[#E8F6FE]'
+                                }`}
+                              >
+                                <span>{rx.emoji}</span>
+                                {rx.count > 1 && <span className="text-[10px] font-semibold">{rx.count}</span>}
+                              </button>
                             ))}
                           </div>
                         )}
                         <div className={`mt-1 flex items-center justify-end gap-1 text-[10px] ${mine && !isSticker ? 'text-white/75' : muted}`}>
-                          {isPinned && <Pin className="h-2.5 w-2.5 text-[#4F9EFF]" />}
+                          {isPinned && <Pin className={`h-2.5 w-2.5 ${mine && !isSticker ? 'text-white/90' : brandText}`} />}
                           <span>{fmtTime(m.ts)}</span>
                           {mine && (
                             isRead ? (
@@ -3766,7 +4017,13 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                             key={em}
                             type="button"
                             onClick={() => handleReactMessage(m.id, em)}
-                            className="rounded-lg px-1 py-0.5 text-xs hover:bg-white/10"
+                            className={`rounded-lg px-1 py-0.5 text-xs transition-colors ${
+                              parsedRx.mineMap[em]
+                                ? dark
+                                  ? 'bg-[#2AABEE]/25'
+                                  : 'bg-[#E8F6FE]'
+                                : bgItem
+                            }`}
                           >
                             {em}
                           </button>
@@ -3778,7 +4035,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                             setEditingMsg(null);
                             setReplyTo(m);
                           }}
-                          className={`rounded-lg p-1 ${muted} hover:text-white`}
+                          className={`rounded-lg p-1 ${muted} ${hoverText}`}
                         >
                           <Reply className="h-3.5 w-3.5" />
                         </button>
@@ -3786,7 +4043,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                           type="button"
                           title="Переслать"
                           onClick={() => setForwardMsg(m)}
-                          className={`rounded-lg p-1 ${muted} hover:text-white`}
+                          className={`rounded-lg p-1 ${muted} ${hoverText}`}
                         >
                           <Forward className="h-3.5 w-3.5" />
                         </button>
@@ -4165,13 +4422,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 ))}
 
               {channelPosts.map((p) => {
-                const reactionMap: Record<string, number> = {};
-                (p.reactions || '')
-                  .split(' ')
-                  .filter(Boolean)
-                  .forEach((em) => {
-                    reactionMap[em] = (reactionMap[em] || 0) + 1;
-                  });
+                const postRx = parseReactions(p.reactions, active.username);
                 return (
                   <article
                     key={p.id}
@@ -4197,27 +4448,35 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
 
                     <div className={`mt-3 flex flex-wrap items-center justify-between gap-2 border-t ${dividerBorder} pt-2.5`}>
                       <div className="flex flex-wrap items-center gap-1.5">
-                        {['🔥', '👍', '❤️', '👏'].map((em) => (
-                          <button
-                            key={em}
-                            type="button"
-                            onClick={async () => {
-                              await fetch(`${API_BASE}/api/channels/posts/react`, {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({ token: active.token, post_id: p.id, emoji: em }),
-                              });
-                            }}
-                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition-colors ${
-                              dark
-                                ? 'border-[#232E3C] bg-[#202B36] hover:bg-[#2B3947]'
-                                : 'border-[#EAECEF] bg-[#F5F7FA] hover:bg-[#E8F6FE]'
-                            }`}
-                          >
-                            <span>{em}</span>
-                            {reactionMap[em] ? <span className={`text-[11px] ${muted}`}>{reactionMap[em]}</span> : null}
-                          </button>
-                        ))}
+                        {['🔥', '👍', '❤️', '👏'].map((em) => {
+                          const cnt = postRx.counts[em] || 0;
+                          const isMine = Boolean(postRx.mineMap[em]);
+                          return (
+                            <button
+                              key={em}
+                              type="button"
+                              onClick={async () => {
+                                await fetch(`${API_BASE}/api/channels/posts/react`, {
+                                  method: 'POST',
+                                  headers: { 'Content-Type': 'application/json' },
+                                  body: JSON.stringify({ token: active.token, post_id: p.id, emoji: em }),
+                                });
+                              }}
+                              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition-colors ${
+                                isMine
+                                  ? dark
+                                    ? 'border-[#2AABEE]/50 bg-[#2AABEE]/20 text-[#2AABEE]'
+                                    : 'border-[#0088CC]/40 bg-[#E8F6FE] text-[#0088CC]'
+                                  : dark
+                                    ? 'border-[#232E3C] bg-[#202B36] hover:bg-[#2B3947]'
+                                    : 'border-[#EAECEF] bg-[#F5F7FA] hover:bg-[#E8F6FE]'
+                              }`}
+                            >
+                              <span>{em}</span>
+                              {cnt > 0 ? <span className={`text-[11px] font-medium ${isMine ? '' : muted}`}>{cnt}</span> : null}
+                            </button>
+                          );
+                        })}
                       </div>
                       <div className={`flex items-center gap-3 text-xs ${muted}`}>
                         <span className="inline-flex items-center gap-1">
@@ -4526,6 +4785,138 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             setSelectedChat(newGrp);
           }}
         />
+      )}
+
+      {/* Pin Scope Choice Modal ("У всех" vs "Только у себя") */}
+      {pinChoiceMsg && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          onClick={() => setPinChoiceMsg(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-sm rounded-2xl border p-5 shadow-2xl ${bgSurface}`}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-semibold">Закрепить сообщение?</h3>
+              <button type="button" onClick={() => setPinChoiceMsg(null)} className={`${muted} ${hoverText}`}>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className={`mt-2 line-clamp-2 rounded-xl px-3 py-2 text-xs ${dark ? 'bg-[#202B36] text-[#DCE3EB]' : 'bg-[#F4F6F9] text-[#555555]'}`}>
+              {getMessagePreviewText(pinChoiceMsg.text)}
+            </p>
+            <div className="mt-4 flex flex-col gap-2">
+              <button
+                type="button"
+                style={{ backgroundColor: accentColor }}
+                onClick={() => {
+                  const target = pinChoiceMsg;
+                  setPinChoiceMsg(null);
+                  handlePinMessage(target, 'all');
+                }}
+                className="btn-tactile w-full rounded-full py-2.5 text-xs font-semibold text-white"
+              >
+                Закрепить для всех
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = pinChoiceMsg;
+                  setPinChoiceMsg(null);
+                  handlePinMessage(target, 'self');
+                }}
+                className={`btn-tactile w-full rounded-full border py-2.5 text-xs font-semibold transition-colors ${
+                  dark
+                    ? 'border-[#2E3C4E] bg-[#1F2C39] text-[#F5F7FA] hover:border-[#2AABEE]'
+                    : 'border-[#D8DDE3] bg-white text-[#222222] hover:border-[#0088CC] hover:text-[#0088CC]'
+                }`}
+              >
+                Закрепить только у себя
+              </button>
+              <button
+                type="button"
+                onClick={() => setPinChoiceMsg(null)}
+                className={`mt-0.5 py-1.5 text-xs ${muted} ${hoverText}`}
+              >
+                Отмена
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* All Pinned Messages List Modal */}
+      {allPinsModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          onClick={() => setAllPinsModalOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`flex max-h-[75vh] w-full max-w-md flex-col rounded-2xl border p-5 shadow-2xl ${bgSurface}`}
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="text-base font-semibold">
+                Закреплённые сообщения ({pinnedEntriesRef.current.length})
+              </h3>
+              <button type="button" onClick={() => setAllPinsModalOpen(false)} className={`${muted} ${hoverText}`}>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
+              {pinnedEntriesRef.current
+                .slice()
+                .reverse()
+                .map((entry, revIdx) => {
+                  const origIdx = pinnedEntriesRef.current.length - 1 - revIdx;
+                  return (
+                    <div
+                      key={entry.msg.id}
+                      className={`flex items-start justify-between gap-2 rounded-xl border p-3 ${dividerBorder} ${bgItem}`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActivePinIdx(origIdx);
+                          setAllPinsModalOpen(false);
+                          jumpToMessage(entry.msg.id);
+                        }}
+                        className="min-w-0 flex-1 text-left"
+                      >
+                        <div className="flex items-center gap-1.5 text-[11px]">
+                          <span className={`font-semibold ${brandText}`}>@{entry.msg.author}</span>
+                          <span className={muted}>{fmtTime(entry.msg.ts)}</span>
+                          <span
+                            className={`rounded-full px-1.5 py-0.2 text-[9px] font-medium ${
+                              entry.scope === 'self'
+                                ? dark
+                                  ? 'bg-amber-500/15 text-amber-300'
+                                  : 'bg-amber-50 text-amber-700'
+                                : dark
+                                  ? 'bg-[#2AABEE]/15 text-[#2AABEE]'
+                                  : 'bg-[#E8F6FE] text-[#0088CC]'
+                            }`}
+                          >
+                            {entry.scope === 'self' ? 'только у вас' : 'у всех'}
+                          </span>
+                        </div>
+                        <div className="mt-1 line-clamp-2 text-xs">{getMessagePreviewText(entry.msg.text)}</div>
+                      </button>
+                      <button
+                        type="button"
+                        title="Открепить"
+                        onClick={() => handlePinMessage(entry.msg)}
+                        className={`shrink-0 rounded-lg p-1 ${muted} hover:text-red-500`}
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+            </div>
+          </div>
+        </div>
       )}
 
       {createModal && (

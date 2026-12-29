@@ -1,0 +1,67 @@
+VONDIC PROPRIETARY SOURCE-VIEW ONLY LICENSE
+Copyright (c) 2026 Vondic (KnopMops). All Rights Reserved.
+
+================================================================================
+РУССКАЯ ВЕРСИЯ (ОФИЦИАЛЬНЫЕ УСЛОВИЯ ИСПОЛЬЗОВАНИЯ)
+================================================================================
+
+1. Разрешённое использование (только просмотр исходного кода)
+   Правообладатель предоставляет вам ограниченное, неисключительное, отзывное
+   право исключительно на ПРОСМОТР и ознакомление с исходным кодом данного
+   репозитория (Vondic и компилятора VPHP) в личных некоммерческих учебных
+   целях.
+
+2. Строгие запреты
+   Без предварительного явного письменного разрешения правообладателя СТРОГО
+   ЗАПРЕЩАЕТСЯ:
+   - Продавать, перепродавать, сдавать в аренду, сублицензировать или любым
+     иным способом монетизировать данный сервис, его исходный код, бинарные
+     сборки или производные работы.
+   - Выкладывать, публиковать, размещать (хостить) или предоставлять данный
+     сервис (в исходном или изменённом виде) в публичный / общий доступ
+     (включая публичные серверы, SaaS-платформы, веб-сайты, приложения,
+     зеркала и публичные форки, распространяемые третьим лицам).
+   - Распространять, копировать или передавать исходный код либо собранные
+     исполняемые файлы третьим лицам.
+   - Удалять или изменять уведомления об авторских правах и данный файл
+     лицензии.
+
+3. Права интеллектуальной собственности
+   Все исключительные права на исходный код, дизайн, архитектуру, бренд
+   Vondic и компилятор VPHP полностью сохраняются за правообладателем.
+   Публикация репозитория для ознакомления не означает передачу каких-либо
+   прав на использование, публикацию или коммерциализацию.
+
+4. Отказ от гарантий
+   Программное обеспечение предоставляется «КАК ЕСТЬ» (AS IS), без каких-либо
+   явных или подразумеваемых гарантий.
+
+================================================================================
+ENGLISH VERSION (SOURCE-VIEW ONLY — ALL RIGHTS RESERVED)
+================================================================================
+
+1. Permitted Use (View-Only)
+   You are granted a limited, non-exclusive, revocable right SOLELY to view
+   and read the source code of this repository for personal, non-commercial
+   educational inspection.
+
+2. Strictly Prohibited Actions
+   Without prior explicit written consent from the copyright holder, you may
+   NOT:
+   - Sell, resell, rent, lease, sublicense, or commercially exploit this
+     software, its source code, compiled binaries, or any derivative works.
+   - Publish, host, deploy, operate, or otherwise make this service (or any
+     modified version of it) publicly accessible to third parties (including
+     public servers, SaaS deployments, websites, apps, or public mirrors).
+   - Redistribute or transfer the source code or compiled executables in
+     whole or in part.
+   - Remove or alter copyright notices or this license text.
+
+3. Ownership
+   All rights, title, and interest in and to Vondic and VPHP remain
+   exclusively with the copyright holder. All rights not expressly granted
+   herein are strictly reserved.
+
+4. Disclaimer
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED.

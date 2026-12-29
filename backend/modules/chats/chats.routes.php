@@ -30,6 +30,9 @@ function chats_routes(Request $req): string {
     if (route_is($req, "POST", "/api/chats/messages/pin")) {
         return chats_controller_pin_message($req);
     }
+    if (route_is($req, "POST", "/api/chats/pins")) {
+        return chats_controller_list_pins($req);
+    }
     if (route_is($req, "POST", "/api/chats/read")) {
         return chats_controller_mark_read($req);
     }

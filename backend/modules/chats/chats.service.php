@@ -753,7 +753,7 @@ function chats_service_export(string $token, string $chatId): string {
     return vproto_decrypt_json($q->selectJson(), vproto_key());
 }
 
-function chats_service_pin_message(string $token, string $msgId, string $pinnedVal): string {
+function chats_service_pin_message(string $token, string $msgId, string $pinnedVal, string $scopeRaw = "all"): string {
     $me = auth_get_user($token);
     if ($me === "") {
         return json_error("unauthorized", "Требуется авторизация");
@@ -768,22 +768,146 @@ function chats_service_pin_message(string $token, string $msgId, string $pinnedV
     if ($row["id"] === "") {
         return json_error("not_found", "Сообщение не найдено");
     }
-    if (!chats_user_can_access($me, $row["chat_id"])) {
+    $chatId = $row["chat_id"];
+    if (!chats_user_can_access($me, $chatId)) {
         return json_error("forbidden", "Нет доступа к чату");
     }
-    $isPin = ($pinnedVal === "false" || $pinnedVal === "0") ? "false" : "true";
-    $u = orm_table("messages");
-    $u->where("id", $msgId);
-    $u->update(["pinned" => $isPin]);
-    cache_del("chat_msgs:" . $row["chat_id"]);
 
-    $out = json_ok([
+    $isPin = ($pinnedVal === "false" || $pinnedVal === "0") ? "false" : "true";
+    $scope = ($scopeRaw === "self") ? "self" : "all";
+    $selfPid = "pin_" . $chatId . "_" . $msgId . "_" . $me;
+    $allPid = "pin_" . $chatId . "_" . $msgId . "_all";
+
+    if ($isPin === "true") {
+        $targetPid = ($scope === "self") ? $selfPid : $allPid;
+        $pq = orm_table("pinned_messages");
+        $pq->where("id", $targetPid);
+        $pq->limit(1);
+        $existingPin = pg_first_row($pq->selectJson());
+        if ($existingPin["id"] === "") {
+            $ins = orm_table("pinned_messages");
+            $ins->insert([
+                "id" => $targetPid,
+                "chat_id" => $chatId,
+                "message_id" => $msgId,
+                "pinned_by" => $me,
+                "scope" => $scope,
+                "created_at" => now_ms()
+            ]);
+        }
+        if ($scope === "all") {
+            $u = orm_table("messages");
+            $u->where("id", $msgId);
+            $u->update(["pinned" => "true"]);
+            cache_del("chat_msgs:" . $chatId);
+            $out = json_ok([
+                "id" => $msgId,
+                "chat_id" => $chatId,
+                "pinned" => "true",
+                "scope" => "all",
+                "pinned_by" => $me
+            ]);
+            ws_broadcast("{\"event\":\"message.pinned\",\"data\":" . $out . "}");
+            return $out;
+        }
+        return json_ok([
+            "id" => $msgId,
+            "chat_id" => $chatId,
+            "pinned" => "true",
+            "scope" => "self",
+            "pinned_by" => $me
+        ]);
+    }
+
+    // Unpinning
+    $aq = orm_table("pinned_messages");
+    $aq->where("id", $allPid);
+    $aq->limit(1);
+    $hasAll = pg_first_row($aq->selectJson())["id"] !== "";
+    $hasLegacy = ($row["pinned"] === "t" || $row["pinned"] === "true");
+
+    if ($scopeRaw === "self") {
+        $ds = orm_table("pinned_messages");
+        $ds->where("id", $selfPid);
+        $ds->delete();
+        return json_ok([
+            "id" => $msgId,
+            "chat_id" => $chatId,
+            "pinned" => "false",
+            "scope" => "self",
+            "pinned_by" => $me
+        ]);
+    }
+
+    $ds = orm_table("pinned_messages");
+    $ds->where("id", $selfPid);
+    $ds->delete();
+
+    if ($hasAll || $hasLegacy) {
+        $da = orm_table("pinned_messages");
+        $da->where("id", $allPid);
+        $da->delete();
+        $u = orm_table("messages");
+        $u->where("id", $msgId);
+        $u->update(["pinned" => "false"]);
+        cache_del("chat_msgs:" . $chatId);
+        $out = json_ok([
+            "id" => $msgId,
+            "chat_id" => $chatId,
+            "pinned" => "false",
+            "scope" => "all",
+            "pinned_by" => $me
+        ]);
+        ws_broadcast("{\"event\":\"message.pinned\",\"data\":" . $out . "}");
+        return $out;
+    }
+
+    return json_ok([
         "id" => $msgId,
-        "chat_id" => $row["chat_id"],
-        "pinned" => $isPin
+        "chat_id" => $chatId,
+        "pinned" => "false",
+        "scope" => "self",
+        "pinned_by" => $me
     ]);
-    ws_broadcast("{\"event\":\"message.pinned\",\"data\":" . $out . "}");
-    return $out;
+}
+
+function chats_service_list_pins(string $token, string $chatId): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    if ($chatId === "" || !chats_user_can_access($me, $chatId)) {
+        return json_error("forbidden", "Нет доступа к чату");
+    }
+    $q = orm_table("pinned_messages");
+    $q->where("chat_id", $chatId);
+    $q->orderBy("created_at", "ASC");
+    $q->limit(100);
+    $rowsJson = $q->selectJson();
+
+    $items = "";
+    $pos = 0;
+    while (true) {
+        $objStart = strpos($rowsJson, "{", $pos);
+        if ($objStart < 0) {
+            break;
+        }
+        $objEnd = strpos($rowsJson, "}", $objStart);
+        if ($objEnd < 0) {
+            break;
+        }
+        $chunk = substr($rowsJson, $objStart, $objEnd - $objStart + 1);
+        $sc = json_get_path($chunk, "scope");
+        $by = json_get_path($chunk, "pinned_by");
+        if ($sc === "all" || $by === $me) {
+            if ($items !== "") {
+                $items = $items . ",";
+            }
+            $items = $items . $chunk;
+        }
+        $pos = $objEnd + 1;
+    }
+    return "[" . $items . "]";
 }
 
 function chats_service_mark_read(string $token, string $chatId): string {
@@ -990,12 +1114,45 @@ function chats_service_delete_message(string $token, string $msgId): string {
     return $out;
 }
 
+function chats_build_reactions_summary(string $targetType, string $targetId): string {
+    $q = orm_table("user_reactions");
+    $q->select("username, emoji");
+    $q->where("target_type", $targetType);
+    $q->where("target_id", $targetId);
+    $q->orderBy("created_at", "ASC");
+    $q->limit(200);
+    $rowsJson = $q->selectJson();
+
+    $summary = "";
+    $pos = 0;
+    while (true) {
+        $objStart = strpos($rowsJson, "{", $pos);
+        if ($objStart < 0) {
+            break;
+        }
+        $objEnd = strpos($rowsJson, "}", $objStart);
+        if ($objEnd < 0) {
+            break;
+        }
+        $chunk = substr($rowsJson, $objStart, $objEnd - $objStart + 1);
+        $em = json_get_path($chunk, "emoji");
+        $un = json_get_path($chunk, "username");
+        if ($em !== "" && $un !== "") {
+            $tokenPair = $em . "|" . $un;
+            $summary = ($summary === "") ? $tokenPair : ($summary . " " . $tokenPair);
+        }
+        $pos = $objEnd + 1;
+    }
+    return $summary;
+}
+
 function chats_service_react_message(string $token, string $msgId, string $emoji): string {
     $me = auth_get_user($token);
     if ($me === "") {
         return json_error("unauthorized", "Требуется авторизация");
     }
-    if ($msgId === "" || $emoji === "") {
+    $cleanEmoji = trim($emoji);
+    if ($msgId === "" || $cleanEmoji === "") {
         return json_error("validation_error", "Укажите message_id и emoji");
     }
     $q = orm_table("messages");
@@ -1005,13 +1162,34 @@ function chats_service_react_message(string $token, string $msgId, string $emoji
     if ($row["id"] === "") {
         return json_error("not_found", "Сообщение не найдено");
     }
-    $cur = $row["reactions"];
-    $next = $cur;
-    if ($next === "") {
-        $next = $emoji;
-    } else {
-        $next = $next . " " . $emoji;
+    if (!chats_user_can_access($me, $row["chat_id"])) {
+        return json_error("forbidden", "Нет доступа к чату");
     }
+
+    $rid = "rx_" . sha256_hex("msg|" . $msgId . "|" . $me . "|" . $cleanEmoji);
+    $rq = orm_table("user_reactions");
+    $rq->where("id", $rid);
+    $rq->limit(1);
+    $existing = pg_first_row($rq->selectJson());
+    $action = "added";
+    if ($existing["id"] !== "") {
+        $del = orm_table("user_reactions");
+        $del->where("id", $rid);
+        $del->delete();
+        $action = "removed";
+    } else {
+        $ins = orm_table("user_reactions");
+        $ins->insert([
+            "id" => $rid,
+            "target_type" => "msg",
+            "target_id" => $msgId,
+            "username" => $me,
+            "emoji" => $cleanEmoji,
+            "created_at" => now_ms()
+        ]);
+    }
+
+    $next = chats_build_reactions_summary("msg", $msgId);
     $u = orm_table("messages");
     $u->where("id", $msgId);
     $u->update(["reactions" => $next]);
@@ -1019,7 +1197,13 @@ function chats_service_react_message(string $token, string $msgId, string $emoji
     if ($row["chat_id"] !== "") {
         cache_del("chat_msgs:" . $row["chat_id"]);
     }
-    $out = json_ok(["id" => $msgId, "reactions" => $next]);
+    $out = json_ok([
+        "id" => $msgId,
+        "reactions" => $next,
+        "action" => $action,
+        "emoji" => $cleanEmoji,
+        "username" => $me
+    ]);
     ws_broadcast("{\"event\":\"message.reacted\",\"data\":" . $out . "}");
     return $out;
 }

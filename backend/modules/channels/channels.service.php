@@ -241,12 +241,45 @@ function channels_service_update(string $token, string $slug, string $title, str
     ]);
 }
 
+function channels_build_reactions_summary(string $postId): string {
+    $q = orm_table("user_reactions");
+    $q->select("username, emoji");
+    $q->where("target_type", "post");
+    $q->where("target_id", $postId);
+    $q->orderBy("created_at", "ASC");
+    $q->limit(200);
+    $rowsJson = $q->selectJson();
+
+    $summary = "";
+    $pos = 0;
+    while (true) {
+        $objStart = strpos($rowsJson, "{", $pos);
+        if ($objStart < 0) {
+            break;
+        }
+        $objEnd = strpos($rowsJson, "}", $objStart);
+        if ($objEnd < 0) {
+            break;
+        }
+        $chunk = substr($rowsJson, $objStart, $objEnd - $objStart + 1);
+        $em = json_get_path($chunk, "emoji");
+        $un = json_get_path($chunk, "username");
+        if ($em !== "" && $un !== "") {
+            $tokenPair = $em . "|" . $un;
+            $summary = ($summary === "") ? $tokenPair : ($summary . " " . $tokenPair);
+        }
+        $pos = $objEnd + 1;
+    }
+    return $summary;
+}
+
 function channels_service_react_post(string $token, string $postId, string $emoji): string {
     $me = auth_get_user($token);
     if ($me === "") {
         return json_error("unauthorized", "Требуется авторизация");
     }
-    if ($postId === "" || $emoji === "") {
+    $cleanEmoji = trim($emoji);
+    if ($postId === "" || $cleanEmoji === "") {
         return json_error("validation_error", "Укажите post_id и emoji");
     }
     $q = orm_table("channel_posts");
@@ -256,13 +289,43 @@ function channels_service_react_post(string $token, string $postId, string $emoj
     if ($row["id"] === "") {
         return json_error("not_found", "Пост не найден");
     }
-    $cur = $row["reactions"];
-    $next = ($cur === "") ? $emoji : ($cur . " " . $emoji);
+
+    $rid = "rx_" . sha256_hex("post|" . $postId . "|" . $me . "|" . $cleanEmoji);
+    $rq = orm_table("user_reactions");
+    $rq->where("id", $rid);
+    $rq->limit(1);
+    $existing = pg_first_row($rq->selectJson());
+    $action = "added";
+    if ($existing["id"] !== "") {
+        $del = orm_table("user_reactions");
+        $del->where("id", $rid);
+        $del->delete();
+        $action = "removed";
+    } else {
+        $ins = orm_table("user_reactions");
+        $ins->insert([
+            "id" => $rid,
+            "target_type" => "post",
+            "target_id" => $postId,
+            "username" => $me,
+            "emoji" => $cleanEmoji,
+            "created_at" => now_ms()
+        ]);
+    }
+
+    $next = channels_build_reactions_summary($postId);
     $u = orm_table("channel_posts");
     $u->where("id", $postId);
     $u->update(["reactions" => $next]);
     cache_del("ch_posts:" . $row["channel_slug"]);
-    $out = json_ok(["id" => $postId, "channel_slug" => $row["channel_slug"], "reactions" => $next]);
+    $out = json_ok([
+        "id" => $postId,
+        "channel_slug" => $row["channel_slug"],
+        "reactions" => $next,
+        "action" => $action,
+        "emoji" => $cleanEmoji,
+        "username" => $me
+    ]);
     ws_broadcast("{\"event\":\"channel.post_reacted\",\"data\":" . $out . "}");
     return $out;
 }

@@ -158,5 +158,14 @@ function db_migrate(): void {
         log_info("Миграция v10_channel_subscriptions применена");
     }
 
+    if (!db_migration_applied("v11_reactions_and_pins")) {
+        pg_sql("CREATE TABLE IF NOT EXISTS user_reactions (id TEXT PRIMARY KEY, target_type TEXT NOT NULL, target_id TEXT NOT NULL, username TEXT NOT NULL, emoji TEXT NOT NULL, created_at BIGINT NOT NULL)");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_user_reactions_target ON user_reactions (target_type, target_id, created_at ASC)");
+        pg_sql("CREATE TABLE IF NOT EXISTS pinned_messages (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, message_id TEXT NOT NULL, pinned_by TEXT NOT NULL, scope TEXT NOT NULL DEFAULT 'all', created_at BIGINT NOT NULL)");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_pinned_chat ON pinned_messages (chat_id, created_at ASC)");
+        db_migration_mark("v11_reactions_and_pins");
+        log_info("Миграция v11_reactions_and_pins применена");
+    }
+
     log_info("Схема PostgreSQL актуальна (versioned migrations)");
 }

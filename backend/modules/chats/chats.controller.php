@@ -50,7 +50,16 @@ function chats_controller_get_messages(Request $req): string {
 }
 
 function chats_controller_pin_message(Request $req): string {
-    return chats_service_pin_message($req->token(), trim($req->param("message_id")), trim($req->param("pinned")));
+    return chats_service_pin_message(
+        $req->token(),
+        trim($req->param("message_id")),
+        trim($req->param("pinned")),
+        trim($req->param("scope"))
+    );
+}
+
+function chats_controller_list_pins(Request $req): string {
+    return chats_service_list_pins($req->token(), trim($req->param("chat_id")));
 }
 
 function chats_controller_mark_read(Request $req): string {
