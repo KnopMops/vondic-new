@@ -1,4 +1,4 @@
-// PWA registration, Web Audio notification chimes, repeating Call Ringtone, and local OS/SW notifications
+// PWA registration, Web Audio warm chime notifications, melodic Call Ringtone, and local OS/Desktop notifications
 
 let audioCtx: AudioContext | null = null;
 let ringtoneTimer: number | null = null;
@@ -62,7 +62,11 @@ export function setDesktopUnreadBadge(unread: number) {
   }
 }
 
-function showLocalOsNotification(title: string, body: string, opts?: { tag?: string; requireInteraction?: boolean; alwaysShow?: boolean }) {
+function showLocalOsNotification(
+  title: string,
+  body: string,
+  opts?: { tag?: string; requireInteraction?: boolean; alwaysShow?: boolean }
+) {
   const muteUntil = Number(localStorage.getItem('vondic_notif_mute_until') || '0');
   if (muteUntil > Date.now()) return;
   if (!opts?.alwaysShow && typeof document !== 'undefined' && document.visibilityState === 'visible') return;
@@ -98,34 +102,102 @@ function showLocalOsNotification(title: string, body: string, opts?: { tag?: str
   }
 }
 
-export function playNotificationSound(kind: 'message' | 'mention' | 'friend' = 'message') {
+// Soft acoustic-style chime helper: fundamental sine + gentle warm 2nd harmonic overtone
+function playWarmTone(
+  ctx: AudioContext,
+  dest: AudioNode,
+  freq: number,
+  startAt: number,
+  duration: number,
+  peakGain: number,
+  trackOscs?: OscillatorNode[]
+) {
+  const osc1 = ctx.createOscillator();
+  const osc2 = ctx.createOscillator();
+  const g1 = ctx.createGain();
+  const g2 = ctx.createGain();
+
+  osc1.type = 'sine';
+  osc1.frequency.setValueAtTime(freq, startAt);
+
+  osc2.type = 'triangle';
+  osc2.frequency.setValueAtTime(freq * 2, startAt);
+
+  g1.gain.setValueAtTime(0.0001, startAt);
+  g1.gain.exponentialRampToValueAtTime(peakGain, startAt + 0.012);
+  g1.gain.exponentialRampToValueAtTime(0.0001, startAt + duration);
+
+  g2.gain.setValueAtTime(0.0001, startAt);
+  g2.gain.exponentialRampToValueAtTime(peakGain * 0.22, startAt + 0.008);
+  g2.gain.exponentialRampToValueAtTime(0.0001, startAt + duration * 0.55);
+
+  osc1.connect(g1);
+  osc2.connect(g2);
+  g1.connect(dest);
+  g2.connect(dest);
+
+  osc1.start(startAt);
+  osc2.start(startAt);
+  osc1.stop(startAt + duration + 0.02);
+  osc2.stop(startAt + duration + 0.02);
+
+  if (trackOscs) {
+    trackOscs.push(osc1, osc2);
+  }
+}
+
+export function playNotificationSound(kind: 'message' | 'mention' | 'friend' | 'channel' = 'message') {
   if (isMutedNow()) return;
   const ctx = getAudioContext();
   if (!ctx) return;
   try {
     const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = kind === 'mention' ? 'triangle' : 'sine';
     if (kind === 'mention') {
-      osc.frequency.setValueAtTime(784, now);
-      osc.frequency.setValueAtTime(1046.5, now + 0.08);
+      // Bright sparkling 3-note crystal triad (G5 -> B5 -> D6)
+      playWarmTone(ctx, ctx.destination, 783.99, now, 0.16, 0.09);
+      playWarmTone(ctx, ctx.destination, 987.77, now + 0.065, 0.18, 0.09);
+      playWarmTone(ctx, ctx.destination, 1174.66, now + 0.13, 0.28, 0.1);
     } else if (kind === 'friend') {
-      osc.frequency.setValueAtTime(523.25, now);
-      osc.frequency.exponentialRampToValueAtTime(784, now + 0.14);
+      // Warm friendly major-fifth pop (D5 -> A5)
+      playWarmTone(ctx, ctx.destination, 587.33, now, 0.17, 0.085);
+      playWarmTone(ctx, ctx.destination, 880.0, now + 0.08, 0.26, 0.095);
+    } else if (kind === 'channel') {
+      // Subtle soft single marimba tap (E5 -> G5)
+      playWarmTone(ctx, ctx.destination, 659.25, now, 0.14, 0.065);
+      playWarmTone(ctx, ctx.destination, 783.99, now + 0.07, 0.2, 0.06);
     } else {
-      osc.frequency.setValueAtTime(660, now);
-      osc.frequency.exponentialRampToValueAtTime(880, now + 0.09);
+      // Soft modern glass-drop double chime (E5 -> B5)
+      playWarmTone(ctx, ctx.destination, 659.25, now, 0.15, 0.085);
+      playWarmTone(ctx, ctx.destination, 987.77, now + 0.07, 0.24, 0.09);
     }
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.11, now + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.25);
   } catch {
     // ignore autoplay restriction
+  }
+}
+
+export function playCallConnectedSound() {
+  if (isMutedNow()) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    playWarmTone(ctx, ctx.destination, 523.25, now, 0.12, 0.075);
+    playWarmTone(ctx, ctx.destination, 783.99, now + 0.075, 0.22, 0.085);
+  } catch {
+    // ignore
+  }
+}
+
+export function playCallEndedSound() {
+  if (isMutedNow()) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    playWarmTone(ctx, ctx.destination, 523.25, now, 0.14, 0.07);
+    playWarmTone(ctx, ctx.destination, 349.23, now + 0.09, 0.24, 0.07);
+  } catch {
+    // ignore
   }
 }
 
@@ -155,7 +227,7 @@ function playRingtoneBurst() {
   if (isMutedNow()) return;
   const ctx = getAudioContext();
   if (!ctx) return;
-  // Never queue oscillators while AudioContext is suspended (prevents delayed replay after Accept!)
+  // Never queue oscillators while AudioContext is suspended (prevents delayed replay after Accept)
   if (ctx.state !== 'running') {
     ctx.resume().catch(() => {});
     return;
@@ -168,25 +240,17 @@ function playRingtoneBurst() {
     master.connect(ctx.destination);
     activeRingtoneGain = master;
 
-    const notes = [
-      { f: 523.25, t: 0.0, d: 0.18 },
-      { f: 659.25, t: 0.2, d: 0.18 },
-      { f: 783.99, t: 0.4, d: 0.28 },
-      { f: 659.25, t: 0.72, d: 0.22 },
+    // Warm melodic modern ringtone (A major 9 arpeggio shimmer)
+    const phrase = [
+      { f: 440.0, t: 0.0, d: 0.32, g: 0.09 },    // A4
+      { f: 554.37, t: 0.11, d: 0.32, g: 0.095 }, // C#5
+      { f: 659.25, t: 0.22, d: 0.36, g: 0.105 }, // E5
+      { f: 987.77, t: 0.35, d: 0.48, g: 0.09 },  // B5
+      { f: 659.25, t: 0.72, d: 0.28, g: 0.085 }, // E5
+      { f: 880.0, t: 0.86, d: 0.52, g: 0.105 },  // A5
     ];
-    for (const n of notes) {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(n.f, now + n.t);
-      gain.gain.setValueAtTime(0.0001, now + n.t);
-      gain.gain.exponentialRampToValueAtTime(0.14, now + n.t + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + n.t + n.d);
-      osc.connect(gain);
-      gain.connect(master);
-      osc.start(now + n.t);
-      osc.stop(now + n.t + n.d + 0.02);
-      activeRingtoneOscs.push(osc);
+    for (const n of phrase) {
+      playWarmTone(ctx, master, n.f, now + n.t, n.d, n.g, activeRingtoneOscs);
     }
   } catch {
     // ignore
@@ -196,7 +260,7 @@ function playRingtoneBurst() {
 export function startIncomingCallRingtone() {
   stopIncomingCallRingtone();
   playRingtoneBurst();
-  ringtoneTimer = window.setInterval(playRingtoneBurst, 2200);
+  ringtoneTimer = window.setInterval(playRingtoneBurst, 2700);
   // Safety cap: never ring longer than 35 seconds
   ringtoneAutoStopTimer = window.setTimeout(stopIncomingCallRingtone, 35000);
 }
@@ -241,7 +305,7 @@ export function notifyFriendEvent(text: string) {
 }
 
 export function notifyChannelPost(channelTitle: string, text: string) {
-  playNotificationSound('message');
+  playNotificationSound('channel');
   showLocalOsNotification(
     `Новый пост · ${channelTitle}`,
     text,

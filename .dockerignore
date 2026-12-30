@@ -1,0 +1,56 @@
+# =============================================================================
+# Root .dockerignore — ускоряет docker compose build (контекст ~5 МБ вместо 4+ ГБ)
+# =============================================================================
+
+# Git & IDE
+.git
+.gitignore
+.gitattributes
+.vscode
+.idea
+.impeccable
+
+# Огромные артефакты сборки и зависимости хоста
+**/node_modules
+**/target
+build/
+frontend/dist/
+desktop/
+vphp/vphp/target/
+vphpc.exe
+
+# Другие сервисы / отдельные VM (собираются из своих контекстов)
+nginx/
+postgres/
+anastasia-dancefit/
+mail-worker/
+certbot/
+letsencrypt/
+certs/
+sdk/
+design/
+docs/
+
+# Секреты и локальные данные (подставляются в runtime через env_file и volumes)
+.env
+.env.*
+!.env.example
+regru.ini
+regru.ini.example
+livekit.yaml
+docker-compose.yml
+media/
+logs/
+*.log
+*.exe
+*.pdb
+*.obj
+*.o
+*.pyc
+__pycache__/
+.venv/
+
+# Документация
+*.md
+LICENSE
+vphp-cli.bat

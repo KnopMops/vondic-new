@@ -34,7 +34,6 @@ import {
   Trash2,
   Copy,
   Wifi,
-  Sparkles,
   Gauge,
   Maximize2,
   Minimize2,
@@ -106,6 +105,8 @@ import {
   stopIncomingCallRingtone,
   notifyFriendEvent,
   notifyChannelPost,
+  playCallConnectedSound,
+  playCallEndedSound,
 } from '../lib/notifications';
 import { useSecureMedia } from '../lib/mediaLoader';
 import {
@@ -131,9 +132,9 @@ import {
   VondicRtcSession,
   VondicGroupRtcManager,
   RtcConnectionStats,
-  AudioDspProcessor,
   type GroupRemotePeer,
 } from '../lib/webrtc';
+import type { VondicLiveKitSession } from '../lib/livekit';
 import { API_BASE, WS_URL, resolveMediaUrl } from '../lib/config';
 import { safeExternalUrl } from '../lib/security';
 
@@ -474,9 +475,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   }, [activeCall]);
   const [callExpanded, setCallExpanded] = useState(false);
   const [callCollapsed, setCallCollapsed] = useState(false);
-  const [dspEnabled, setDspEnabled] = useState(true);
   const [dataSaver, setDataSaver] = useState(false);
-  const dspRef = useRef<AudioDspProcessor | null>(null);
   const [incomingCall, setIncomingCall] = useState<{ room: CallItem; from: string; withVideo?: boolean } | null>(null);
   const incomingCallRef = useRef<{ room: CallItem; from: string; withVideo?: boolean } | null>(null);
   useEffect(() => {
@@ -540,7 +539,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   const [micMuted, setMicMuted] = useState(false);
   const [camOff, setCamOff] = useState(true);
   const [screenSharing, setScreenSharing] = useState(false);
-  const rtcRef = useRef<VondicRtcSession | VondicGroupRtcManager | null>(null);
+  const rtcRef = useRef<VondicRtcSession | VondicGroupRtcManager | VondicLiveKitSession | null>(null);
   const [groupPeers, setGroupPeers] = useState<GroupRemotePeer[]>([]);
   const localStreamRef = useRef<MediaStream | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
@@ -848,53 +847,14 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     }
   }, [active?.token, active?.username]);
 
-  // Step 3: VAD speaking ring analyser while in active call
+  // Reset speaking indicators when call ends (never attach AudioContext to live WebRTC streams —
+  // in Firefox, createMediaStreamSource on WebRTC streams breaks hardware AEC echo cancellation!)
   useEffect(() => {
     if (!activeCall) {
       setLocalSpeaking(false);
       setRemoteSpeaking(false);
-      return;
     }
-    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!Ctx) return;
-    let ctx: AudioContext | null = null;
-    try {
-      ctx = new Ctx();
-    } catch {
-      return;
-    }
-    const localAnalyser = localStreamRef.current?.getAudioTracks().length ? ctx.createAnalyser() : null;
-    if (localAnalyser && localStreamRef.current) {
-      try {
-        ctx.createMediaStreamSource(localStreamRef.current).connect(localAnalyser);
-      } catch { /* ignore */ }
-    }
-    const remoteAnalyser = remoteStreamRef.current?.getAudioTracks().length ? ctx.createAnalyser() : null;
-    if (remoteAnalyser && remoteStreamRef.current) {
-      try {
-        ctx.createMediaStreamSource(remoteStreamRef.current).connect(remoteAnalyser);
-      } catch { /* ignore */ }
-    }
-    const buf = new Uint8Array(64);
-    const id = window.setInterval(() => {
-      const level = (an: AnalyserNode | null) => {
-        if (!an) return 0;
-        an.getByteTimeDomainData(buf);
-        let max = 0;
-        for (let i = 0; i < buf.length; i++) {
-          const v = Math.abs(buf[i] - 128);
-          if (v > max) max = v;
-        }
-        return max;
-      };
-      setLocalSpeaking(!micMuted && level(localAnalyser) > 8);
-      setRemoteSpeaking(level(remoteAnalyser) > 8);
-    }, 140);
-    return () => {
-      window.clearInterval(id);
-      ctx?.close().catch(() => {});
-    };
-  }, [activeCall?.id, micMuted, hasRemoteVideo]);
+  }, [activeCall?.id]);
 
   // Step 3: Push-to-Talk (Space bar hold)
   useEffect(() => {
@@ -1951,10 +1911,9 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
 
   function stopAllMedia() {
     stopIncomingCallRingtone();
+    playCallEndedSound();
     rtcRef.current?.close();
     rtcRef.current = null;
-    dspRef.current?.close();
-    dspRef.current = null;
     localStreamRef.current?.getTracks().forEach((t) => t.stop());
     localStreamRef.current = null;
     screenStreamRef.current?.getTracks().forEach((t) => t.stop());
@@ -2035,60 +1994,49 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
 
     setActiveCall(mergedRoom);
     setCallCollapsed(false);
-    refreshCallDevices();
-    fetch(`${API_BASE}/api/calls/sfu-token`, {
+
+    const handleSingleRemoteStream = (remoteStream: MediaStream, hasVid: boolean) => {
+      remoteStreamRef.current = remoteStream;
+      setHasRemoteVideo(hasVid);
+      if (remoteAudioRef.current) {
+        if (remoteAudioRef.current.srcObject !== remoteStream) {
+          remoteAudioRef.current.srcObject = remoteStream;
+        }
+        if (remoteAudioRef.current.paused) {
+          remoteAudioRef.current.play().catch(() => {});
+        }
+      }
+      if (remoteVideoRef.current) {
+        const nextVid = hasVid ? remoteStream : null;
+        if (remoteVideoRef.current.srcObject !== nextVid) {
+          remoteVideoRef.current.srcObject = nextVid;
+        }
+      }
+    };
+    const handleSinglePeerName = (peerName: string) => {
+      if (peerName && peerName !== active.username) setRemotePeerName(peerName);
+    };
+
+    if (isGroupCall) setGroupPeers([]);
+
+    // 1. Параллельно запрашиваем микрофон (строго моно channelCount: 1 для аппаратного AEC3!) и SFU-токен —
+    //    так разрешение запрашивается ровно 1 раз и без 3-секундной задержки перед getUserMedia.
+    const sfuPromise = fetch(`${API_BASE}/api/calls/sfu-token`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ token: active.token, room_id: mergedRoom.id }),
     })
-      .then((r) => r.json())
-      .then((d) => {
-        if (d?.mode === 'sfu') setSfuMode('sfu');
-        else setSfuMode('p2p');
-      })
-      .catch(() => setSfuMode('p2p'));
+      .then((r) => r.json() as Promise<{ mode?: string; livekit_url?: string; sfu_token?: string }>)
+      .catch(() => null);
 
-    let rtc: VondicRtcSession | VondicGroupRtcManager;
-    if (isGroupCall) {
-      setGroupPeers([]);
-      rtc = new VondicGroupRtcManager(
-        mergedRoom.id,
-        active.username,
-        () => wsRef.current,
-        (st) => setRtcStats(st),
-        (peersList) => setGroupPeers(peersList)
-      );
-    } else {
-      rtc = new VondicRtcSession(
-        mergedRoom.id,
-        active.username,
-        () => wsRef.current,
-        (st) => setRtcStats(st),
-        (remoteStream, hasVid) => {
-          remoteStreamRef.current = remoteStream;
-          setHasRemoteVideo(hasVid);
-          if (remoteAudioRef.current) {
-            remoteAudioRef.current.srcObject = remoteStream;
-            remoteAudioRef.current.play().catch(() => {});
-          }
-          if (remoteVideoRef.current) {
-            remoteVideoRef.current.srcObject = hasVid ? remoteStream : null;
-          }
-        },
-        (peerName) => {
-          if (peerName && peerName !== active.username) setRemotePeerName(peerName);
-        }
-      );
-    }
-    rtc.dataSaver = dataSaver;
+    let capturedStream: MediaStream | null = null;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
+      capturedStream = await navigator.mediaDevices.getUserMedia({
         audio: {
           echoCancellation: true,
-          noiseSuppression: true,
+          noiseSuppression: false,
           autoGainControl: true,
-          sampleRate: 48000,
-          channelCount: dataSaver ? 1 : 2,
+          channelCount: 1,
         },
         video: opts?.withVideo
           ? dataSaver
@@ -2096,13 +2044,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             : { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }
           : false,
       });
-      localStreamRef.current = stream;
-      dspRef.current?.close();
-      dspRef.current = new AudioDspProcessor();
-      const processedAudio = dspRef.current.process(stream, dspEnabled);
-      const vTrack = stream.getVideoTracks()[0] || null;
-      await rtc.setAudioTrack(processedAudio);
-      if (vTrack) await rtc.setVideoTrack(vTrack, false);
+      localStreamRef.current = capturedStream;
       setMicMuted(false);
       setCamOff(!opts?.withVideo);
     } catch {
@@ -2110,6 +2052,69 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       setMicMuted(true);
       setCamOff(true);
     }
+    refreshCallDevices();
+
+    const sfuInfo = await sfuPromise;
+    let rtc: VondicRtcSession | VondicGroupRtcManager | VondicLiveKitSession | null = null;
+    if (sfuInfo?.mode === 'sfu' && sfuInfo.livekit_url && sfuInfo.sfu_token) {
+      let lk: VondicLiveKitSession | null = null;
+      try {
+        const { VondicLiveKitSession } = await import('../lib/livekit');
+        lk = new VondicLiveKitSession({
+          url: sfuInfo.livekit_url,
+          token: sfuInfo.sfu_token,
+          isGroup: isGroupCall,
+          onStats: (st) => setRtcStats(st),
+          onRemoteStream: isGroupCall ? undefined : handleSingleRemoteStream,
+          onPeerName: isGroupCall ? undefined : handleSinglePeerName,
+          onGroupPeers: isGroupCall ? (peersList) => setGroupPeers(peersList) : undefined,
+          onSpeakingChange: (loc, rem) => {
+            setLocalSpeaking(loc);
+            setRemoteSpeaking(rem);
+          },
+        });
+        lk.dataSaver = dataSaver;
+        await lk.connect();
+        rtc = lk;
+        setSfuMode('sfu');
+      } catch (err) {
+        lk?.close();
+        console.warn('[Vondic] LiveKit SFU недоступен, переключение на P2P:', err);
+        setSfuMode('p2p');
+      }
+    } else {
+      setSfuMode('p2p');
+    }
+
+    if (!rtc) {
+      if (isGroupCall) {
+        rtc = new VondicGroupRtcManager(
+          mergedRoom.id,
+          active.username,
+          () => wsRef.current,
+          (st) => setRtcStats(st),
+          (peersList) => setGroupPeers(peersList)
+        );
+      } else {
+        rtc = new VondicRtcSession(
+          mergedRoom.id,
+          active.username,
+          () => wsRef.current,
+          (st) => setRtcStats(st),
+          handleSingleRemoteStream,
+          handleSinglePeerName
+        );
+      }
+      rtc.dataSaver = dataSaver;
+    }
+
+    if (capturedStream) {
+      const rawAudio = capturedStream.getAudioTracks()[0] || null;
+      const vTrack = capturedStream.getVideoTracks()[0] || null;
+      await rtc.setAudioTrack(rawAudio);
+      if (vTrack) await rtc.setVideoTrack(vTrack, false);
+    }
+    playCallConnectedSound();
     if (opts?.withScreen && navigator.mediaDevices?.getDisplayMedia) {
       try {
         const s = await navigator.mediaDevices.getDisplayMedia({
@@ -2135,18 +2140,6 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     // Expose rtcRef AFTER local mic/video tracks are ready so incoming offers always answer with audio!
     rtcRef.current = rtc;
     rtc.sendJoin();
-  }
-
-  async function handleToggleDsp() {
-    const next = !dspEnabled;
-    setDspEnabled(next);
-    if (localStreamRef.current && rtcRef.current) {
-      dspRef.current?.close();
-      dspRef.current = new AudioDspProcessor();
-      const track = dspRef.current.process(localStreamRef.current, next);
-      await rtcRef.current.setAudioTrack(track);
-    }
-    toast.success(next ? 'Шумоподавление DSP (85Hz + компрессор) включено' : 'Шумоподавление DSP выключено');
   }
 
   async function handleToggleDataSaver() {
@@ -2233,13 +2226,11 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     if (!localStreamRef.current) {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, sampleRate: 48000 },
+          audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: true, channelCount: 1 },
           video: false,
         });
         localStreamRef.current = stream;
-        dspRef.current?.close();
-        dspRef.current = new AudioDspProcessor();
-        await rtcRef.current?.setAudioTrack(dspRef.current.process(stream, dspEnabled));
+        await rtcRef.current?.setAudioTrack(stream.getAudioTracks()[0] || null);
         setMicMuted(false);
         return;
       } catch {
@@ -2338,7 +2329,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
 
   async function handleSwitchMicDevice(deviceId: string) {
     try {
-      const s = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: deviceId }, echoCancellation: true, noiseSuppression: true } });
+      const s = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: deviceId }, echoCancellation: true, noiseSuppression: false, autoGainControl: true, channelCount: 1 } });
       const newTrack = s.getAudioTracks()[0];
       if (newTrack && rtcRef.current) {
         localStreamRef.current?.getAudioTracks().forEach((t) => t.stop());
@@ -3725,7 +3716,6 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                   <span className="h-1.5 w-1.5 rounded-full bg-[#4BB34B]" />
                   <span>
                     {dataSaver ? 'Экономия' : 'HD · 48 kHz'}
-                    {dspEnabled ? ' · Шумоподавление' : ''}
                     {rtcStats.rttMs !== null ? ` · ${rtcStats.rttMs} мс` : ''}
                   </span>
                 </span>
@@ -3836,7 +3826,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                   </div>
                 )}
                 <span className="absolute bottom-2 left-2 z-10 rounded-md bg-black/65 px-2 py-0.5 text-[10px] text-white">
-                  Вы {pttMode ? (pttHolding ? '· PTT ГОВОРИТЕ' : '· PTT (Space)') : micMuted ? '(выкл.)' : dspEnabled ? '· DSP' : ''}
+                  Вы {pttMode ? (pttHolding ? '· PTT ГОВОРИТЕ' : '· PTT (Space)') : micMuted ? '(выкл.)' : ''}
                 </span>
               </div>
 
@@ -4024,17 +4014,6 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 className={`btn-tactile rounded-xl p-2 ${callDevicesOpen ? 'bg-[#0077FF] text-white' : 'bg-white/10 text-[#A3ACBC]'}`}
               >
                 <SlidersHorizontal className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                title="Шумоподавление DSP"
-                onClick={handleToggleDsp}
-                className={`btn-tactile inline-flex items-center gap-1 rounded-xl px-2.5 py-2 text-[11px] font-medium ${
-                  dspEnabled ? 'bg-[#4BB34B]/20 text-[#4BB34B]' : 'bg-white/10 text-[#A3ACBC]'
-                }`}
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Шумодав</span>
               </button>
               <button
                 type="button"

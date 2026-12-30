@@ -289,13 +289,15 @@ function calls_service_sfu_token(string $token, string $roomId): string {
     $turnPass = env_get("TURN_PASS");
 
     if ($lkUrl !== "" && $lkKey !== "" && $lkSec !== "") {
-        $exp = (now_ms() / 1000) + 3600;
-        $claims = "{\"iss\":\"" . $lkKey . "\",\"sub\":\"" . $me . "\",\"exp\":" . $exp . ",\"video\":{\"roomJoin\":true,\"room\":\"" . pg_ident($roomId) . "\",\"canPublish\":true,\"canSubscribe\":true}}";
+        $nowSec = now_ms() / 1000;
+        $exp = $nowSec + 3600;
+        $claims = "{\"iss\":\"" . $lkKey . "\",\"sub\":\"" . $me . "\",\"nbf\":" . to_string($nowSec) . ",\"exp\":" . to_string($exp) . ",\"video\":{\"roomJoin\":true,\"room\":\"" . pg_ident($roomId) . "\",\"canPublish\":true,\"canSubscribe\":true}}";
         $sfuJwt = jwt_sign($claims, $lkSec);
         return json_ok([
             "mode" => "sfu",
             "livekit_url" => $lkUrl,
             "sfu_token" => $sfuJwt,
+            "stun_url" => "stun:lk.vondic.ru:3478",
             "turn_url" => $turnUrl,
             "turn_user" => $turnUser,
             "turn_pass" => $turnPass

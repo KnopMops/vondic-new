@@ -46,6 +46,7 @@ BOT_SDK_PLAN.md
 
 deploy/
 /nginx/
+/postgres/
 /certs/
 /certbot/
 /letsencrypt/

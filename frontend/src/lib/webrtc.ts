@@ -1,4 +1,5 @@
 export const DEFAULT_STUN_SERVERS: RTCIceServer[] = [
+  { urls: 'stun:lk.vondic.ru:3478' },
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun1.l.google.com:19302' },
 ];
@@ -13,67 +14,17 @@ export interface RtcConnectionStats {
   packetsLost: number;
 }
 
-// Enhance SDP Opus parameters for Discord-grade 48kHz audio (or low-bitrate Data Saver)
+// Enhance SDP Opus parameters for clear 48kHz mono voice (usedtx=0 prevents chopping beginnings of words!)
 function tuneOpusSdp(sdp: string, dataSaver: boolean): string {
-  const targetBitrate = dataSaver ? 28000 : 128000;
-  const stereo = dataSaver ? 0 : 1;
+  const targetBitrate = dataSaver ? 32000 : 96000;
   return sdp.replace(/a=fmtp:(\d+) (.*minptime=10.*)/g, (_m, pt, rest) => {
     const cleaned = rest
       .replace(/;?maxaveragebitrate=\d+/g, '')
       .replace(/;?stereo=\d+/g, '')
       .replace(/;?sprop-stereo=\d+/g, '')
       .replace(/;?usedtx=\d+/g, '');
-    return `a=fmtp:${pt} ${cleaned};stereo=${stereo};sprop-stereo=${stereo};maxaveragebitrate=${targetBitrate};usedtx=1;useinbandfec=1`;
+    return `a=fmtp:${pt} ${cleaned};stereo=0;sprop-stereo=0;maxaveragebitrate=${targetBitrate};usedtx=0;useinbandfec=1`;
   });
-}
-
-// Real-time Web Audio API DSP Noise Suppression (High-Pass 85Hz + Compressor)
-export class AudioDspProcessor {
-  private ctx: AudioContext | null = null;
-  private dest: MediaStreamAudioDestinationNode | null = null;
-
-  process(rawStream: MediaStream, enabled: boolean): MediaStreamTrack | null {
-    const rawTrack = rawStream.getAudioTracks()[0] || null;
-    if (!rawTrack || !enabled) return rawTrack;
-    try {
-      const ctx = new AudioContext({ sampleRate: 48000 });
-      if (ctx.state === 'suspended') {
-        ctx.resume().catch(() => {});
-      }
-      const src = ctx.createMediaStreamSource(new MediaStream([rawTrack]));
-
-      // Cut low-frequency rumble, desk thumps, and fan hum (< 85 Hz)
-      const hp = ctx.createBiquadFilter();
-      hp.type = 'highpass';
-      hp.frequency.value = 85;
-      hp.Q.value = 0.7;
-
-      // Gentle voice clarity compressor
-      const comp = ctx.createDynamicsCompressor();
-      comp.threshold.value = -28;
-      comp.knee.value = 24;
-      comp.ratio.value = 4;
-      comp.attack.value = 0.005;
-      comp.release.value = 0.15;
-
-      const dest = ctx.createMediaStreamDestination();
-      src.connect(hp);
-      hp.connect(comp);
-      comp.connect(dest);
-
-      this.ctx = ctx;
-      this.dest = dest;
-      return dest.stream.getAudioTracks()[0] || rawTrack;
-    } catch {
-      return rawTrack;
-    }
-  }
-
-  close() {
-    this.ctx?.close().catch(() => {});
-    this.ctx = null;
-    this.dest = null;
-  }
 }
 
 function findTransceiver(pc: RTCPeerConnection, kind: 'audio' | 'video'): RTCRtpTransceiver | undefined {
