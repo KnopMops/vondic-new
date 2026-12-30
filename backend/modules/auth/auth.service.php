@@ -4,15 +4,6 @@ function auth_is_admin(string $username): bool {
     if ($username === "") {
         return false;
     }
-    $envAdmins = env_get("ADMIN_USERS");
-    if ($envAdmins !== "") {
-        $list = explode(",", $envAdmins);
-        foreach ($list as $a) {
-            if (strtolower(trim($a)) === strtolower($username)) {
-                return true;
-            }
-        }
-    }
     $q = orm_table("users");
     $q->select("role");
     $q->where("username", $username);
@@ -168,6 +159,7 @@ function auth_service_register(string $username, string $password, string $displ
         "display_name" => $safeDisplay,
         "password_hash" => $hash,
         "registration_ip" => $regIp,
+        "role" => "user",
         "two_fa_mode" => "email",
         "setup_complete" => "false",
         "created_at" => now_ms()

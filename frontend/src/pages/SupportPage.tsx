@@ -855,7 +855,50 @@ export function SupportPage({ onNavigate }: { onNavigate: (path: string) => void
                     )}
                   </div>
 
-                  {/* Quick 1-click actions */}
+                  {/* Quick 1-click actions (same interactive tools as Bot + direct admin controls) */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={adminBusy}
+                      onClick={() => runAdminAction('send_identity_form')}
+                      title="Отправить пользователю форму подтверждения @username и почты 2FA (как шаг 1 бота)"
+                      className="btn-tactile inline-flex items-center gap-1 rounded-xl bg-sky-500/15 px-2.5 py-1.5 text-[11px] font-medium text-sky-300 hover:bg-sky-500/25 disabled:opacity-40"
+                    >
+                      <UserCheck className="h-3.5 w-3.5" />
+                      <span>Запросить почту/логин</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={adminBusy || !selectedTicket.username}
+                      onClick={() => runAdminAction('send_email_code', adminEmailInput)}
+                      title="Отправить 6-значный код на почту 2FA и открыть поле ввода кода (как шаг 2 бота)"
+                      className="btn-tactile inline-flex items-center gap-1 rounded-xl bg-cyan-500/15 px-2.5 py-1.5 text-[11px] font-medium text-cyan-300 hover:bg-cyan-500/25 disabled:opacity-40"
+                    >
+                      <Mail className="h-3.5 w-3.5" />
+                      <span>Отправить код на почту</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={adminBusy || !selectedTicket.username}
+                      onClick={() => runAdminAction('send_reset_form', adminEmailInput)}
+                      title="Открыть пользователю форму сброса пароля прямо в чате (как шаг 3 бота)"
+                      className="btn-tactile inline-flex items-center gap-1 rounded-xl bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-40"
+                    >
+                      <BotIcon className="h-3.5 w-3.5" />
+                      <span>Открыть форму сброса</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={adminBusy || !selectedTicket.username}
+                      onClick={() => runAdminAction('full_recovery', adminEmailInput)}
+                      title="Как бот в 1 клик: сменить IP регистрации, снять бан, вернуть почту + 2FA и открыть форму пароля"
+                      className="btn-tactile inline-flex items-center gap-1 rounded-xl bg-[#0088CC] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0077B5] disabled:opacity-40"
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                      <span>Полное восстановление</span>
+                    </button>
+                  </div>
+
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
@@ -902,17 +945,6 @@ export function SupportPage({ onNavigate }: { onNavigate: (path: string) => void
                       <CloudOff className="h-3.5 w-3.5" />
                       <span>Сбросить облачный</span>
                     </button>
-                    {targetUser && (
-                      <button
-                        type="button"
-                        disabled={adminBusy}
-                        onClick={() => runAdminAction('set_role', targetUser.role === 'admin' ? 'user' : 'admin')}
-                        className="btn-tactile inline-flex items-center gap-1 rounded-xl bg-purple-500/15 px-2.5 py-1.5 text-[11px] font-medium text-purple-300 hover:bg-purple-500/25 disabled:opacity-40"
-                      >
-                        <Crown className="h-3.5 w-3.5" />
-                        <span>{targetUser.role === 'admin' ? 'Снять admin' : 'Выдать admin'}</span>
-                      </button>
-                    )}
                     <button
                       type="button"
                       disabled={adminBusy}
@@ -1028,8 +1060,13 @@ export function SupportPage({ onNavigate }: { onNavigate: (path: string) => void
                 <div ref={bottomRef} />
               </div>
 
-              {/* Bot Guided Forms (ONLY in recovery_vpn_ip template for user!) */}
-              {role !== 'admin' && selectedTicket.category === 'recovery_vpn_ip' && (
+              {/* Interactive Recovery Forms (shown in Bot template OR whenever Admin triggers an interactive step!) */}
+              {role !== 'admin' &&
+                (selectedTicket.category === 'recovery_vpn_ip' ||
+                  selectedTicket.bot_step === 'await_identity' ||
+                  selectedTicket.bot_step === 'await_code' ||
+                  selectedTicket.bot_step === 'await_reset' ||
+                  selectedTicket.bot_step === 'done') && (
                 <div className={`safe-bottom-pad shrink-0 border-t p-3.5 sm:p-4 ${surface}`}>
                   {selectedTicket.bot_step === 'await_identity' && (
                     <form

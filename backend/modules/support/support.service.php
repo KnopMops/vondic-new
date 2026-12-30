@@ -292,9 +292,18 @@ function support_service_bot_step(
     if (!support_can_access_ticket($ticket, $me, trim($guestKey))) {
         return json_error("forbidden", "Нет доступа к этой заявке");
     }
-    if ($ticket["category"] !== "recovery_vpn_ip") {
-        return json_error("validation_error", "Бот поддержки отвечает только в шаблоне восстановления IP и доступа");
+    $stepNow = $ticket["bot_step"];
+    $isBotTicket = ($ticket["category"] === "recovery_vpn_ip");
+    $isAdminInteractiveStep = (
+        ($action === "verify_identity" && $stepNow === "await_identity") ||
+        ($action === "verify_code" && $stepNow === "await_code") ||
+        ($action === "complete_reset" && $stepNow === "await_reset")
+    );
+    if (!$isBotTicket && !$isAdminInteractiveStep) {
+        return json_error("validation_error", "Интерактивный шаг недоступен для этой заявки");
     }
+    $responderName = $isBotTicket ? "Бот поддержки" : "Поддержка Vondic";
+    $responderRole = $isBotTicket ? "bot" : "system";
 
     $info = auth_collect_tracker_info();
     $effIp = auth_effective_ip($info);
@@ -312,11 +321,11 @@ function support_service_bot_step(
         $uq->limit(1);
         $u = pg_first_row($uq->selectJson());
         if ($u["id"] === "") {
-            support_add_message($ticketId, "Бот поддержки", "bot", "❌ Аккаунт @" . $uname . " не найден. Проверьте написание логина и попробуйте снова.");
+            support_add_message($ticketId, $responderName, $responderRole, "❌ Аккаунт @" . $uname . " не найден. Проверьте написание логина и попробуйте снова.");
             return json_error("not_found", "Аккаунт @{$uname} не найден");
         }
         if ($u["email"] === "" || strtolower($u["email"]) !== strtolower($email)) {
-            support_add_message($ticketId, "Бот поддержки", "bot", "❌ Указанная почта не совпадает с привязанной к @" . $uname . ". Если вы потеряли доступ к почте, создайте обращение через «Я не нашёл своей причины» для связи с администратором.");
+            support_add_message($ticketId, $responderName, $responderRole, "❌ Указанная почта не совпадает с привязанной к @" . $uname . ". Если вы потеряли доступ к почте, создайте обращение через «Я не нашёл своей причины» для связи с администратором.");
             return json_error("email_mismatch", "Почта не совпадает с прошлой почтой 2FA этого аккаунта");
         }
 
@@ -342,9 +351,9 @@ function support_service_bot_step(
         support_add_message($ticketId, "@" . $uname, "user", "Подтверждение личности: @" . $uname . " (" . $u["email"] . ")");
         support_add_message(
             $ticketId,
-            "Бот поддержки",
-            "bot",
-            "✅ Почта подтверждена! Я отправил 6-значный код на вашу прошлую почту 2FA (" . $u["email"] . ").\n\nШаг 2: введите код из письма в поле ниже."
+            $responderName,
+            $responderRole,
+            "✅ Почта подтверждена! 6-значный код отправлен на почту 2FA (" . $u["email"] . ").\n\nШаг 2: введите код из письма в поле ниже."
         );
         $tJson = support_broadcast_ticket($ticketId);
         return "{\"ok\":\"true\",\"ticket\":" . $tJson . "}";
@@ -355,7 +364,7 @@ function support_service_bot_step(
         $code = trim($codeRaw);
         $stored = cache_get("sup_code:" . $ticketId);
         if ($stored === "" || !str_starts_with($stored, $code . "|")) {
-            support_add_message($ticketId, "Бот поддержки", "bot", "❌ Неверный или просроченный 6-значный код. Проверьте письмо и попробуйте ещё раз.");
+            support_add_message($ticketId, $responderName, $responderRole, "❌ Неверный или просроченный 6-значный код. Проверьте письмо и попробуйте ещё раз.");
             return json_error("invalid_code", "Неверный или истёкший код подтверждения");
         }
         $rest = str_after($stored, $code . "|");
@@ -378,9 +387,9 @@ function support_service_bot_step(
 
         support_add_message(
             $ticketId,
-            "Бот поддержки",
-            "bot",
-            "✅ Код подтверждён! Теперь заполните форму сброса пароля ниже.\n\nПосле сохранения я автоматически:\n• обновлю ваш IP регистрации на реальный IP (" . $effIp . ")\n• сниму 15-минутный бан IP\n• верну вашу почту (" . $uEmail . ") и включу 2FA обратно"
+            $responderName,
+            $responderRole,
+            "✅ Код подтверждён! Теперь заполните форму сброса пароля ниже.\n\nПосле сохранения автоматически:\n• обновится ваш IP регистрации на реальный IP (" . $effIp . ")\n• снимется 15-минутный бан IP\n• вернётся ваша почта (" . $uEmail . ") и включится 2FA обратно"
         );
         $tJson = support_broadcast_ticket($ticketId);
         return "{\"ok\":\"true\",\"ticket\":" . $tJson . "}";
@@ -405,26 +414,41 @@ function support_service_bot_step(
             return json_error("validation_error", "Новый облачный пароль должен содержать минимум 6 символов");
         }
 
-        // Update user: registration_ip -> tracker IP, password, restore email + enable 2FA!
+        // Update user: registration_ip -> tracker IP, password, restore email + enable 2FA (if email present)!
         $uu = orm_table("users");
         $uu->where("username", $uname);
-        if ($ncp !== "") {
-            $uu->update([
-                "password_hash" => auth_hash_password($np),
-                "cloud_password_hash" => auth_hash_password($ncp),
-                "registration_ip" => $effIp,
-                "email" => $uEmail,
-                "two_fa_enabled" => "true",
-                "two_fa_mode" => "email"
-            ]);
+        if ($uEmail !== "") {
+            if ($ncp !== "") {
+                $uu->update([
+                    "password_hash" => auth_hash_password($np),
+                    "cloud_password_hash" => auth_hash_password($ncp),
+                    "registration_ip" => $effIp,
+                    "email" => $uEmail,
+                    "two_fa_enabled" => "true",
+                    "two_fa_mode" => "email"
+                ]);
+            } else {
+                $uu->update([
+                    "password_hash" => auth_hash_password($np),
+                    "registration_ip" => $effIp,
+                    "email" => $uEmail,
+                    "two_fa_enabled" => "true",
+                    "two_fa_mode" => "email"
+                ]);
+            }
         } else {
-            $uu->update([
-                "password_hash" => auth_hash_password($np),
-                "registration_ip" => $effIp,
-                "email" => $uEmail,
-                "two_fa_enabled" => "true",
-                "two_fa_mode" => "email"
-            ]);
+            if ($ncp !== "") {
+                $uu->update([
+                    "password_hash" => auth_hash_password($np),
+                    "cloud_password_hash" => auth_hash_password($ncp),
+                    "registration_ip" => $effIp
+                ]);
+            } else {
+                $uu->update([
+                    "password_hash" => auth_hash_password($np),
+                    "registration_ip" => $effIp
+                ]);
+            }
         }
 
         // Lift 15-minute IP ban for both current IP and ticket IP
@@ -445,22 +469,23 @@ function support_service_bot_step(
             "updated_at" => now_ms()
         ]);
 
+        $emailLine = ($uEmail !== "") ? ("• Почта " . $uEmail . " и 2FA восстановлены и активны\n") : "";
         support_add_message(
             $ticketId,
-            "Бот поддержки",
-            "bot",
+            $responderName,
+            $responderRole,
             "🎉 Аккаунт @" . $uname . " успешно восстановлен!\n\n"
             . "• Новый IP регистрации: " . $effIp . "\n"
             . "• Блокировка IP снята\n"
-            . "• Почта " . $uEmail . " и 2FA восстановлены и активны\n"
+            . $emailLine
             . "• Новый пароль установлен\n\nТеперь вы можете войти в аккаунт."
         );
         vondic_bot_notify(
             $uname,
-            "✅ Восстановление через бота поддержки выполнено.\nНовый IP регистрации: " . $effIp . ". Почта (" . $uEmail . ") и 2FA снова активны.",
+            "✅ Восстановление через поддержку выполнено.\nНовый IP регистрации: " . $effIp . (($uEmail !== "") ? (". Почта (" . $uEmail . ") и 2FA снова активны.") : "."),
             "Аккаунт восстановлен через поддержку"
         );
-        log_info("Бот поддержки восстановил @" . $uname . " и обновил registration_ip=" . $effIp);
+        log_info("Поддержка восстановила @" . $uname . " и обновила registration_ip=" . $effIp);
 
         $tJson = support_broadcast_ticket($ticketId);
         return "{\"ok\":\"true\",\"recovered\":\"true\",\"ticket\":" . $tJson . "}";
@@ -524,8 +549,117 @@ function support_service_admin_action(
         return "{\"ok\":\"true\",\"ticket\":" . support_broadcast_ticket($ticketId) . "}";
     }
 
+    if ($action === "send_identity_form") {
+        $tu = orm_table("support_tickets");
+        $tu->where("id", $ticketId);
+        $tu->update(["bot_step" => "await_identity", "updated_at" => now_ms()]);
+        support_add_message(
+            $ticketId,
+            "Админ @" . $admin,
+            "system",
+            "🪪 Администратор запросил подтверждение личности: укажите ваш @username и прошлую почту 2FA в форме ниже."
+        );
+        return "{\"ok\":\"true\",\"ticket\":" . support_broadcast_ticket($ticketId) . "}";
+    }
+
     if ($targetUser === "") {
         return json_error("validation_error", "К заявке не привязан @username (сначала привяжите аккаунт)");
+    }
+
+    if ($action === "send_email_code") {
+        $uq = orm_table("users");
+        $uq->select("email");
+        $uq->where("username", $targetUser);
+        $uq->limit(1);
+        $u = pg_first_row($uq->selectJson());
+        $targetEmail = (trim($value1) !== "" && str_contains($value1, "@")) ? trim($value1) : $u["email"];
+        if ($targetEmail === "") {
+            return json_error("validation_error", "У пользователя нет почты — укажите email в поле ниже");
+        }
+        $code = gen_code_6();
+        cache_set("sup_code:" . $ticketId, $code . "|" . $targetUser . "|" . $targetEmail, 600);
+        mail_send(
+            $targetEmail,
+            "Vondic Поддержка: код подтверждения от администратора",
+            "Здравствуйте, @" . $targetUser . "!\n\nАдминистратор поддержки Vondic отправил вам код подтверждения для восстановления аккаунта.\n\nВаш 6-значный код: " . $code . "\nКод действует 10 минут."
+        );
+        $tu = orm_table("support_tickets");
+        $tu->where("id", $ticketId);
+        $tu->update(["bot_step" => "await_code", "updated_at" => now_ms()]);
+        support_add_message(
+            $ticketId,
+            "Админ @" . $admin,
+            "system",
+            "📧 Администратор отправил 6-значный код подтверждения на " . $targetEmail . ". Введите код в форме ниже."
+        );
+        return "{\"ok\":\"true\",\"ticket\":" . support_broadcast_ticket($ticketId) . "}";
+    }
+
+    if ($action === "send_reset_form") {
+        $uq = orm_table("users");
+        $uq->select("email");
+        $uq->where("username", $targetUser);
+        $uq->limit(1);
+        $u = pg_first_row($uq->selectJson());
+        $targetEmail = (trim($value1) !== "" && str_contains($value1, "@")) ? trim($value1) : $u["email"];
+
+        cache_set("sup_verified:" . $ticketId, $targetUser . "|" . $targetEmail, 900);
+        $tu = orm_table("support_tickets");
+        $tu->where("id", $ticketId);
+        $tu->update(["bot_step" => "await_reset", "updated_at" => now_ms()]);
+        support_add_message(
+            $ticketId,
+            "Админ @" . $admin,
+            "system",
+            "🔐 Администратор открыл для @" . $targetUser . " форму сброса пароля и обновления IP регистрации. Заполните форму ниже."
+        );
+        return "{\"ok\":\"true\",\"ticket\":" . support_broadcast_ticket($ticketId) . "}";
+    }
+
+    if ($action === "full_recovery") {
+        $newIp = $ticket["ip"];
+        $uq = orm_table("users");
+        $uq->select("email");
+        $uq->where("username", $targetUser);
+        $uq->limit(1);
+        $u = pg_first_row($uq->selectJson());
+        $targetEmail = (trim($value1) !== "" && str_contains($value1, "@")) ? trim($value1) : $u["email"];
+
+        $uu = orm_table("users");
+        $uu->where("username", $targetUser);
+        if ($targetEmail !== "") {
+            $uu->update([
+                "registration_ip" => $newIp,
+                "email" => $targetEmail,
+                "two_fa_enabled" => "true",
+                "two_fa_mode" => "email"
+            ]);
+        } else {
+            $uu->update([
+                "registration_ip" => $newIp
+            ]);
+        }
+        if ($newIp !== "") {
+            cache_del("ip_login_ban:" . $newIp);
+        }
+        cache_set("sup_verified:" . $ticketId, $targetUser . "|" . $targetEmail, 900);
+        $tu = orm_table("support_tickets");
+        $tu->where("id", $ticketId);
+        $tu->update(["bot_step" => "await_reset", "updated_at" => now_ms()]);
+
+        $emailTxt = ($targetEmail !== "") ? ("\n• Почта " . $targetEmail . " и 2FA восстановлены и включены") : "";
+        support_add_message(
+            $ticketId,
+            "Админ @" . $admin,
+            "system",
+            "⚡ Администратор выполнил полное восстановление для @" . $targetUser . ":\n• IP регистрации обновлён на " . $newIp . "\n• 15-минутный бан IP снят" . $emailTxt . "\n• Открыта форма смены пароля ниже"
+        );
+        vondic_bot_notify(
+            $targetUser,
+            "🛠 Администратор поддержки обновил ваш IP регистрации (" . $newIp . "), снял блокировку, восстановил 2FA и открыл форму смены пароля в тикете.",
+            "Поддержка открыла восстановление аккаунта"
+        );
+        return "{\"ok\":\"true\",\"ticket\":" . support_broadcast_ticket($ticketId) . "}";
     }
 
     if ($action === "update_reg_ip") {
@@ -586,15 +720,6 @@ function support_service_admin_action(
         $uu->update(["cloud_password_hash" => ""]);
         support_add_message($ticketId, "Админ @" . $admin, "system", "☁️ Облачный пароль аккаунта @" . $targetUser . " сброшен администратором.");
         vondic_bot_notify($targetUser, "☁️ Администратор поддержки сбросил ваш облачный пароль. Вы можете задать новый в Настройках.", "Облачный пароль сброшен");
-        return "{\"ok\":\"true\",\"ticket\":" . support_broadcast_ticket($ticketId) . "}";
-    }
-
-    if ($action === "set_role") {
-        $newRole = ($value1 === "admin") ? "admin" : "user";
-        $uu = orm_table("users");
-        $uu->where("username", $targetUser);
-        $uu->update(["role" => $newRole]);
-        support_add_message($ticketId, "Админ @" . $admin, "system", "👑 Роль аккаунта @" . $targetUser . " изменена на «" . $newRole . "».");
         return "{\"ok\":\"true\",\"ticket\":" . support_broadcast_ticket($ticketId) . "}";
     }
 
