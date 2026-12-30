@@ -70,12 +70,16 @@ import {
   CheckCircle2,
   UserCircle,
   SquarePen,
+  Globe,
+  ShieldCheck,
+  User,
 } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
 import { VondicLogo } from '../components/VondicLogo';
 import { ChatSettingsModal, getWallpaperCss } from '../components/ChatSettingsModal';
 import { ChannelSettingsModal } from '../components/ChannelSettingsModal';
 import { CreateGroupModal } from '../components/CreateGroupModal';
+import { UserProfileModal } from '../components/UserProfileModal';
 import {
   RichMessageText,
   LightboxItem,
@@ -175,6 +179,7 @@ interface ChannelItem {
   avatar_url?: string;
   owner?: string;
   subscribers: string;
+  is_private?: string;
 }
 
 interface ChannelPostItem {
@@ -287,8 +292,8 @@ interface FriendItem {
 }
 
 interface SearchResults {
-  users: { id: string; username: string; display_name: string; bio: string }[];
-  channels: { slug: string; title: string; subscribers: string }[];
+  users: { id: string; username: string; display_name: string; bio: string; avatar_url?: string }[];
+  channels: ChannelItem[];
 }
 
 interface BotInlineBtn {
@@ -345,7 +350,12 @@ function parseBotMessage(raw: string): { text: string; ui: BotUiPayload | null }
 
 function isBotUsername(name: string): boolean {
   const l = name.toLowerCase();
-  return l === 'botfather' || l.endsWith('_bot') || l.endsWith('bot');
+  return l === 'vondic' || l === 'botfather' || l.endsWith('_bot') || l.endsWith('bot');
+}
+
+function isSystemBotUsername(name: string): boolean {
+  const l = name.toLowerCase();
+  return l === 'vondic' || l === 'botfather';
 }
 
 function fmtTime(ts: string | number): string {
@@ -375,6 +385,7 @@ function getDmPeer(chat: ChatItem, myUsername: string): string | null {
 function getChatDisplayTitle(chat: ChatItem, myUsername: string): string {
   if (chat.id.startsWith('saved_')) return 'Избранное';
   const peer = getDmPeer(chat, myUsername);
+  if (peer && peer.toLowerCase() === 'vondic') return 'Вондик';
   return peer || chat.title;
 }
 
@@ -442,8 +453,8 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   const [fontSizePx, setFontSizePx] = useState(() => Number(localStorage.getItem('vondic_font_size') || '14'));
   const dark = themeMode !== 'light';
 
-  const [section, setSection] = useState<'chats' | 'channels' | 'news' | 'calls' | 'friends'>('chats');
-  const [folder, setFolder] = useState<'all' | 'direct' | 'groups'>('all');
+  const [section, setSection] = useState<'chats' | 'news' | 'calls' | 'friends'>('chats');
+  const [folder, setFolder] = useState<'all' | 'direct' | 'channels' | 'groups'>('all');
   const [searchQ, setSearchQ] = useState('');
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const mobileSearchInputRef = useRef<HTMLInputElement | null>(null);
@@ -487,6 +498,9 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   useEffect(() => {
     subscribedChannelsRef.current = subscribedChannels;
   }, [subscribedChannels]);
+  const [pendingChannelSlugs, setPendingChannelSlugs] = useState<string[]>([]);
+  const [newChannelPrivate, setNewChannelPrivate] = useState(false);
+  const [profileUsername, setProfileUsername] = useState<string | null>(null);
   const [activeCall, setActiveCall] = useState<CallItem | null>(null);
   const activeCallRef = useRef<CallItem | null>(null);
   useEffect(() => {
@@ -589,8 +603,10 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   const [newsHasMore, setNewsHasMore] = useState(false);
   const [newsOldestTs, setNewsOldestTs] = useState<number>(0);
   const [newsReplayMode, setNewsReplayMode] = useState(false);
-  const [newsAllSeen, setNewsAllSeen] = useState(false);
   const [newsLoadedOnce, setNewsLoadedOnce] = useState(false);
+  const [newsScrolledToEnd, setNewsScrolledToEnd] = useState(false);
+  const newsFeedRef = useRef<HTMLDivElement | null>(null);
+  const newsViewedSentRef = useRef<Set<string>>(new Set());
   const newsViewedStorageKey = active ? `vondic_news_viewed_${active.username}` : 'vondic_news_viewed';
   const readNewsViewedSet = (): Set<string> => {
     try {
@@ -845,6 +861,19 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       })
       .catch(() => {});
 
+    fetch(`${API_BASE}/api/channels/requests/my`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: active.token }),
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        if (Array.isArray(d)) {
+          setPendingChannelSlugs(d.map((x: { channel_slug?: string }) => x.channel_slug || '').filter(Boolean));
+        }
+      })
+      .catch(() => {});
+
     ensureE2eeKeypair(active.username, active.token).catch(() => {});
     syncExistingWebPush(active.token).catch(() => {});
     if (typeof navigator !== 'undefined' && typeof (navigator as unknown as { clearAppBadge?: () => Promise<void> }).clearAppBadge === 'function') {
@@ -1031,19 +1060,44 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             setSelectedChat((cur) => (cur && cur.id === delId ? null : cur));
           }
           if (parsed.event === 'friend.update') {
-            notifyFriendEvent('Обновление в списке контактов или новая заявка в друзья');
-            fetch(`${API_BASE}/api/friends/list`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ token: active.token }),
-            })
-              .then((r) => r.json())
-              .then((d) => Array.isArray(d) && setFriends(d))
-              .catch(() => {});
+            const fd = parsed.data || {};
+            const involvesMe =
+              !fd.user_name && !fd.friend_name
+                ? true
+                : fd.user_name === active.username || fd.friend_name === active.username;
+            if (involvesMe) {
+              if (fd.status === 'pending' && fd.friend_name === active.username) {
+                notifyFriendEvent(`Новая заявка в контакты от @${fd.user_name}`);
+                toast.info(`Новая заявка в контакты от @${fd.user_name}`);
+              } else if (fd.status === 'accepted' && fd.user_name === active.username) {
+                toast.success(`@${fd.friend_name} принял(а) вашу заявку в контакты`);
+              }
+              fetch(`${API_BASE}/api/friends/list`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ token: active.token }),
+              })
+                .then((r) => r.json())
+                .then((d) => Array.isArray(d) && setFriends(d))
+                .catch(() => {});
+            }
           }
           if (parsed.event === 'message.new' && parsed.data) {
             const mChatId: string = parsed.data.chat_id;
             const mAuthor: string = parsed.data.author;
+            setChats((prev) => {
+              if (mChatId && !mChatId.startsWith('saved_') && !prev.some((c) => c.id === mChatId)) {
+                fetch(`${API_BASE}/api/chats`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ token: active.token }),
+                })
+                  .then((r) => r.json())
+                  .then((d) => Array.isArray(d) && setChats(d))
+                  .catch(() => {});
+              }
+              return prev;
+            });
             setTypingMap((prev) => {
               if (!prev[mChatId]) return prev;
               const copy = { ...prev };
@@ -1101,12 +1155,66 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               { id: `pv_${v.poll_id}_${v.username}`, poll_id: v.poll_id, username: v.username, option_idx: String(v.option_idx) },
             ]);
           }
+          if (parsed.event === 'channel.created' && parsed.data) {
+            const nc = parsed.data;
+            if (nc.slug) {
+              setChannels((prev) => (prev.some((c) => c.slug === nc.slug) ? prev : [nc, ...prev]));
+              if (nc.owner === active.username) {
+                setSubscribedChannels((prev) => (prev.includes(nc.slug) ? prev : [...prev, nc.slug]));
+              }
+            }
+          }
+          if (parsed.event === 'channel.subscribed' && parsed.data) {
+            const cs = parsed.data;
+            if (cs.slug) {
+              if (cs.subscribers !== undefined) {
+                setChannels((prev) =>
+                  prev.map((c) => (c.slug === cs.slug ? { ...c, subscribers: String(cs.subscribers) } : c))
+                );
+                if (selectedChannelRef.current?.slug === cs.slug) {
+                  setSelectedChannel((prev) => (prev ? { ...prev, subscribers: String(cs.subscribers) } : prev));
+                }
+              }
+              if (cs.username === active.username) {
+                if (cs.subscribed === 'true') {
+                  setSubscribedChannels((prev) => (prev.includes(cs.slug) ? prev : [...prev, cs.slug]));
+                } else {
+                  setSubscribedChannels((prev) => prev.filter((s) => s !== cs.slug));
+                }
+              }
+            }
+          }
+          if (parsed.event === 'channel.request_created' && parsed.data) {
+            const rc = parsed.data;
+            if (rc.slug) {
+              setChannels((prev) =>
+                prev.some((c) => c.slug === rc.slug)
+                  ? prev
+                  : [
+                      {
+                        slug: rc.slug,
+                        title: rc.title || rc.slug,
+                        description: rc.description || '',
+                        avatar_url: rc.avatar_url || '',
+                        owner: rc.owner || '',
+                        subscribers: String(rc.subscribers || '0'),
+                        is_private: 'true',
+                      },
+                      ...prev,
+                    ]
+              );
+              if (rc.username === active.username) {
+                setPendingChannelSlugs((prev) => (prev.includes(rc.slug) ? prev : [...prev, rc.slug]));
+              }
+            }
+          }
           if (parsed.event === 'channel.post_new' && parsed.data) {
             const np = parsed.data;
             const slug: string = np.channel_slug || '';
             if (selectedChannelRef.current && selectedChannelRef.current.slug === slug) {
               setChannelPosts((prev) => (prev.some((p) => p.id === np.id) ? prev : [...prev, np]));
             }
+            setNewsPosts((prev) => (prev.some((p) => p.id === np.id) ? prev : [np, ...prev]));
             if (np.author !== active.username && subscribedChannelsRef.current.includes(slug)) {
               const title = np.channel_title || slug;
               notifyChannelPost(title, np.text || 'Новый пост');
@@ -1124,9 +1232,50 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             const dSlug = parsed.data.slug;
             setChannels((prev) => prev.filter((c) => c.slug !== dSlug));
             setSubscribedChannels((prev) => prev.filter((s) => s !== dSlug));
+            setPendingChannelSlugs((prev) => prev.filter((s) => s !== dSlug));
             if (selectedChannelRef.current && selectedChannelRef.current.slug === dSlug) {
               setSelectedChannel(null);
               setChannelPosts([]);
+            }
+          }
+          if (parsed.event === 'channel.request_updated' && parsed.data) {
+            const ru = parsed.data;
+            const rSlug: string = ru.slug || '';
+            if (rSlug) {
+              setChannels((prev) => {
+                if (prev.some((c) => c.slug === rSlug)) {
+                  return ru.subscribers !== undefined
+                    ? prev.map((c) => (c.slug === rSlug ? { ...c, subscribers: String(ru.subscribers) } : c))
+                    : prev;
+                }
+                if (ru.status === 'approved' && ru.title) {
+                  return [
+                    {
+                      slug: rSlug,
+                      title: ru.title,
+                      description: ru.description || '',
+                      avatar_url: ru.avatar_url || '',
+                      owner: ru.owner || '',
+                      subscribers: String(ru.subscribers || '1'),
+                      is_private: ru.is_private || 'true',
+                    },
+                    ...prev,
+                  ];
+                }
+                return prev;
+              });
+            }
+            if (ru.username === active.username) {
+              setPendingChannelSlugs((prev) => prev.filter((s) => s !== rSlug));
+              if (ru.status === 'approved') {
+                setSubscribedChannels((prev) => (prev.includes(rSlug) ? prev : [...prev, rSlug]));
+                toast.success(`Ваша заявка в канал «${ru.title || rSlug}» одобрена!`);
+              } else if (ru.status === 'rejected') {
+                toast.error(`Ваша заявка в канал @${rSlug} отклонена`);
+                if (selectedChannelRef.current?.slug === rSlug) {
+                  setSelectedChannel(null);
+                }
+              }
             }
           }
           if (parsed.event === 'channel.post_reacted' && parsed.data) {
@@ -1487,7 +1636,16 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     setHasMoreChannelPosts(false);
     setComposerMenuOpen(false);
     setPickerOpen(false);
-    fetch(`${API_BASE}/api/channels/posts?slug=${encodeURIComponent(selectedChannel.slug)}&limit=25`)
+    const isPriv = selectedChannel.is_private === 't' || selectedChannel.is_private === 'true';
+    const canRead =
+      !isPriv ||
+      !selectedChannel.owner ||
+      selectedChannel.owner === active?.username ||
+      subscribedChannels.includes(selectedChannel.slug);
+    if (!canRead) return;
+    fetch(`${API_BASE}/api/channels/posts?slug=${encodeURIComponent(selectedChannel.slug)}&limit=25`, {
+      headers: active ? { Authorization: `Bearer ${active.token}` } : undefined,
+    })
       .then((r) => r.json())
       .then((d) => {
         if (Array.isArray(d)) {
@@ -1521,7 +1679,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
         })
         .catch(() => {});
     }
-  }, [selectedChannel?.slug, active?.token]);
+  }, [selectedChannel?.slug, active?.token, subscribedChannels.join(',')]);
 
   useEffect(() => {
     if (!selectedChannel) return;
@@ -1541,7 +1699,8 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     const prevScrollHeight = listEl ? listEl.scrollHeight : 0;
     try {
       const res = await fetch(
-        `${API_BASE}/api/channels/posts?slug=${encodeURIComponent(selectedChannel.slug)}&before_ts=${encodeURIComponent(String(oldestTs))}&limit=25`
+        `${API_BASE}/api/channels/posts?slug=${encodeURIComponent(selectedChannel.slug)}&before_ts=${encodeURIComponent(String(oldestTs))}&limit=25`,
+        { headers: active ? { Authorization: `Bearer ${active.token}` } : undefined }
       );
       const d = await res.json();
       if (Array.isArray(d) && d.length > 0) {
@@ -1595,26 +1754,12 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
 
         if (isReset) {
           setNewsPosts(mixed);
-          setNewsAllSeen(mixed.length === 0 && !hasMoreBatch);
+          setNewsScrolledToEnd(mixed.length === 0);
         } else {
           setNewsPosts((prev) => {
             const seen = new Set(prev.map((x) => x.id));
             const added = mixed.filter((x) => !seen.has(x.id));
-            if (added.length === 0 && !hasMoreBatch && prev.length === 0) {
-              setNewsAllSeen(true);
-            }
             return [...prev, ...added];
-          });
-        }
-
-        if (mixed.length > 0) {
-          markNewsViewedBatch(mixed.map((p) => p.id));
-          mixed.slice(0, 12).forEach((p) => {
-            fetch(`${API_BASE}/api/channels/posts/view`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ token: active.token, post_id: p.id }),
-            }).catch(() => {});
           });
         }
         setNewsLoadedOnce(true);
@@ -1632,6 +1777,50 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     }
   }, [section, active?.token]);
 
+  // Mark news posts as viewed ONLY when the user actually scrolls them into view
+  useEffect(() => {
+    if (section !== 'news' || !active || newsPosts.length === 0) return;
+    const root = newsFeedRef.current;
+    if (!root || typeof IntersectionObserver === 'undefined') return;
+    const timers = new Map<string, number>();
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const pid = (entry.target as HTMLElement).dataset.newsPostId || '';
+          if (!pid) continue;
+          if (entry.isIntersecting) {
+            if (!timers.has(pid) && !newsViewedSentRef.current.has(pid)) {
+              const t = window.setTimeout(() => {
+                timers.delete(pid);
+                newsViewedSentRef.current.add(pid);
+                markNewsViewedBatch([pid]);
+                fetch(`${API_BASE}/api/channels/posts/view`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ token: active.token, post_id: pid }),
+                }).catch(() => {});
+              }, 700);
+              timers.set(pid, t);
+            }
+          } else {
+            const existing = timers.get(pid);
+            if (existing) {
+              window.clearTimeout(existing);
+              timers.delete(pid);
+            }
+          }
+        }
+      },
+      { root, threshold: 0.55 }
+    );
+    const nodes = root.querySelectorAll<HTMLElement>('[data-news-post-id]');
+    nodes.forEach((n) => io.observe(n));
+    return () => {
+      io.disconnect();
+      timers.forEach((t) => window.clearTimeout(t));
+    };
+  }, [section, active?.token, newsPosts]);
+
   async function publishChannelPost(text: string) {
     if (!active || !selectedChannel || !text.trim()) return;
     const res = await fetch(`${API_BASE}/api/channels/posts`, {
@@ -1648,7 +1837,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   }
 
   async function sendToActiveTarget(text: string) {
-    if (section === 'channels' && selectedChannel) {
+    if (selectedChannel) {
       await publishChannelPost(text);
     } else {
       await sendChatText(text);
@@ -2495,8 +2684,22 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     if (!active) return;
     const isOwner = ch.owner === active.username;
     const isSub = isOwner || subscribedChannels.includes(ch.slug);
+    const isPending = !isSub && pendingChannelSlugs.includes(ch.slug);
     if (isOwner) {
       toast.info('Вы владелец этого канала');
+      return;
+    }
+    if (isPending) {
+      const res = await fetch(`${API_BASE}/api/channels/requests/cancel`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: active.token, slug: ch.slug }),
+      });
+      const d = await res.json();
+      if (!d.error) {
+        setPendingChannelSlugs((prev) => prev.filter((s) => s !== ch.slug));
+        toast.info(`Заявка в «${ch.title}» отозвана`);
+      }
       return;
     }
     const endpoint = isSub ? '/api/channels/unsubscribe' : '/api/channels/subscribe';
@@ -2508,6 +2711,15 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     const d = await res.json();
     if (d.error) {
       toast.error(d.message || 'Ошибка');
+      return;
+    }
+    if (d.requested === 'true') {
+      setPendingChannelSlugs((prev) => (prev.includes(ch.slug) ? prev : [...prev, ch.slug]));
+      toast.success(
+        d.already === 'true'
+          ? 'Заявка уже отправлена и ожидает одобрения'
+          : `Заявка в приватный канал «${ch.title}» отправлена владельцу`
+      );
       return;
     }
     const nextSubs = d.subscribers !== undefined ? String(d.subscribers) : ch.subscribers;
@@ -2522,6 +2734,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       toast.info(`Вы отписались от «${ch.title}»`);
     } else {
       setSubscribedChannels((prev) => (prev.includes(ch.slug) ? prev : [...prev, ch.slug]));
+      setPendingChannelSlugs((prev) => prev.filter((s) => s !== ch.slug));
       toast.success(d.already === 'true' ? 'Вы уже подписаны на этот канал' : `Вы подписались на «${ch.title}»`);
     }
   }
@@ -2551,6 +2764,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     }
     setChats((prev) => (prev.some((c) => c.id === chat.id) ? prev : [chat, ...prev]));
     setSection('chats');
+    setSelectedChannel(null);
     setSelectedChat(chat);
     setSearchQ('');
   }
@@ -2577,15 +2791,24 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       const res = await fetch(`${API_BASE}/api/channels`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: active.token, slug, title: val, description: '' }),
+        body: JSON.stringify({
+          token: active.token,
+          slug,
+          title: val,
+          description: '',
+          is_private: newChannelPrivate ? 'true' : 'false',
+        }),
       });
       const data = await res.json();
       if (data.slug) {
-        setChannels((prev) => [data, ...prev]);
+        setChannels((prev) => (prev.some((c) => c.slug === data.slug) ? prev : [data, ...prev]));
         setSubscribedChannels((prev) => (prev.includes(data.slug) ? prev : [...prev, data.slug]));
+        setSection('chats');
+        setSelectedChat(null);
         setSelectedChannel(data);
-        toast.success(`Канал «${data.title}» создан`);
+        toast.success(`${newChannelPrivate ? 'Приватный' : 'Публичный'} канал «${data.title}» создан`);
       }
+      setNewChannelPrivate(false);
     } else if (createModal === 'call') {
       const res = await fetch(`${API_BASE}/api/calls/create`, {
         method: 'POST',
@@ -2793,7 +3016,9 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     setInputText('');
     setPickerOpen(false);
 
-    if (section === 'chats' && selectedChat) {
+    if (selectedChannel && section !== 'news') {
+      await publishChannelPost(text);
+    } else if (section === 'chats' && selectedChat) {
       saveDraft(selectedChat.id, '');
       notifyTyping('stop');
       if (editingMsg) {
@@ -2808,8 +3033,6 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       const curReply = replyTo;
       setReplyTo(null);
       await sendChatText(text, { replyTo: curReply });
-    } else if (section === 'channels' && selectedChannel) {
-      await publishChannelPost(text);
     }
   }
 
@@ -2898,15 +3121,27 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   const showMobileBottomNav = !selectedChat && !selectedChannel && !(activeCall && !callCollapsed);
   const totalUnread = Object.values(unreadCounts).reduce((sum, n) => sum + (Number(n) || 0), 0);
 
-  // Show ONLY channels the user owns or subscribed to in the Channels sidebar
+  // Show channels the user owns, subscribed to, OR has a pending join request for (rendered faded/locked)
   const myChannels = channels.filter(
-    (ch) => ch.owner === active.username || subscribedChannels.includes(ch.slug)
+    (ch) =>
+      ch.owner === active.username ||
+      subscribedChannels.includes(ch.slug) ||
+      pendingChannelSlugs.includes(ch.slug)
   );
 
   const filteredChats = chats.filter((c) => {
     const title = getChatDisplayTitle(c, active.username);
-    // Exclude pinned system chats (Saved Messages & BotFather) so they never duplicate
-    if (c.id.startsWith('saved_') || title.toLowerCase() === 'botfather') return false;
+    const peerLow = (getDmPeer(c, active.username) || '').toLowerCase();
+    // Exclude pinned system chats (Saved Messages, Vondic System Bot & BotFather) so they never duplicate
+    if (
+      c.id.startsWith('saved_') ||
+      peerLow === 'botfather' ||
+      peerLow === 'vondic' ||
+      title.toLowerCase() === 'botfather' ||
+      title.toLowerCase() === 'вондик'
+    ) {
+      return false;
+    }
     if (!title.toLowerCase().includes(searchQ.replace('@', '').toLowerCase())) return false;
     if (activeCustomFolderId) {
       const cf = customFolders.find((f) => f.id === activeCustomFolderId);
@@ -2979,7 +3214,6 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               [
                 ['chats', MessageCircle, 'Чаты'],
                 ['news', Newspaper, 'Новости'],
-                ['channels', Megaphone, 'Каналы'],
                 ['calls', Phone, 'Звонки'],
                 ['friends', Users, 'Контакты'],
               ] as const
@@ -2992,6 +3226,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                   setSection(key);
                   if (key === 'news') {
                     setNewsReplayMode(false);
+                    setNewsScrolledToEnd(false);
                     loadNewsFeed({ reset: true, replay: false });
                   }
                 }}
@@ -3097,15 +3332,13 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             {section === 'chats' && <VondicLogo size={26} />}
             <h2 className="text-[19px] font-bold tracking-tight">
               {section === 'chats' && 'Vondic'}
-              {section === 'channels' && 'Каналы'}
               {section === 'calls' && 'Звонки'}
               {section === 'friends' && 'Контакты'}
             </h2>
           </div>
           {/* Desktop Header */}
           <h2 className="hidden text-base font-bold md:block">
-            {section === 'chats' && 'Чаты'}
-            {section === 'channels' && 'Мои каналы'}
+            {section === 'chats' && (folder === 'channels' ? 'Каналы' : 'Чаты')}
             {section === 'calls' && 'Звонки HD'}
             {section === 'friends' && 'Контакты'}
           </h2>
@@ -3163,21 +3396,20 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             </button>
             <button
               type="button"
-              title={section === 'chats' ? 'Создать группу' : section === 'channels' ? 'Новый канал' : section === 'calls' ? 'Новый звонок' : 'Добавить контакт'}
+              title={section === 'chats' ? (folder === 'channels' ? 'Новый канал' : 'Создать группу') : section === 'calls' ? 'Новый звонок' : 'Добавить контакт'}
               onClick={() => {
                 if (section === 'chats') {
-                  setCreateGroupOpen(true);
+                  if (folder === 'channels') setCreateModal('channel');
+                  else setCreateGroupOpen(true);
                 } else {
-                  setCreateModal(
-                    section === 'channels' ? 'channel' : section === 'calls' ? 'call' : 'friend'
-                  );
+                  setCreateModal(section === 'calls' ? 'call' : 'friend');
                 }
               }}
               className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-full md:hidden ${brandText} ${bgItem}`}
             >
               {section === 'friends' ? (
                 <UserPlus className="h-[19px] w-[19px]" />
-              ) : section === 'chats' ? (
+              ) : section === 'chats' && folder !== 'channels' ? (
                 <SquarePen className="h-[19px] w-[19px]" />
               ) : (
                 <Plus className="h-[20px] w-[20px]" />
@@ -3186,14 +3418,13 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             <button
               type="button"
               style={{ backgroundColor: accentColor }}
-              title={section === 'chats' ? 'Создать группу' : section === 'channels' ? 'Новый канал' : section === 'calls' ? 'Новый звонок' : 'Добавить контакт'}
+              title={section === 'chats' ? (folder === 'channels' ? 'Новый канал' : 'Создать группу') : section === 'calls' ? 'Новый звонок' : 'Добавить контакт'}
               onClick={() => {
                 if (section === 'chats') {
-                  setCreateGroupOpen(true);
+                  if (folder === 'channels') setCreateModal('channel');
+                  else setCreateGroupOpen(true);
                 } else {
-                  setCreateModal(
-                    section === 'channels' ? 'channel' : section === 'calls' ? 'call' : 'friend'
-                  );
+                  setCreateModal(section === 'calls' ? 'call' : 'friend');
                 }
               }}
               className="btn-tactile hidden h-8 w-8 items-center justify-center rounded-full text-white md:flex"
@@ -3266,28 +3497,40 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               const isBot = isBotUsername(u.username);
               return (
                 <div key={u.id} className={`flex items-center justify-between rounded-xl px-3 py-2 ${bgItem}`}>
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    {isBot ? (
-                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#0077FF] to-[#06B6D4] text-white">
-                        <BotIcon className="h-4 w-4" />
+                    <button
+                      type="button"
+                      onClick={() => setProfileUsername(u.username)}
+                      className="flex items-center gap-2.5 min-w-0 text-left"
+                    >
+                      {u.username.toLowerCase() === 'vondic' ? (
+                        <div className="shrink-0">
+                          <VondicLogo size={32} />
+                        </div>
+                      ) : isBot ? (
+                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#0077FF] to-[#06B6D4] text-white">
+                          <BotIcon className="h-4 w-4" />
+                        </div>
+                      ) : (
+                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#0077FF]/20 text-xs font-bold text-[#0077FF]">
+                          {(u.display_name || u.username)[0]?.toUpperCase()}
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-xs font-semibold">
+                          <span className="truncate">{u.display_name || u.username}</span>
+                          {isSystemBotUsername(u.username) ? (
+                            <span className="rounded bg-[#0088CC]/20 px-1 py-0.2 text-[9px] font-bold text-[#2AABEE]">
+                              СИСТЕМА
+                            </span>
+                          ) : isBot ? (
+                            <span className="rounded bg-[#0077FF]/20 px-1 py-0.2 text-[9px] font-bold text-[#4F9EFF]">
+                              BOT
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className={`truncate text-[11px] ${muted}`}>@{u.username}</div>
                       </div>
-                    ) : (
-                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#0077FF]/20 text-xs font-bold text-[#0077FF]">
-                        {(u.display_name || u.username)[0]?.toUpperCase()}
-                      </div>
-                    )}
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 text-xs font-semibold">
-                        <span className="truncate">{u.display_name || u.username}</span>
-                        {isBot && (
-                          <span className="rounded bg-[#0077FF]/20 px-1 py-0.2 text-[9px] font-bold text-[#4F9EFF]">
-                            BOT
-                          </span>
-                        )}
-                      </div>
-                      <div className={`truncate text-[11px] ${muted}`}>@{u.username}</div>
-                    </div>
-                  </div>
+                    </button>
                   <div className="flex shrink-0 gap-1.5">
                     <button
                       type="button"
@@ -3322,24 +3565,35 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             <div className={`px-2 pt-2 text-[11px] font-semibold ${muted}`}>
               Каналы ({searchResults.channels.length})
             </div>
-            {searchResults.channels.map((ch) => (
-              <button
-                key={ch.slug}
-                type="button"
-                onClick={() => {
-                  setSection('channels');
-                  setSelectedChannel(ch);
-                  setSearchQ('');
-                }}
-                className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left ${bgItem}`}
-              >
-                <Hash className="h-4 w-4 text-[#0077FF]" />
-                <div>
-                  <div className="text-xs font-semibold">{ch.title}</div>
-                  <div className={`text-[11px] ${muted}`}>{ch.subscribers} подписчиков</div>
-                </div>
-              </button>
-            ))}
+            {searchResults.channels.map((ch) => {
+              const isPriv = ch.is_private === 't' || ch.is_private === 'true';
+              return (
+                <button
+                  key={ch.slug}
+                  type="button"
+                  onClick={() => {
+                    setSection('chats');
+                    setSelectedChat(null);
+                    setSelectedChannel(ch);
+                    setSearchQ('');
+                  }}
+                  className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left ${bgItem}`}
+                >
+                  {isPriv ? <Lock className="h-4 w-4 shrink-0 text-amber-400" /> : <Hash className="h-4 w-4 shrink-0 text-[#0077FF]" />}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold">
+                      <span className="truncate">{ch.title}</span>
+                      {isPriv && (
+                        <span className="rounded bg-amber-500/15 px-1.5 py-0.2 text-[9px] font-semibold text-amber-400">
+                          Приватный
+                        </span>
+                      )}
+                    </div>
+                    <div className={`text-[11px] ${muted}`}>{ch.subscribers} подписчиков</div>
+                  </div>
+                </button>
+              );
+            })}
           </div>
         ) : (
           <>
@@ -3360,18 +3614,14 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                       ['groups', 'Группы'],
                     ] as const
                   ).map(([k, label]) => {
-                    const isActive = !activeCustomFolderId && k !== 'channels' && folder === k;
+                    const isActive = !activeCustomFolderId && folder === k;
                     return (
                       <button
                         key={k}
                         type="button"
                         onClick={() => {
                           setActiveCustomFolderId(null);
-                          if (k === 'channels') {
-                            setSection('channels');
-                          } else {
-                            setFolder(k);
-                          }
+                          setFolder(k);
                         }}
                         className={`relative shrink-0 px-2.5 pb-2.5 pt-1 text-center text-xs font-medium transition-colors ${
                           isActive ? brandText : `${muted} ${hoverText}`
@@ -3433,12 +3683,13 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             )}
 
             <div className="scroll-contain min-h-0 flex-1 overflow-y-auto px-2 pb-3 space-y-0.5">
-              {section === 'chats' && (
+              {section === 'chats' && folder !== 'channels' && (
                 <>
                   <button
                     type="button"
                     onClick={() => {
                       const existingSaved = chats.find((c) => c.id === `saved_${active.username}`);
+                      setSelectedChannel(null);
                       setSelectedChat(
                         existingSaved || { id: `saved_${active.username}`, title: 'Избранное', is_group: 'false' }
                       );
@@ -3458,6 +3709,53 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                       <div className={`truncate text-xs ${muted}`}>Личные заметки и медиа</div>
                     </div>
                   </button>
+
+                  {(() => {
+                    const vondicChat = chats.find(
+                      (c) => (getDmPeer(c, active.username) || '').toLowerCase() === 'vondic'
+                    );
+                    const vondicUnread = vondicChat ? unreadCounts[vondicChat.id] || 0 : 0;
+                    const isVondicSelected = Boolean(
+                      selectedChat && (getDmPeer(selectedChat, active.username) || '').toLowerCase() === 'vondic'
+                    );
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedChannel(null);
+                          if (vondicChat) setSelectedChat(vondicChat);
+                          else handleOpenDirectChat('Vondic');
+                        }}
+                        className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ${
+                          isVondicSelected ? bgActive : bgItem
+                        }`}
+                      >
+                        <div className="relative flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full">
+                          <VondicLogo size={44} />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <span className="truncate text-sm font-semibold">Вондик</span>
+                              <span className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[9px] font-bold ${dark ? 'bg-[#2AABEE]/20 text-[#2AABEE]' : 'bg-[#E8F6FE] text-[#0088CC]'}`}>
+                                <ShieldCheck className="h-2.5 w-2.5" />
+                                СИСТЕМА
+                              </span>
+                            </div>
+                            {vondicUnread > 0 && (
+                              <span
+                                style={{ backgroundColor: accentColor }}
+                                className="inline-flex min-w-[18px] items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-bold text-white"
+                              >
+                                {vondicUnread > 99 ? '99+' : vondicUnread}
+                              </span>
+                            )}
+                          </div>
+                          <div className={`truncate text-xs ${muted}`}>Коды входа, безопасность и заявки</div>
+                        </div>
+                      </button>
+                    );
+                  })()}
 
                   <button
                     type="button"
@@ -3495,7 +3793,10 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                       <button
                         key={c.id}
                         type="button"
-                        onClick={() => setSelectedChat(c)}
+                        onClick={() => {
+                          setSelectedChannel(null);
+                          setSelectedChat(c);
+                        }}
                         className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ${
                           selectedChat?.id === c.id ? bgActive : bgItem
                         }`}
@@ -3618,39 +3919,69 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 </>
               )}
 
-              {section === 'channels' &&
-                (myChannels.length === 0 ? (
-                  <div className={`px-4 py-8 text-center text-xs ${muted}`}>
-                    <Megaphone className="mx-auto mb-2 h-7 w-7 opacity-40" />
-                    <div className="font-medium">У вас пока нет подписок</div>
-                    <p className="mt-1 leading-relaxed">
-                      Найдите канал через глобальный поиск выше и нажмите «Подписаться», либо создайте свой кнопкой «+».
-                    </p>
-                  </div>
+              {section === 'chats' && !activeCustomFolderId && (folder === 'all' || folder === 'channels') && (
+                myChannels.length === 0 ? (
+                  folder === 'channels' ? (
+                    <div className={`px-4 py-8 text-center text-xs ${muted}`}>
+                      <Megaphone className="mx-auto mb-2 h-7 w-7 opacity-40" />
+                      <div className="font-medium">У вас пока нет каналов</div>
+                      <p className="mt-1 leading-relaxed">
+                        Найдите канал через поиск или создайте свой кнопкой «+».
+                      </p>
+                    </div>
+                  ) : null
                 ) : (
-                  myChannels.map((ch) => (
-                    <button
-                      key={ch.slug}
-                      type="button"
-                      onClick={() => setSelectedChannel(ch)}
-                      className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ${
-                        selectedChannel?.slug === ch.slug ? bgActive : bgItem
-                      }`}
-                    >
-                      <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#0088CC] text-white">
-                        {ch.avatar_url ? (
-                          <SecureAvatarImg url={ch.avatar_url} alt={ch.title} className="h-11 w-11 rounded-full object-cover" />
-                        ) : (
-                          <Hash className="h-5 w-5" />
-                        )}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-sm font-semibold">{ch.title}</div>
-                        <div className={`text-xs ${muted}`}>{ch.subscribers} подписчиков</div>
-                      </div>
-                    </button>
-                  ))
-                ))}
+                  myChannels.map((ch) => {
+                    const isOwner = ch.owner === active.username;
+                    const isSub = isOwner || subscribedChannels.includes(ch.slug);
+                    const isPriv = ch.is_private === 't' || ch.is_private === 'true';
+                    const isPendingLocked = !isSub && pendingChannelSlugs.includes(ch.slug);
+                    return (
+                      <button
+                        key={`ch_${ch.slug}`}
+                        type="button"
+                        onClick={() => {
+                          if (isPendingLocked) {
+                            toast.info(`Заявка в канал «${ch.title}» на рассмотрении у владельца`);
+                            return;
+                          }
+                          setSelectedChat(null);
+                          setSelectedChannel(ch);
+                        }}
+                        className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ${
+                          isPendingLocked
+                            ? 'cursor-not-allowed opacity-45 grayscale-[35%]'
+                            : selectedChannel?.slug === ch.slug
+                              ? bgActive
+                              : bgItem
+                        }`}
+                      >
+                        <div className={`relative flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full text-white ${isPendingLocked ? 'bg-[#64748B]' : 'bg-[#0088CC]'}`}>
+                          {ch.avatar_url ? (
+                            <SecureAvatarImg url={ch.avatar_url} alt={ch.title} className="h-11 w-11 rounded-full object-cover" />
+                          ) : isPriv ? (
+                            <Lock className="h-4 w-4" />
+                          ) : (
+                            <Megaphone className="h-4 w-4" />
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <Megaphone className={`h-3.5 w-3.5 shrink-0 ${isPendingLocked ? muted : brandText}`} />
+                            <span className="truncate text-sm font-semibold">{ch.title}</span>
+                            {isPriv && <Lock className={`h-3 w-3 shrink-0 ${isPendingLocked ? 'text-amber-400' : muted}`} />}
+                          </div>
+                          <div className={`truncate text-xs ${isPendingLocked ? 'text-amber-400' : muted}`}>
+                            {isPendingLocked
+                              ? 'Заявка на рассмотрении · недоступен'
+                              : `${ch.subscribers} подписчиков`}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })
+                )
+              )}
 
               {section === 'calls' &&
                 calls.map((room) => {
@@ -3729,7 +4060,11 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                   const isOnline = onlineUsers.includes(other);
                   return (
                     <div key={f.id} className={`flex items-center justify-between rounded-xl px-3 py-2.5 ${bgItem}`}>
-                      <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setProfileUsername(other)}
+                        className="flex items-center gap-3 text-left"
+                      >
                         <div className="relative flex h-10 w-10 items-center justify-center rounded-full bg-[#54A9EB] text-xs font-semibold text-white">
                           {other[0]?.toUpperCase()}
                           <span
@@ -3739,7 +4074,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                           />
                         </div>
                         <div>
-                          <div className="text-sm font-semibold">@{other}</div>
+                          <div className="text-sm font-semibold hover:underline">@{other}</div>
                           <div className={`text-xs ${isOnline ? 'text-[#22A06B]' : muted}`}>
                             {f.status === 'accepted'
                               ? isOnline
@@ -3752,7 +4087,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                                 : 'Ожидает ответа'}
                           </div>
                         </div>
-                      </div>
+                      </button>
                       <div className="flex items-center gap-1.5">
                         {incoming && (
                           <button
@@ -4148,11 +4483,22 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setChatSettingsOpen(true)}
-                  title="Настройки и персонализация чата"
+                  onClick={() => {
+                    const peer = getDmPeer(selectedChat, active.username);
+                    if (peer && selectedChat.is_group !== 't' && selectedChat.is_group !== 'true') {
+                      setProfileUsername(peer);
+                    } else {
+                      setChatSettingsOpen(true);
+                    }
+                  }}
+                  title="Профиль и настройки"
                   className={`flex min-w-0 items-center gap-3 rounded-xl px-1.5 py-1 text-left transition-colors ${bgItem}`}
                 >
-                  {selectedChat.avatar_url ? (
+                  {(getDmPeer(selectedChat, active.username) || '').toLowerCase() === 'vondic' ? (
+                    <div className="shrink-0">
+                      <VondicLogo size={36} />
+                    </div>
+                  ) : selectedChat.avatar_url ? (
                     <SecureAvatarImg
                       url={selectedChat.avatar_url}
                       alt={getChatDisplayTitle(selectedChat, active.username)}
@@ -4175,11 +4521,24 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                           E2EE
                         </span>
                       )}
-                      {selectedChatIsBot && (
-                        <span className="rounded bg-[#0077FF]/20 px-1.5 py-0.5 text-[9px] font-bold text-[#3390EC]">
-                          BOT
-                        </span>
-                      )}
+                      {(() => {
+                        const peer = getDmPeer(selectedChat, active.username);
+                        if (peer && isSystemBotUsername(peer)) {
+                          return (
+                            <span className="rounded bg-[#0088CC]/20 px-1.5 py-0.5 text-[9px] font-bold text-[#2AABEE]">
+                              СИСТЕМА
+                            </span>
+                          );
+                        }
+                        if (selectedChatIsBot) {
+                          return (
+                            <span className="rounded bg-[#0077FF]/20 px-1.5 py-0.5 text-[9px] font-bold text-[#3390EC]">
+                              BOT
+                            </span>
+                          );
+                        }
+                        return null;
+                      })()}
                       {(selectedChat.pinned === 't' || selectedChat.pinned === 'true') && (
                         <Pin className="h-3 w-3 shrink-0 text-[#4F9EFF]" />
                       )}
@@ -4274,6 +4633,20 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                     </button>
                   </>
                 )}
+                {(() => {
+                  const dmPeer = getDmPeer(selectedChat, active.username);
+                  if (!dmPeer || selectedChat.is_group === 't' || selectedChat.is_group === 'true') return null;
+                  return (
+                    <button
+                      type="button"
+                      title="Профиль пользователя"
+                      onClick={() => setProfileUsername(dmPeer)}
+                      className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-xl ${muted} ${bgItem} hover:text-[#2AABEE]`}
+                    >
+                      <User className="h-4 w-4" />
+                    </button>
+                  );
+                })()}
                 <button
                   type="button"
                   title="Настройки и оформление чата"
@@ -4553,14 +4926,22 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                         }`}
                       >
                         {!mine && !isSticker && (
-                          <div className="mb-0.5 flex items-center gap-1.5 text-[11px] font-semibold text-[#3390EC]">
-                            <span>@{m.author}</span>
-                            {isBotUsername(m.author) && (
+                          <button
+                            type="button"
+                            onClick={() => setProfileUsername(m.author)}
+                            className="mb-0.5 flex items-center gap-1.5 text-[11px] font-semibold text-[#3390EC] hover:underline"
+                          >
+                            <span>{m.author.toLowerCase() === 'vondic' ? 'Вондик' : `@${m.author}`}</span>
+                            {isSystemBotUsername(m.author) ? (
+                              <span className="rounded bg-[#0088CC]/20 px-1 py-0.2 text-[9px] font-bold text-[#2AABEE]">
+                                СИСТЕМА
+                              </span>
+                            ) : isBotUsername(m.author) ? (
                               <span className="rounded bg-[#0077FF]/20 px-1 py-0.2 text-[9px] font-bold text-[#4F9EFF]">
                                 BOT
                               </span>
-                            )}
-                          </div>
+                            ) : null}
+                          </button>
                         )}
                         {m.forwarded_from && (
                           <div className={`mb-1 flex items-center gap-1 text-[11px] font-medium ${mine ? 'text-white/80' : 'text-[#4F9EFF]'}`}>
@@ -4594,7 +4975,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                                   token={active.token}
                                   highlightQuery={chatSearchOpen ? chatSearchQ : ''}
                                   onOpenLightbox={(item) => setLightboxItem(item)}
-                                  onMentionClick={(uname) => handleOpenDirectChat(uname)}
+                                  onMentionClick={(uname) => setProfileUsername(uname)}
                                   onCallBack={() => handleStartChatCall({ withVideo: false })}
                                 />
                               )}
@@ -5138,18 +5519,14 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             <header className={`safe-top flex min-h-[56px] shrink-0 items-center justify-between border-b px-3.5 py-2 sm:px-5 ${bgSurface}`}>
               <div className="flex items-center gap-2.5 sm:gap-3">
                 <VondicLogo size={26} />
-                <div>
-                  <div className="text-base font-bold sm:text-sm sm:font-semibold">Новости</div>
-                  <div className={`text-[11px] ${muted}`}>
-                    {newsReplayMode ? 'Повторный просмотр всех постов' : 'Новые посты каналов вперемешку'}
-                  </div>
-                </div>
+                <div className="text-base font-bold sm:text-sm sm:font-semibold">Новости</div>
               </div>
               <button
                 type="button"
                 disabled={newsLoading}
                 onClick={() => {
                   setNewsReplayMode(false);
+                  setNewsScrolledToEnd(false);
                   loadNewsFeed({ reset: true, replay: false });
                 }}
                 className={`btn-tactile inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium ${dividerBorder} ${muted} ${bgItem} ${hoverText}`}
@@ -5160,10 +5537,15 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             </header>
 
             <div
+              ref={newsFeedRef}
               onScroll={(e) => {
                 const el = e.currentTarget;
-                if (el.scrollHeight - el.scrollTop - el.clientHeight < 220 && newsHasMore && !newsLoading) {
+                const distToBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+                if (distToBottom < 220 && newsHasMore && !newsLoading) {
                   loadNewsFeed({ reset: false, replay: newsReplayMode });
+                }
+                if (distToBottom < 80 && !newsHasMore && newsPosts.length > 0) {
+                  setNewsScrolledToEnd(true);
                 }
               }}
               className="scroll-contain min-h-0 flex-1 overflow-y-auto p-3 sm:p-5 space-y-3.5 sm:space-y-4"
@@ -5177,6 +5559,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 return (
                   <article
                     key={p.id}
+                    data-news-post-id={p.id}
                     className={`mx-auto max-w-2xl rounded-2xl border p-4 shadow-xs ${
                       dark ? 'border-[#232E3C] bg-[#17212B]' : 'border-[#EAECEF] bg-white'
                     }`}
@@ -5186,7 +5569,8 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                         type="button"
                         onClick={() => {
                           if (ch) {
-                            setSection('channels');
+                            setSection('chats');
+                            setSelectedChat(null);
                             setSelectedChannel(ch);
                           }
                         }}
@@ -5306,7 +5690,13 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                                 className={`rounded-xl px-3 py-2 text-xs ${dark ? 'bg-[#17212B]' : 'bg-white border border-[#EAECEF]'}`}
                               >
                                 <div className="flex items-center justify-between gap-2">
-                                  <span className={`font-semibold ${brandText}`}>@{c.author}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setProfileUsername(c.author)}
+                                    className={`font-semibold hover:underline ${brandText}`}
+                                  >
+                                    @{c.author}
+                                  </button>
                                   <span className={`text-[10px] ${muted}`}>{fmtTime(c.created_at)}</span>
                                 </div>
                                 <div className="mt-0.5 whitespace-pre-wrap [overflow-wrap:anywhere]">{c.text}</div>
@@ -5350,7 +5740,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 </div>
               )}
 
-              {!newsLoading && !newsHasMore && (newsPosts.length === 0 || newsAllSeen || !newsReplayMode) && (
+              {newsLoadedOnce && !newsLoading && (newsPosts.length === 0 || (!newsHasMore && newsScrolledToEnd)) && (
                 <div
                   className={`mx-auto max-w-md rounded-2xl border p-8 text-center ${
                     dark ? 'border-[#232E3C] bg-[#17212B]' : 'border-[#EAECEF] bg-white'
@@ -5367,7 +5757,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                     type="button"
                     onClick={() => {
                       setNewsReplayMode(true);
-                      setNewsAllSeen(false);
+                      setNewsScrolledToEnd(false);
                       loadNewsFeed({ reset: true, replay: true });
                     }}
                     style={{ backgroundColor: accentColor }}
@@ -5380,7 +5770,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               )}
             </div>
           </>
-        ) : !callExpanded && section === 'channels' && selectedChannel ? (
+        ) : !callExpanded && selectedChannel ? (
           <>
             <header className={`safe-top flex min-h-[56px] shrink-0 items-center justify-between gap-1 border-b px-2.5 py-1.5 sm:px-4 ${bgSurface}`}>
               <div className="flex min-w-0 items-center gap-1.5 sm:gap-3">
@@ -5428,27 +5818,96 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 {(() => {
                   const isOwner = selectedChannel.owner === active.username;
                   const isSub = isOwner || subscribedChannels.includes(selectedChannel.slug);
+                  const isPriv = selectedChannel.is_private === 't' || selectedChannel.is_private === 'true';
+                  const isPending = !isSub && pendingChannelSlugs.includes(selectedChannel.slug);
                   return (
                     <button
                       type="button"
                       onClick={() => handleToggleChannelSubscription(selectedChannel)}
-                      style={!isSub ? { backgroundColor: accentColor } : undefined}
+                      style={!isSub && !isPending ? { backgroundColor: accentColor } : undefined}
                       className={`btn-tactile inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors ${
-                        isSub
+                        isSub || isPending
                           ? dark
                             ? 'border border-[#2E3C4E] bg-[#1F2C39] text-[#F5F7FA] hover:bg-[#243444]'
                             : 'border border-[#D8DDE3] bg-white text-[#222222] hover:border-[#0088CC]'
                           : 'text-white'
                       }`}
                     >
-                      {isSub ? <Check className="h-3.5 w-3.5 text-[#22A06B]" /> : <Bell className="h-3.5 w-3.5" />}
-                      <span>{isOwner ? 'Ваш канал' : isSub ? 'Вы подписаны' : 'Подписаться'}</span>
+                      {isSub ? (
+                        <Check className="h-3.5 w-3.5 text-[#22A06B]" />
+                      ) : isPending ? (
+                        <Clock className="h-3.5 w-3.5 text-amber-400" />
+                      ) : isPriv ? (
+                        <Lock className="h-3.5 w-3.5" />
+                      ) : (
+                        <Bell className="h-3.5 w-3.5" />
+                      )}
+                      <span>
+                        {isOwner
+                          ? 'Ваш канал'
+                          : isSub
+                            ? 'Вы подписаны'
+                            : isPending
+                              ? 'Заявка отправлена'
+                              : isPriv
+                                ? 'Подать заявку'
+                                : 'Подписаться'}
+                      </span>
                     </button>
                   );
                 })()}
               </div>
             </header>
 
+            {(() => {
+              const isOwner = !selectedChannel.owner || selectedChannel.owner === active.username;
+              const isSub = isOwner || subscribedChannels.includes(selectedChannel.slug);
+              const isPriv = selectedChannel.is_private === 't' || selectedChannel.is_private === 'true';
+              const isPending = !isSub && pendingChannelSlugs.includes(selectedChannel.slug);
+              if (isPriv && !isSub) {
+                return (
+                  <div className="flex min-h-0 flex-1 flex-col items-center justify-center p-6 text-center">
+                    <div
+                      className={`w-full max-w-sm rounded-3xl border p-6 shadow-sm ${
+                        dark ? 'border-[#232E3C] bg-[#17212B]' : 'border-[#EAECEF] bg-white'
+                      }`}
+                    >
+                      <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-amber-500/15 text-amber-400">
+                        <Lock className="h-6 w-6" />
+                      </div>
+                      <h3 className="text-base font-bold">{selectedChannel.title}</h3>
+                      <p className={`mt-1 text-xs ${muted}`}>
+                        Приватный канал · {selectedChannel.subscribers} подписчиков
+                      </p>
+                      {selectedChannel.description && (
+                        <p className={`mt-2.5 text-xs leading-relaxed ${muted}`}>
+                          {selectedChannel.description}
+                        </p>
+                      )}
+                      <p className={`mt-3 text-xs leading-relaxed ${muted}`}>
+                        {isPending
+                          ? 'Ваша заявка отправлена владельцу канала через системного бота Вондик. Как только её примут, канал откроется автоматически.'
+                          : 'Чтобы читать публикации этого канала, отправьте заявку владельцу.'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleChannelSubscription(selectedChannel)}
+                        style={!isPending ? { backgroundColor: accentColor } : undefined}
+                        className={`btn-tactile mt-5 w-full rounded-full py-2.5 text-xs font-semibold transition-colors ${
+                          isPending
+                            ? dark
+                              ? 'border border-[#2E3C4E] bg-[#1F2C39] text-amber-300 hover:bg-[#243444]'
+                              : 'border border-[#D8DDE3] bg-[#F5F7FA] text-amber-700'
+                            : 'text-white'
+                        }`}
+                      >
+                        {isPending ? 'Заявка на рассмотрении (отозвать)' : 'Подать заявку на вступление'}
+                      </button>
+                    </div>
+                  </div>
+                );
+              }
+              return (
             <div
               ref={channelListRef}
               onScroll={(e) => {
@@ -5621,7 +6080,13 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                                   className={`rounded-xl px-3 py-2 text-xs ${dark ? 'bg-[#17212B]' : 'bg-white border border-[#EAECEF]'}`}
                                 >
                                   <div className="flex items-center justify-between gap-2">
-                                    <span className={`font-semibold ${brandText}`}>@{c.author}</span>
+                                    <button
+                                    type="button"
+                                    onClick={() => setProfileUsername(c.author)}
+                                    className={`font-semibold hover:underline ${brandText}`}
+                                  >
+                                    @{c.author}
+                                  </button>
                                     <span className={`text-[10px] ${muted}`}>{fmtTime(c.created_at)}</span>
                                   </div>
                                   <div className="mt-0.5 whitespace-pre-wrap [overflow-wrap:anywhere]">{c.text}</div>
@@ -5660,6 +6125,8 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               })()}
               <div ref={channelBottomRef} />
             </div>
+              );
+            })()}
 
             {!selectedChannel.owner || selectedChannel.owner === active.username ? (
               <div className={`relative shrink-0 border-t ${bgSurface}`}>
@@ -5842,15 +6309,27 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               <div className={`safe-bottom-pad shrink-0 border-t px-4 pt-2.5 text-center ${bgSurface}`}>
                 {(() => {
                   const isSub = subscribedChannels.includes(selectedChannel.slug);
+                  const isPriv = selectedChannel.is_private === 't' || selectedChannel.is_private === 'true';
+                  const isPending = !isSub && pendingChannelSlugs.includes(selectedChannel.slug);
                   return (
                     <button
                       type="button"
                       onClick={() => handleToggleChannelSubscription(selectedChannel)}
                       className={`btn-tactile w-full rounded-xl py-2 text-sm font-medium transition-colors ${
-                        isSub ? `${brandText} ${bgItem}` : 'bg-[#0088CC] text-white'
+                        isSub
+                          ? `${brandText} ${bgItem}`
+                          : isPending
+                            ? 'text-amber-400 hover:bg-amber-500/10'
+                            : 'bg-[#0088CC] text-white'
                       }`}
                     >
-                      {isSub ? 'Отписаться от канала' : 'Подписаться на канал'}
+                      {isSub
+                        ? 'Отписаться от канала'
+                        : isPending
+                          ? 'Заявка на рассмотрении · Отозвать'
+                          : isPriv
+                            ? 'Подать заявку на вступление'
+                            : 'Подписаться на канал'}
                     </button>
                   );
                 })()}
@@ -6329,6 +6808,41 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
         </div>
       )}
 
+      {profileUsername && (
+        <UserProfileModal
+          username={profileUsername}
+          myUsername={active.username}
+          token={active.token}
+          dark={dark}
+          accentColor={accentColor}
+          isOnline={onlineUsers.includes(profileUsername)}
+          lastSeenMs={lastSeenMap[profileUsername]}
+          isFriend={friends.some(
+            (f) =>
+              f.status === 'accepted' &&
+              (f.user_name === profileUsername || f.friend_name === profileUsername)
+          )}
+          onClose={() => setProfileUsername(null)}
+          onMessage={(u) => handleOpenDirectChat(u)}
+          onCall={async (u, withVideo) => {
+            await handleOpenDirectChat(u);
+            setTimeout(() => handleStartChatCall({ withVideo }), 120);
+          }}
+          onAddFriend={async (u) => {
+            const res = await fetch(`${API_BASE}/api/friends/request`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ token: active.token, friend_username: u }),
+            });
+            const d = await res.json();
+            if (d.error) toast.error(d.message);
+            else toast.success(`Заявка отправлена @${u}`);
+          }}
+          onOpenSettings={() => onNavigate('/settings')}
+          onOpenUser={(u) => setProfileUsername(u)}
+        />
+      )}
+
       {createModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
@@ -6361,6 +6875,46 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               }
               className={`w-full rounded-xl px-3.5 py-2.5 text-sm focus:outline-none ${bgInput}`}
             />
+            {createModal === 'channel' && (
+              <div className="mt-3 space-y-1.5">
+                <div className={`text-[11px] font-medium ${muted}`}>Тип канала</div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setNewChannelPrivate(false)}
+                    className={`btn-tactile flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-colors ${
+                      !newChannelPrivate
+                        ? dark
+                          ? 'border-[#2AABEE] bg-[#2AABEE]/15 text-[#2AABEE]'
+                          : 'border-[#0088CC] bg-[#E8F6FE] text-[#0088CC]'
+                        : `${dividerBorder} ${muted}`
+                    }`}
+                  >
+                    <Globe className="h-3.5 w-3.5" />
+                    <span>Публичный</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNewChannelPrivate(true)}
+                    className={`btn-tactile flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-colors ${
+                      newChannelPrivate
+                        ? dark
+                          ? 'border-[#2AABEE] bg-[#2AABEE]/15 text-[#2AABEE]'
+                          : 'border-[#0088CC] bg-[#E8F6FE] text-[#0088CC]'
+                        : `${dividerBorder} ${muted}`
+                    }`}
+                  >
+                    <Lock className="h-3.5 w-3.5" />
+                    <span>Приватный</span>
+                  </button>
+                </div>
+                <p className={`text-[11px] ${muted}`}>
+                  {newChannelPrivate
+                    ? 'Вход только по заявке (заявки приходят вам в системный бот Вондик).'
+                    : 'Открытый канал — любой может найти и подписаться сразу.'}
+                </p>
+              </div>
+            )}
             <button
               type="submit"
               style={{ backgroundColor: accentColor }}
@@ -6388,7 +6942,6 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
           {(
             [
               ['chats', MessageCircle, 'Чаты'],
-              ['channels', Megaphone, 'Каналы'],
               ['news', Newspaper, 'Новости'],
               ['calls', Phone, 'Звонки'],
             ] as const
@@ -6404,6 +6957,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                   setSelectedChannel(null);
                   if (key === 'news') {
                     setNewsReplayMode(false);
+                    setNewsScrolledToEnd(false);
                     loadNewsFeed({ reset: true, replay: false });
                   }
                 }}

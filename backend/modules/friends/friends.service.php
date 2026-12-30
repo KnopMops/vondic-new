@@ -62,12 +62,19 @@ function friends_service_accept(string $token, string $requestId): string {
     if ($me === "") {
         return json_error("unauthorized", "Требуется авторизация");
     }
+    $fq = orm_table("friendships");
+    $fq->where("id", $requestId);
+    $fq->limit(1);
+    $row = pg_first_row($fq->selectJson());
+
     $q = orm_table("friendships");
     $q->where("id", $requestId);
     $q->where("friend_name", $me);
     $q->update(["status" => "accepted"]);
     $out = json_ok([
         "id" => $requestId,
+        "user_name" => $row["user_name"],
+        "friend_name" => $me,
         "status" => "accepted"
     ]);
     ws_broadcast("{\"event\":\"friend.update\",\"data\":" . $out . "}");
@@ -79,10 +86,20 @@ function friends_service_remove(string $token, string $requestId): string {
     if ($me === "") {
         return json_error("unauthorized", "Требуется авторизация");
     }
+    $fq = orm_table("friendships");
+    $fq->where("id", $requestId);
+    $fq->limit(1);
+    $row = pg_first_row($fq->selectJson());
+
     $q = orm_table("friendships");
     $q->where("id", $requestId);
     $q->delete();
-    $out = json_ok(["id" => $requestId, "removed" => "true"]);
+    $out = json_ok([
+        "id" => $requestId,
+        "user_name" => $row["user_name"],
+        "friend_name" => $row["friend_name"],
+        "removed" => "true"
+    ]);
     ws_broadcast("{\"event\":\"friend.update\",\"data\":" . $out . "}");
     return $out;
 }

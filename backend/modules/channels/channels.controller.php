@@ -7,7 +7,8 @@ function channels_controller_create(Request $req): string {
         $req->param("token"),
         trim($req->param("slug")),
         trim($req->param("title")),
-        trim($req->param("description"))
+        trim($req->param("description")),
+        trim($req->param("is_private"))
     );
 }
 
@@ -27,6 +28,14 @@ function channels_controller_my_subscriptions(Request $req): string {
     return channels_service_my_subscriptions($req->token());
 }
 
+function channels_controller_my_requests(Request $req): string {
+    return channels_service_my_requests($req->token());
+}
+
+function channels_controller_cancel_request(Request $req): string {
+    return channels_service_cancel_request($req->token(), trim($req->param("slug")));
+}
+
 function channels_controller_publish(Request $req): string {
     return channels_service_publish($req->param("token"), trim($req->param("slug")), trim($req->param("text")));
 }
@@ -36,7 +45,7 @@ function channels_controller_posts(Request $req): string {
     $limitStr = trim($req->query("limit"));
     $beforeTs = ($beforeStr !== "") ? to_int($beforeStr) : 0;
     $lim = ($limitStr !== "") ? to_int($limitStr) : 25;
-    return channels_service_posts($req->query("slug"), $beforeTs, $lim);
+    return channels_service_posts($req->query("slug"), $beforeTs, $lim, $req->token());
 }
 
 function channels_controller_news_feed(Request $req): string {
@@ -53,7 +62,8 @@ function channels_controller_update(Request $req): string {
         trim($req->param("slug")),
         trim($req->param("title")),
         trim($req->param("description")),
-        trim($req->param("avatar_url"))
+        trim($req->param("avatar_url")),
+        trim($req->param("is_private"))
     );
 }
 

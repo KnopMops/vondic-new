@@ -702,7 +702,6 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
                 <div className="pt-4 border-t border-white/[0.07] space-y-2.5">
                   <div className="flex items-center justify-between">
                     <h3 className="text-sm font-semibold">Активные сессии и устройства ({sessions.length})</h3>
-                    <span className="text-[11px] text-[#8A94A6]">Сверка IP и страны при входе</span>
                   </div>
                   {sessions.length === 0 ? (
                     <div className="rounded-xl border border-white/[0.06] bg-[#0D1017] p-3 text-xs text-[#8A94A6]">
@@ -821,19 +820,14 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
 
             {tab === 'oauth' && (
               <div className="space-y-5">
-                <div>
-                  <h2 className="text-lg font-semibold">OAuth-приложения и Public API</h2>
-                  <p className="mt-1 text-xs text-[#8A94A6]">
-                    Используйте ваш API-ключ в заголовке <code className="text-white">X-API-Key</code> для доступа к Public API (<code className="text-white">/public/v1/auth/me</code>, <code className="text-white">/public/v1/oauth/*</code>, <code className="text-white">/public/v1/bot/*</code>) и создавайте OAuth-приложения для кнопки «Войти через Vondic».
-                  </p>
-                </div>
+                <h2 className="text-lg font-semibold">OAuth и Public API</h2>
 
                 {/* Personal Public API Key */}
                 <div className="rounded-2xl border border-[#0077FF]/30 bg-[#0D1017] p-4 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <KeyRound className="h-4 w-4 text-[#4F9EFF]" />
-                      <span className="text-xs font-semibold text-white">Ваш Public API-ключ (X-API-Key)</span>
+                      <span className="text-xs font-semibold text-white">Public API-ключ (X-API-Key)</span>
                     </div>
                     <button
                       type="button"
@@ -869,7 +863,7 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
                     <input
                       type="text"
                       readOnly
-                      value={personalApiKey || 'Загрузка API-ключа...'}
+                      value={personalApiKey || 'Загрузка...'}
                       onFocus={(e) => e.currentTarget.select()}
                       className="flex-1 rounded-xl border border-white/10 bg-[#151821] px-3.5 py-2.5 font-mono text-xs text-[#34D399] focus:border-[#0077FF] focus:outline-none"
                     />
@@ -878,7 +872,7 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
                       disabled={!personalApiKey}
                       onClick={() => {
                         navigator.clipboard?.writeText(personalApiKey);
-                        toast.success('Public API-ключ скопирован');
+                        toast.success('API-ключ скопирован');
                       }}
                       style={{ backgroundColor: accent }}
                       className="btn-tactile inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2.5 text-xs font-semibold text-white disabled:opacity-50"
@@ -886,9 +880,6 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
                       <Copy className="h-3.5 w-3.5" />
                       <span>Копировать</span>
                     </button>
-                  </div>
-                  <div className="text-[11px] text-[#8A94A6]">
-                    Передавайте этот ключ в заголовке <code className="text-white">X-API-Key</code> при обращении со сторонних сайтов и серверов к <code className="text-white">{API_BASE}/public/v1/auth/me</code>.
                   </div>
                 </div>
 
@@ -960,7 +951,7 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
                   </div>
                   {oauthApps.length === 0 ? (
                     <div className="rounded-xl border border-white/[0.06] bg-[#0D1017] p-4 text-xs text-[#8A94A6]">
-                      У вас пока нет OAuth-приложений. Создайте первое выше, чтобы получить `client_id`, `client_secret` и `X-API-Key`.
+                      Нет приложений
                     </div>
                   ) : (
                     oauthApps.map((app) => {

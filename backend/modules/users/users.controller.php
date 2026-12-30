@@ -24,7 +24,8 @@ function users_controller_by_username(Request $req): string {
     if ($uname === "") {
         return json_error("validation_error", "Укажите username");
     }
-    return users_service_get_profile($uname);
+    $viewer = auth_get_user($req->token());
+    return users_service_get_profile($uname, false, $viewer);
 }
 
 function users_controller_setup(Request $req): string {

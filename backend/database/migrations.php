@@ -189,5 +189,18 @@ function db_migrate(): void {
         log_info("Миграция v14_web_push применена");
     }
 
+    if (!db_migration_applied("v15_system_bot_private_channels_botmod")) {
+        pg_sql("INSERT INTO users (id, username, display_name, password_hash, bio, avatar_url, setup_complete, created_at) VALUES ('sys_vondic', 'Vondic', 'Вондик', 'system_locked', 'Официальный системный бот Vondic: уведомления о входах, коды подтверждения и заявки в каналы', '/logo.png', TRUE, 1) ON CONFLICT (username) DO NOTHING");
+        pg_sql("ALTER TABLE bots ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE bots ADD COLUMN IF NOT EXISTS avatar_url TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE bots ADD COLUMN IF NOT EXISTS commands TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE channels ADD COLUMN IF NOT EXISTS is_private BOOLEAN NOT NULL DEFAULT FALSE");
+        pg_sql("CREATE TABLE IF NOT EXISTS channel_join_requests (id TEXT PRIMARY KEY, channel_slug TEXT NOT NULL, username TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at BIGINT NOT NULL)");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_ch_req_slug ON channel_join_requests (channel_slug, status)");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_ch_req_user ON channel_join_requests (username, status)");
+        db_migration_mark("v15_system_bot_private_channels_botmod");
+        log_info("Миграция v15_system_bot_private_channels_botmod применена");
+    }
+
     log_info("Схема PostgreSQL актуальна (versioned migrations)");
 }

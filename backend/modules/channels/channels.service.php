@@ -1,6 +1,6 @@
 <?php
 
-function channels_service_create(string $token, string $slug, string $title, string $description): string {
+function channels_service_create(string $token, string $slug, string $title, string $description, string $isPrivate = "false"): string {
     $me = auth_get_user($token);
     if ($me === "") {
         return json_error("unauthorized", "Требуется авторизация");
@@ -11,6 +11,7 @@ function channels_service_create(string $token, string $slug, string $title, str
         return json_error("validation_error", "Укажите slug и название канала");
     }
     $cleanSlug = pg_ident($slug);
+    $priv = ($isPrivate === "true" || $isPrivate === "1" || $isPrivate === "t") ? "true" : "false";
     $ins = orm_table("channels");
     $ins->insert([
         "slug" => $cleanSlug,
@@ -19,6 +20,7 @@ function channels_service_create(string $token, string $slug, string $title, str
         "owner" => $me,
         "subscribers" => "1",
         "verified" => "false",
+        "is_private" => $priv,
         "created_at" => now_ms()
     ]);
     $subIns = orm_table("channel_subscriptions");
@@ -28,19 +30,22 @@ function channels_service_create(string $token, string $slug, string $title, str
         "username" => $me,
         "created_at" => now_ms()
     ]);
-    return json_created([
+    $out = json_created([
         "slug" => $cleanSlug,
         "title" => $safeTitle,
         "description" => $safeDesc,
         "avatar_url" => "",
         "owner" => $me,
-        "subscribers" => "1"
+        "subscribers" => "1",
+        "is_private" => $priv
     ]);
+    ws_broadcast("{\"event\":\"channel.created\",\"data\":" . $out . "}");
+    return $out;
 }
 
 function channels_service_list(): string {
     $q = orm_table("channels");
-    $q->select("slug, title, description, avatar_url, owner, subscribers, verified");
+    $q->select("slug, title, description, avatar_url, owner, subscribers, verified, is_private");
     $q->orderBy("subscribers", "DESC");
     $q->limit(50);
     return $q->selectJson();
@@ -56,6 +61,153 @@ function channels_service_my_subscriptions(string $token): string {
     $q->where("username", $me);
     $q->limit(200);
     return $q->selectJson();
+}
+
+function channels_service_my_requests(string $token): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $q = orm_table("channel_join_requests");
+    $q->select("id, channel_slug, status, created_at");
+    $q->where("username", $me);
+    $q->where("status", "pending");
+    $q->limit(200);
+    return $q->selectJson();
+}
+
+function channels_service_cancel_request(string $token, string $slugRaw): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $slug = pg_ident($slugRaw);
+    $reqId = "req_" . $slug . "_" . $me;
+    $d = orm_table("channel_join_requests");
+    $d->where("id", $reqId);
+    $d->where("username", $me);
+    $d->delete();
+    ws_broadcast("{\"event\":\"channel.request_updated\",\"data\":" . json_ok([
+        "slug" => $slug,
+        "username" => $me,
+        "status" => "canceled"
+    ]) . "}");
+    return json_ok(["slug" => $slug, "canceled" => "true"]);
+}
+
+function channels_user_can_read(string $slug, string $me): bool {
+    $cq = orm_table("channels");
+    $cq->select("slug, owner, is_private");
+    $cq->where("slug", $slug);
+    $cq->limit(1);
+    $ch = pg_first_row($cq->selectJson());
+    if ($ch["slug"] === "") {
+        return false;
+    }
+    $isPriv = ($ch["is_private"] === "t" || $ch["is_private"] === "true");
+    if (!$isPriv) {
+        return true;
+    }
+    if ($me === "") {
+        return false;
+    }
+    if ($ch["owner"] === $me) {
+        return true;
+    }
+    $sq = orm_table("channel_subscriptions");
+    $sq->select("id");
+    $sq->where("id", "sub_" . $slug . "_" . $me);
+    $sq->limit(1);
+    $sub = pg_first_row($sq->selectJson());
+    return $sub["id"] !== "";
+}
+
+function channels_service_handle_request_decision(string $owner, string $reqId, bool $approve): string {
+    $rq = orm_table("channel_join_requests");
+    $rq->where("id", $reqId);
+    $rq->limit(1);
+    $reqRow = pg_first_row($rq->selectJson());
+    if ($reqRow["id"] === "") {
+        return "Заявка не найдена или была отозвана пользователем.";
+    }
+    $slug = $reqRow["channel_slug"];
+    $applicant = $reqRow["username"];
+
+    $cq = orm_table("channels");
+    $cq->where("slug", $slug);
+    $cq->limit(1);
+    $ch = pg_first_row($cq->selectJson());
+    if ($ch["slug"] === "") {
+        return "Канал больше не существует.";
+    }
+    if ($ch["owner"] !== $owner) {
+        return "Только владелец канала может обрабатывать заявки.";
+    }
+    if ($reqRow["status"] !== "pending") {
+        return "Эта заявка (@" . $applicant . " в «" . $ch["title"] . "») уже обработана.";
+    }
+
+    if ($approve) {
+        $ru = orm_table("channel_join_requests");
+        $ru->where("id", $reqId);
+        $ru->update(["status" => "approved"]);
+
+        $subId = "sub_" . $slug . "_" . $applicant;
+        $sq = orm_table("channel_subscriptions");
+        $sq->select("id");
+        $sq->where("id", $subId);
+        $sq->limit(1);
+        $exSub = pg_first_row($sq->selectJson());
+        $nextCount = to_int($ch["subscribers"]);
+        if ($exSub["id"] === "") {
+            $ins = orm_table("channel_subscriptions");
+            $ins->insert([
+                "id" => $subId,
+                "channel_slug" => $slug,
+                "username" => $applicant,
+                "created_at" => now_ms()
+            ]);
+            $cu = orm_table("channels");
+            $cu->where("slug", $slug);
+            $cu->increment("subscribers", 1);
+            $nextCount = $nextCount + 1;
+        }
+
+        vondic_bot_notify(
+            $applicant,
+            "✅ Ваша заявка на вступление в приватный канал «" . $ch["title"] . "» (@" . $slug . ") одобрена! Теперь вы можете читать канал.",
+            "Заявка в канал «" . $ch["title"] . "» одобрена"
+        );
+        ws_broadcast("{\"event\":\"channel.request_updated\",\"data\":" . json_ok([
+            "slug" => $slug,
+            "title" => $ch["title"],
+            "description" => $ch["description"],
+            "avatar_url" => $ch["avatar_url"],
+            "owner" => $ch["owner"],
+            "is_private" => $ch["is_private"],
+            "username" => $applicant,
+            "status" => "approved",
+            "subscribers" => to_string($nextCount)
+        ]) . "}");
+        return "✅ Заявка @" . $applicant . " в канал «" . $ch["title"] . "» (@" . $slug . ") принята.";
+    }
+
+    $ru = orm_table("channel_join_requests");
+    $ru->where("id", $reqId);
+    $ru->update(["status" => "rejected"]);
+
+    vondic_bot_notify(
+        $applicant,
+        "❌ Ваша заявка на вступление в приватный канал «" . $ch["title"] . "» (@" . $slug . ") отклонена владельцем.",
+        "Заявка в канал «" . $ch["title"] . "» отклонена"
+    );
+    ws_broadcast("{\"event\":\"channel.request_updated\",\"data\":" . json_ok([
+        "slug" => $slug,
+        "username" => $applicant,
+        "status" => "rejected",
+        "subscribers" => $ch["subscribers"]
+    ]) . "}");
+    return "❌ Заявка @" . $applicant . " в канал «" . $ch["title"] . "» (@" . $slug . ") отклонена.";
 }
 
 function channels_service_subscribe(string $token, string $slugRaw): string {
@@ -81,10 +233,72 @@ function channels_service_subscribe(string $token, string $slugRaw): string {
         return json_ok([
             "slug" => $slug,
             "subscribed" => "true",
+            "requested" => "false",
             "already" => "true",
             "subscribers" => $ch["subscribers"]
         ]);
     }
+
+    // Private channel: create join request & notify owner via system bot Vondic with Approve/Reject inline buttons
+    $isPriv = ($ch["is_private"] === "t" || $ch["is_private"] === "true");
+    if ($isPriv && $ch["owner"] !== "") {
+        $reqId = "req_" . $slug . "_" . $me;
+        $rq = orm_table("channel_join_requests");
+        $rq->where("id", $reqId);
+        $rq->limit(1);
+        $exReq = pg_first_row($rq->selectJson());
+        if ($exReq["id"] !== "" && $exReq["status"] === "pending") {
+            return json_ok([
+                "slug" => $slug,
+                "subscribed" => "false",
+                "requested" => "true",
+                "already" => "true",
+                "status" => "pending",
+                "subscribers" => $ch["subscribers"]
+            ]);
+        }
+        if ($exReq["id"] !== "") {
+            $ru = orm_table("channel_join_requests");
+            $ru->where("id", $reqId);
+            $ru->update(["status" => "pending", "created_at" => now_ms()]);
+        } else {
+            $ri = orm_table("channel_join_requests");
+            $ri->insert([
+                "id" => $reqId,
+                "channel_slug" => $slug,
+                "username" => $me,
+                "status" => "pending",
+                "created_at" => now_ms()
+            ]);
+        }
+
+        $ownerMsg = "📩 Новая заявка на вступление в приватный канал «" . $ch["title"] . "» (@" . $slug . ")\n\n"
+            . "Пользователь: @" . $me . "\n\n"
+            . "[bot_ui:{\"inline\":[[{\"text\":\"Принять\",\"callback_data\":\"chan_req_approve:" . $reqId . "\",\"style\":\"success\"},{\"text\":\"Отклонить\",\"callback_data\":\"chan_req_reject:" . $reqId . "\",\"style\":\"danger\"}]]}]";
+        vondic_bot_notify($ch["owner"], $ownerMsg, "Заявка @" . $me . " в канал «" . $ch["title"] . "»");
+
+        ws_broadcast("{\"event\":\"channel.request_created\",\"data\":" . json_ok([
+            "slug" => $slug,
+            "title" => $ch["title"],
+            "description" => $ch["description"],
+            "avatar_url" => $ch["avatar_url"],
+            "owner" => $ch["owner"],
+            "is_private" => "true",
+            "username" => $me,
+            "status" => "pending",
+            "subscribers" => $ch["subscribers"]
+        ]) . "}");
+
+        return json_ok([
+            "slug" => $slug,
+            "subscribed" => "false",
+            "requested" => "true",
+            "already" => "false",
+            "status" => "pending",
+            "subscribers" => $ch["subscribers"]
+        ]);
+    }
+
     $ins = orm_table("channel_subscriptions");
     $ins->insert([
         "id" => $subId,
@@ -96,12 +310,16 @@ function channels_service_subscribe(string $token, string $slugRaw): string {
     $q->where("slug", $slug);
     $q->increment("subscribers", 1);
     $nextCount = to_int($ch["subscribers"]) + 1;
-    return json_ok([
+    $subOut = json_ok([
         "slug" => $slug,
+        "username" => $me,
         "subscribed" => "true",
+        "requested" => "false",
         "already" => "false",
         "subscribers" => to_string($nextCount)
     ]);
+    ws_broadcast("{\"event\":\"channel.subscribed\",\"data\":" . $subOut . "}");
+    return $subOut;
 }
 
 function channels_service_unsubscribe(string $token, string $slugRaw): string {
@@ -143,11 +361,14 @@ function channels_service_unsubscribe(string $token, string $slugRaw): string {
     if ($nextCount < 0) {
         $nextCount = 0;
     }
-    return json_ok([
+    $unsubOut = json_ok([
         "slug" => $slug,
+        "username" => $me,
         "subscribed" => "false",
         "subscribers" => to_string($nextCount)
     ]);
+    ws_broadcast("{\"event\":\"channel.subscribed\",\"data\":" . $unsubOut . "}");
+    return $unsubOut;
 }
 
 function channels_service_publish(string $token, string $slug, string $text): string {
@@ -198,7 +419,11 @@ function channels_service_publish(string $token, string $slug, string $text): st
     return $out;
 }
 
-function channels_service_posts(string $slug, int $beforeTs = 0, int $limit = 25): string {
+function channels_service_posts(string $slug, int $beforeTs = 0, int $limit = 25, string $token = ""): string {
+    $me = ($token !== "") ? auth_get_user($token) : "";
+    if (!channels_user_can_read($slug, $me)) {
+        return json_error("private_channel", "Это приватный канал. Подайте заявку на вступление, чтобы читать посты.");
+    }
     $lim = ($limit > 0 && $limit <= 100) ? $limit : 25;
     if ($beforeTs > 0) {
         $q = orm_table("channel_posts");
@@ -233,7 +458,64 @@ function channels_service_news_feed(string $token, int $beforeTs = 0, int $limit
     }
     $q->orderBy("created_at", "DESC");
     $q->limit($lim);
-    return vproto_decrypt_json($q->selectJson(), vproto_key());
+    $raw = vproto_decrypt_json($q->selectJson(), vproto_key());
+
+    // Filter out posts from private channels the user is not subscribed to
+    $out = "[";
+    $first = true;
+    $pos = 0;
+    while (true) {
+        $objStart = strpos($raw, "{", $pos);
+        if ($objStart < 0) {
+            break;
+        }
+        $depth = 0;
+        $inStr = false;
+        $esc = false;
+        $objEnd = -1;
+        $len = strlen($raw);
+        for ($i = $objStart; $i < $len; $i++) {
+            $ch = substr($raw, $i, 1);
+            if ($esc) {
+                $esc = false;
+                continue;
+            }
+            if ($ch === "\\") {
+                $esc = true;
+                continue;
+            }
+            if ($ch === "\"") {
+                $inStr = !$inStr;
+                continue;
+            }
+            if (!$inStr) {
+                if ($ch === "{") {
+                    $depth = $depth + 1;
+                } elseif ($ch === "}") {
+                    $depth = $depth - 1;
+                    if ($depth === 0) {
+                        $objEnd = $i;
+                        break;
+                    }
+                }
+            }
+        }
+        if ($objEnd < 0) {
+            break;
+        }
+        $chunk = substr($raw, $objStart, $objEnd - $objStart + 1);
+        $cSlug = json_get_path($chunk, "channel_slug");
+        if ($cSlug === "" || channels_user_can_read($cSlug, $me)) {
+            if (!$first) {
+                $out .= ",";
+            }
+            $out .= $chunk;
+            $first = false;
+        }
+        $pos = $objEnd + 1;
+    }
+    $out .= "]";
+    return $out;
 }
 
 function channels_service_update(
@@ -241,7 +523,8 @@ function channels_service_update(
     string $slug,
     string $title,
     string $description,
-    string $avatarUrl = ""
+    string $avatarUrl = "",
+    string $isPrivate = ""
 ): string {
     $me = auth_get_user($token);
     if ($me === "") {
@@ -260,12 +543,15 @@ function channels_service_update(
     $newTitle = ($title !== "") ? sanitize_text($title) : $ch["title"];
     $newDesc = sanitize_text($description);
     $newAvatar = ($avatarUrl === "") ? "" : safe_url($avatarUrl);
+    $curPriv = ($ch["is_private"] === "t" || $ch["is_private"] === "true") ? "true" : "false";
+    $newPriv = ($isPrivate === "") ? $curPriv : (($isPrivate === "true" || $isPrivate === "1" || $isPrivate === "t") ? "true" : "false");
     $u = orm_table("channels");
     $u->where("slug", $slug);
     $u->update([
         "title" => $newTitle,
         "description" => $newDesc,
-        "avatar_url" => $newAvatar
+        "avatar_url" => $newAvatar,
+        "is_private" => $newPriv
     ]);
     $out = json_ok([
         "slug" => $slug,
@@ -273,7 +559,8 @@ function channels_service_update(
         "description" => $newDesc,
         "avatar_url" => $newAvatar,
         "owner" => $ch["owner"],
-        "subscribers" => $ch["subscribers"]
+        "subscribers" => $ch["subscribers"],
+        "is_private" => $newPriv
     ]);
     ws_broadcast("{\"event\":\"channel.updated\",\"data\":" . $out . "}");
     return $out;
@@ -309,6 +596,10 @@ function channels_service_delete(string $token, string $slug): string {
     $ds = orm_table("channel_subscriptions");
     $ds->where("channel_slug", $slug);
     $ds->delete();
+
+    $dr = orm_table("channel_join_requests");
+    $dr->where("channel_slug", $slug);
+    $dr->delete();
 
     $dpl = orm_table("polls");
     $dpl->where("target_id", $slug);

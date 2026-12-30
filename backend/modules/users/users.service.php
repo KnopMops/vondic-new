@@ -1,25 +1,63 @@
 <?php
 
-function users_service_get_profile(string $username, bool $includePrivate = false): string {
+function users_service_get_profile(string $username, bool $includePrivate = false, string $viewer = ""): string {
+    $cleanU = pg_ident(str_replace("@", "", trim($username)));
     $q = orm_table("users");
-    $q->where("username", $username);
+    $q->where("username", $cleanU);
     $q->limit(1);
     $u = pg_first_row($q->selectJson());
     if ($u["id"] === "") {
         return json_error("not_found", "Пользователь не найден");
     }
     $emailOut = $includePrivate ? $u["email"] : "";
+    $avatarOut = $u["avatar_url"];
+    if (!$includePrivate && $viewer !== $u["username"] && $u["privacy_avatar"] === "nobody") {
+        $avatarOut = "";
+    }
+
+    $isSystem = ($u["username"] === "Vondic" || $u["username"] === "BotFather") ? "true" : "false";
+    $isBot = ($isSystem === "true" || $u["password_hash"] === "bot_locked") ? "true" : "false";
+    $botOwner = "";
+    $botCommands = "";
+    $bioOut = $u["bio"];
+    $displayOut = $u["display_name"];
+
+    if ($isBot === "true" && $isSystem === "false") {
+        $bq = orm_table("bots");
+        $bq->where("username", $u["username"]);
+        $bq->limit(1);
+        $b = pg_first_row($bq->selectJson());
+        if ($b["id"] !== "") {
+            $botOwner = $b["owner"];
+            $botCommands = $b["commands"];
+            if ($b["description"] !== "") {
+                $bioOut = $b["description"];
+            }
+            if ($b["display_name"] !== "") {
+                $displayOut = $b["display_name"];
+            }
+            if ($b["avatar_url"] !== "") {
+                $avatarOut = $b["avatar_url"];
+            }
+        }
+    }
+
     return json_ok([
         "id" => $u["id"],
         "username" => $u["username"],
-        "display_name" => $u["display_name"],
-        "bio" => $u["bio"],
-        "avatar_url" => $u["avatar_url"],
+        "display_name" => $displayOut,
+        "bio" => $bioOut,
+        "avatar_url" => $avatarOut,
         "email" => $emailOut,
         "theme" => $u["theme"],
         "accent_color" => $u["accent_color"],
         "two_fa_enabled" => $u["two_fa_enabled"],
-        "setup_complete" => $u["setup_complete"]
+        "setup_complete" => $u["setup_complete"],
+        "created_at" => $u["created_at"],
+        "is_bot" => $isBot,
+        "is_system" => $isSystem,
+        "bot_owner" => $botOwner,
+        "bot_commands" => $botCommands
     ]);
 }
 

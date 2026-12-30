@@ -77,11 +77,16 @@ function auth_service_login(string $username, string $password, string $twoFaCod
                 "Vondic: код для входа в аккаунт",
                 "Здравствуйте, @{$username}!\n\nВаш 6-значный код для входа в Vondic: {$code}\nКод действует 5 минут. IP входа: {$ip}."
             );
+            vondic_bot_notify(
+                $username,
+                "🔑 Код для входа в аккаунт Vondic: " . $code . "\n\nНикому не сообщайте этот код. Он действует 5 минут.\nIP входа: " . $ip,
+                "Код для входа в Vondic: " . $code
+            );
             return json_ok([
                 "requires_2fa" => "true",
                 "username" => $username,
                 "email" => $uEmail,
-                "message" => "На почту {$uEmail} отправлен 6-значный код подтверждения"
+                "message" => "Код отправлен на {$uEmail} и в системный чат Вондик"
             ]);
         }
         $expected = cache_get("login_2fa:" . $username);
@@ -98,6 +103,22 @@ function auth_service_login(string $username, string $password, string $twoFaCod
     $info = auth_collect_tracker_info();
     $securityAlert = auth_check_session_anomaly($username, $info, "", true);
     $token = auth_issue_token_with_info($user["id"], $username, $info);
+
+    $locText = $info["city"];
+    if ($info["country"] !== "") {
+        $locText = ($locText !== "") ? ($locText . ", " . $info["country"]) : $info["country"];
+    }
+    if ($locText === "") {
+        $locText = "Не определено";
+    }
+    $loginMsg = "🔐 Выполнен вход в ваш аккаунт Vondic\n\n"
+        . "Устройство: " . $info["device"] . " · " . $info["browser"] . "\n"
+        . "IP-адрес: " . $info["ip"] . "\n"
+        . "Локация: " . $locText;
+    if ($securityAlert === "true") {
+        $loginMsg .= "\n\n⚠️ Обнаружен вход с нового IP или страны! Если это были не вы, срочно завершите сессию в Настройках → Приватность и 2FA.";
+    }
+    vondic_bot_notify($username, $loginMsg, "Новый вход в аккаунт (" . $info["device"] . ", " . $info["ip"] . ")");
 
     log_info("Вход выполнен: @{$username} ip=" . $info["ip"] . " (" . $info["device"] . " / " . $info["browser"] . ")");
     $done = ($user["setup_complete"] === "t" || $user["setup_complete"] === "true") ? "true" : "false";
@@ -162,6 +183,7 @@ function auth_service_2fa_send(string $token, string $email): string {
     $code = gen_code_6();
     cache_set("2fa:" . $me, $code . "|" . $email, 300);
     mail_send($email, "Vondic 2FA: код подтверждения", "Ваш код подтверждения: " . $code . " (действует 5 минут)");
+    vondic_bot_notify($me, "🔑 Код подтверждения 2FA: " . $code . "\n\nПривязка почты: " . $email . " (код действует 5 минут).", "Код 2FA: " . $code);
     return json_ok([
         "sent" => "true",
         "email" => $email

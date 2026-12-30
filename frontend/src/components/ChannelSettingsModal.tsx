@@ -1,5 +1,5 @@
 import { useRef, useState, FormEvent, ChangeEvent } from 'react';
-import { X, Upload, Trash2, Loader2, Hash, Check, AlertTriangle } from 'lucide-react';
+import { X, Upload, Trash2, Loader2, Hash, Check, AlertTriangle, Lock, Globe } from 'lucide-react';
 import { toast } from 'sonner';
 import { API_BASE } from '../lib/config';
 import { useSecureMedia } from '../lib/mediaLoader';
@@ -12,6 +12,7 @@ export interface EditableChannel {
   avatar_url?: string;
   owner?: string;
   subscribers: string;
+  is_private?: string;
 }
 
 function SecureChannelPreview({ url, alt }: { url: string; alt: string }) {
@@ -43,6 +44,9 @@ export function ChannelSettingsModal({
   const [title, setTitle] = useState(channel.title || '');
   const [description, setDescription] = useState(channel.description || '');
   const [avatarUrl, setAvatarUrl] = useState(channel.avatar_url || '');
+  const [isPrivate, setIsPrivate] = useState(
+    channel.is_private === 't' || channel.is_private === 'true'
+  );
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -99,6 +103,7 @@ export function ChannelSettingsModal({
           title: title.trim(),
           description: description.trim(),
           avatar_url: avatarUrl.trim(),
+          is_private: isPrivate ? 'true' : 'false',
         }),
       });
       const d = await res.json();
@@ -110,6 +115,7 @@ export function ChannelSettingsModal({
           title: d.title || title.trim(),
           description: d.description ?? description.trim(),
           avatar_url: d.avatar_url ?? avatarUrl.trim(),
+          is_private: d.is_private ?? (isPrivate ? 'true' : 'false'),
         });
         toast.success('Настройки канала сохранены');
         onClose();
@@ -250,6 +256,48 @@ export function ChannelSettingsModal({
               placeholder={isOwner ? 'О чём этот канал…' : 'Описание не указано'}
               className={`w-full resize-none rounded-xl border px-3.5 py-2 text-sm focus:outline-none disabled:opacity-70 ${inputCls}`}
             />
+          </div>
+
+          {/* Public / Private channel toggle */}
+          <div>
+            <label className={`mb-1.5 block text-xs font-medium ${muted}`}>Тип канала</label>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={!isOwner}
+                onClick={() => setIsPrivate(false)}
+                className={`btn-tactile flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-colors disabled:opacity-70 ${
+                  !isPrivate
+                    ? dark
+                      ? 'border-[#2AABEE] bg-[#2AABEE]/15 text-[#2AABEE]'
+                      : 'border-[#0088CC] bg-[#E8F6FE] text-[#0088CC]'
+                    : inputCls
+                }`}
+              >
+                <Globe className="h-3.5 w-3.5" />
+                <span>Публичный</span>
+              </button>
+              <button
+                type="button"
+                disabled={!isOwner}
+                onClick={() => setIsPrivate(true)}
+                className={`btn-tactile flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-colors disabled:opacity-70 ${
+                  isPrivate
+                    ? dark
+                      ? 'border-[#2AABEE] bg-[#2AABEE]/15 text-[#2AABEE]'
+                      : 'border-[#0088CC] bg-[#E8F6FE] text-[#0088CC]'
+                    : inputCls
+                }`}
+              >
+                <Lock className="h-3.5 w-3.5" />
+                <span>Приватный (заявки)</span>
+              </button>
+            </div>
+            <p className={`mt-1 text-[11px] ${muted}`}>
+              {isPrivate
+                ? 'Новые подписчики подают заявку, которая приходит вам в системный бот Вондик.'
+                : 'Любой пользователь может найти канал и сразу подписаться.'}
+            </p>
           </div>
 
           {isOwner && (

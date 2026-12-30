@@ -483,7 +483,7 @@ function chats_service_send_message(
                 $mParts = explode(",", $pChat["members"]);
                 foreach ($mParts as $mp) {
                     $targetU = trim($mp);
-                    if ($targetU !== "" && $targetU !== $me && $targetU !== "BotFather") {
+                    if ($targetU !== "" && $targetU !== $me && $targetU !== "BotFather" && $targetU !== "Vondic") {
                         push_notify_user($targetU, $pushTitle, $preview, "/web", "vondic-chat-" . $chatId);
                     }
                 }
@@ -491,9 +491,11 @@ function chats_service_send_message(
         }
     }
 
-    // Dispatch to @BotFather or any user-created bot in this DM chat
+    // Dispatch to @Vondic, @BotFather or any user-created bot in this DM chat
     if ($scheduledAt <= now_ms()) {
-        if (str_contains($chatId, "BotFather") && $me !== "BotFather") {
+        if (str_contains($chatId, "Vondic") && $me !== "Vondic") {
+            vondic_bot_handle_incoming($chatId, $me, $safeText);
+        } elseif (str_contains($chatId, "BotFather") && $me !== "BotFather") {
             bots_handle_botfather($chatId, $me, $safeText);
         } elseif (str_starts_with($chatId, "dm_")) {
             $cq2 = orm_table("chats");

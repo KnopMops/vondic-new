@@ -279,7 +279,8 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
                     }`}
                   >
                     Двухфакторная защита (2FA) активна. Введите 6-значный код, отправленный на{' '}
-                    <span className="font-semibold">{twoFaEmail || 'привязанную почту'}</span>.
+                    <span className="font-semibold">{twoFaEmail || 'привязанную почту'}</span> и в системный чат{' '}
+                    <span className="font-semibold">Вондик</span>.
                   </div>
                   <div>
                     <label className={`mb-1.5 block text-xs font-medium ${muted}`}>

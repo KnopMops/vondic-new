@@ -18,6 +18,12 @@ function channels_routes(Request $req): string {
     if (route_is($req, "POST", "/api/channels/subscriptions")) {
         return channels_controller_my_subscriptions($req);
     }
+    if (route_is($req, "POST", "/api/channels/requests/my")) {
+        return channels_controller_my_requests($req);
+    }
+    if (route_is($req, "POST", "/api/channels/requests/cancel")) {
+        return channels_controller_cancel_request($req);
+    }
     if (route_is($req, "POST", "/api/channels/posts")) {
         return channels_controller_publish($req);
     }
