@@ -463,6 +463,32 @@ function chats_service_send_message(
     if ($scheduledAt <= now_ms()) {
         ws_broadcast("{\"event\":\"message.new\",\"data\":" . $json . "}");
         kafka_publish("vondic.messages", $chatId, $json);
+
+        // Отправляем VAPID Web Push всем участникам чата, кроме отправителя
+        if (!str_starts_with($chatId, "saved_")) {
+            $pq = orm_table("chats");
+            $pq->select("members, title, is_group");
+            $pq->where("id", $chatId);
+            $pq->limit(1);
+            $pChat = pg_first_row($pq->selectJson());
+            if ($pChat["members"] !== "") {
+                $preview = ($e2eeFlag === "true") ? "🔒 Зашифрованное сообщение" : $safeText;
+                if (str_starts_with($preview, "[img]")) { $preview = "📷 Фото"; }
+                elseif (str_starts_with($preview, "[video]")) { $preview = "🎬 Видео"; }
+                elseif (str_starts_with($preview, "[videonote]")) { $preview = "⭕ Видеосообщение"; }
+                elseif (str_starts_with($preview, "[voice]") || str_starts_with($preview, "[audio]")) { $preview = "🎤 Голосовое сообщение"; }
+                elseif (str_starts_with($preview, "[file]")) { $preview = "📎 Файл"; }
+                $isGrpPush = ($pChat["is_group"] === "t" || $pChat["is_group"] === "true");
+                $pushTitle = $isGrpPush ? ($pChat["title"] . " · @" . $me) : ("@" . $me);
+                $mParts = explode(",", $pChat["members"]);
+                foreach ($mParts as $mp) {
+                    $targetU = trim($mp);
+                    if ($targetU !== "" && $targetU !== $me && $targetU !== "BotFather") {
+                        push_notify_user($targetU, $pushTitle, $preview, "/web", "vondic-chat-" . $chatId);
+                    }
+                }
+            }
+        }
     }
 
     // Dispatch to @BotFather or any user-created bot in this DM chat

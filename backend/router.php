@@ -17,6 +17,7 @@ require_once "modules/polls/polls.routes.php";
 require_once "modules/folders/folders.routes.php";
 require_once "modules/privacy/privacy.routes.php";
 require_once "modules/stories/stories.routes.php";
+require_once "modules/push/push.routes.php";
 
 function handle(string $method, string $path, string $body): string {
     $req = new Request($method, $path, $body);
@@ -75,6 +76,9 @@ function handle(string $method, string $path, string $body): string {
     if ($res !== "") { return $res; }
 
     $res = stories_routes($req);
+    if ($res !== "") { return $res; }
+
+    $res = push_routes($req);
     if ($res !== "") { return $res; }
 
     // Live Online Presence

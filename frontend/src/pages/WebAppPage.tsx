@@ -99,6 +99,7 @@ import {
   type StoryItem,
 } from '../components/EcosystemOverlays';
 import { ensureE2eeKeypair, e2eeEncrypt, e2eeDecrypt } from '../lib/e2ee';
+import { syncExistingWebPush } from '../lib/push';
 import {
   notifyIncomingMessage,
   notifyIncomingCall,
@@ -827,6 +828,10 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       .catch(() => {});
 
     ensureE2eeKeypair(active.username, active.token).catch(() => {});
+    syncExistingWebPush(active.token).catch(() => {});
+    if (typeof navigator !== 'undefined' && typeof (navigator as unknown as { clearAppBadge?: () => Promise<void> }).clearAppBadge === 'function') {
+      (navigator as unknown as { clearAppBadge: () => Promise<void> }).clearAppBadge().catch(() => {});
+    }
 
     const pendingJoin = localStorage.getItem('vondic_pending_join');
     if (pendingJoin) {

@@ -219,6 +219,8 @@ function calls_service_invite(string $token, string $peerRaw, string $roomId, st
     ]);
     cache_set("incoming_call:" . $peer, $payload, 60);
     ws_broadcast("{\"event\":\"call.invite\",\"data\":" . $payload . "}");
+    $callKind = ($withVideo === "true" || $withVideo === "1") ? "видеозвонок" : "звонок";
+    push_notify_user($peer, "Входящий " . $callKind . " · Vondic", "Звонит @" . $me . " — откройте Vondic, чтобы ответить", "/web", "vondic-call-" . $roomId);
     return $payload;
 }
 

@@ -50,6 +50,7 @@ deploy/
 /certs/
 /certbot/
 /letsencrypt/
+/mailserver/
 regru.ini
 regru.ini.example
 livekit.yaml

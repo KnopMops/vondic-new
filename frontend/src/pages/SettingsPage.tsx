@@ -20,7 +20,13 @@ import {
   Ban,
 } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
-import { requestNotificationPermission, playNotificationSound } from '../lib/notifications';
+import { playNotificationSound } from '../lib/notifications';
+import {
+  subscribeToWebPush,
+  unsubscribeWebPush,
+  sendTestWebPush,
+  isIosSafariNotInstalled,
+} from '../lib/push';
 import {
   getAccounts,
   getActiveAccount,
@@ -531,16 +537,44 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
                       <button
                         type="button"
                         onClick={async () => {
-                          const p = await requestNotificationPermission();
-                          setPushPerm(p);
-                          toast.info(p === 'granted' ? 'Push-уведомления включены!' : 'Доступ к уведомлениям отклонён браузером');
+                          if (pushPerm === 'granted') {
+                            await unsubscribeWebPush(active.token);
+                            setPushPerm('default');
+                            toast.info('VAPID Push-уведомления на этом устройстве отключены');
+                            return;
+                          }
+                          const res = await subscribeToWebPush(active.token);
+                          if (res.ok) {
+                            setPushPerm('granted');
+                            toast.success('VAPID Push-уведомления подключены (iPhone PWA / браузер)!');
+                          } else {
+                            toast.error(res.error || 'Не удалось включить Push');
+                          }
                         }}
                         className="inline-flex items-center gap-1 rounded-lg bg-[#0077FF]/20 px-2.5 py-1 text-[11px] font-medium text-[#4F9EFF]"
                       >
                         <Bell className="h-3 w-3" />
-                        <span>{pushPerm === 'granted' ? 'Push активны' : 'Включить Push'}</span>
+                        <span>{pushPerm === 'granted' ? 'VAPID Push активен (выкл.)' : 'Включить VAPID Push'}</span>
                       </button>
+                      {pushPerm === 'granted' && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const r = await sendTestWebPush(active.token);
+                            if (r.ok) toast.success('Тестовый VAPID Push отправлен через Kafka!');
+                            else toast.error(r.error || 'Не удалось отправить тест');
+                          }}
+                          className="rounded-lg border border-white/10 bg-[#151821] px-2.5 py-1 text-[11px] text-[#C8D0DC] hover:text-white"
+                        >
+                          Тест Push
+                        </button>
+                      )}
                     </div>
+                    {isIosSafariNotInstalled() && (
+                      <p className="mt-2 rounded-lg border border-amber-500/25 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200">
+                        На iPhone (iOS 16.4+) Push работают только после установки PWA: нажмите в Safari «Поделиться» → «На экран „Домой“», затем откройте иконку Vondic.
+                      </p>
+                    )}
                   </div>
 
                   <button

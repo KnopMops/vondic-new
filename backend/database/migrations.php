@@ -182,5 +182,12 @@ function db_migrate(): void {
         log_info("Миграция v13_call_lifecycle применена");
     }
 
+    if (!db_migration_applied("v14_web_push")) {
+        pg_sql("CREATE TABLE IF NOT EXISTS push_subscriptions (id TEXT PRIMARY KEY, username TEXT NOT NULL, endpoint TEXT UNIQUE NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL, user_agent TEXT NOT NULL DEFAULT '', created_at BIGINT NOT NULL)");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_push_subs_user ON push_subscriptions (username)");
+        db_migration_mark("v14_web_push");
+        log_info("Миграция v14_web_push применена");
+    }
+
     log_info("Схема PostgreSQL актуальна (versioned migrations)");
 }

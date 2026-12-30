@@ -9,6 +9,9 @@ import {
   Download,
   Sun,
   Moon,
+  Monitor,
+  Smartphone,
+  Share,
 } from 'lucide-react';
 import { VondicLogo } from '../components/VondicLogo';
 import { getActiveAccount } from '../lib/accounts';
@@ -72,6 +75,7 @@ const REASONS = [
 export function LandingPage({ onNavigate }: { onNavigate: (path: string) => void }) {
   const active = getActiveAccount();
   const [installEvent, setInstallEvent] = useState<BeforeInstallPromptEvent | null>(null);
+  const [showIosGuide, setShowIosGuide] = useState(false);
   const [theme, setTheme] = useState<'light' | 'dark'>(() =>
     localStorage.getItem('vondic_theme') === 'dark' || localStorage.getItem('vondic_theme') === 'midnight'
       ? 'dark'
@@ -135,6 +139,16 @@ export function LandingPage({ onNavigate }: { onNavigate: (path: string) => void
             >
               Web-версия
             </button>
+            <a
+              href="https://github.com/KnopMops/vondic-new"
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`hidden transition-colors sm:inline ${
+                dark ? 'text-[#8B9EB0] hover:text-[#2AABEE]' : 'text-[#555555] hover:text-[#0088CC]'
+              }`}
+            >
+              GitHub
+            </a>
           </nav>
 
           <div className="flex items-center gap-3.5 text-[13px]">
@@ -233,6 +247,59 @@ export function LandingPage({ onNavigate }: { onNavigate: (path: string) => void
               </button>
             )}
           </div>
+
+          {/* Downloads: Desktop, Mobile (Android), iPhone (PWA) */}
+          <div className="mt-7 flex flex-wrap items-center justify-center gap-x-6 gap-y-2.5 text-[14px]">
+            <a
+              href="https://github.com/KnopMops/vondic-new/releases/tag/desktop_mobile"
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`inline-flex items-center gap-1.5 font-medium hover:underline ${
+                dark ? 'text-[#2AABEE]' : 'text-[#0088CC]'
+              }`}
+            >
+              <Monitor className="h-4 w-4" />
+              <span>Скачать Desktop</span>
+            </a>
+            <a
+              href="https://github.com/KnopMops/vondic-new/releases/tag/desktop_mobile"
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`inline-flex items-center gap-1.5 font-medium hover:underline ${
+                dark ? 'text-[#2AABEE]' : 'text-[#0088CC]'
+              }`}
+            >
+              <Smartphone className="h-4 w-4" />
+              <span>Mobile (Android)</span>
+            </a>
+            <button
+              type="button"
+              onClick={() => setShowIosGuide((v) => !v)}
+              className={`inline-flex items-center gap-1.5 font-medium hover:underline ${
+                dark ? 'text-[#2AABEE]' : 'text-[#0088CC]'
+              }`}
+            >
+              <Share className="h-4 w-4" />
+              <span>iPhone (PWA + Push)</span>
+            </button>
+          </div>
+
+          {showIosGuide && (
+            <div
+              className={`mt-4 max-w-md rounded-2xl border px-4 py-3 text-left text-[13px] leading-relaxed ${
+                dark
+                  ? 'border-[#2E3C4E] bg-[#1F2C39] text-[#C8D4E0]'
+                  : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#334155]'
+              }`}
+            >
+              <p className="font-semibold">Установка на iPhone (iOS 16.4+):</p>
+              <ol className="mt-1.5 list-decimal space-y-1 pl-4">
+                <li>Откройте <b>vondic.ru</b> в <b>Safari</b>.</li>
+                <li>Нажмите кнопку <b>«Поделиться»</b> (квадрат со стрелкой вверх) и выберите <b>«На экран „Домой“»</b>.</li>
+                <li>Откройте иконку Vondic с рабочего стола и включите <b>Push-уведомления</b> в Настройках.</li>
+              </ol>
+            </div>
+          )}
         </section>
 
         {/* Clean Minimal Reasons Grid (no heavy cards/borders, Telegram-style) */}
@@ -292,6 +359,22 @@ export function LandingPage({ onNavigate }: { onNavigate: (path: string) => void
           >
             Регистрация
           </button>
+          <a
+            href="https://github.com/KnopMops/vondic-new/releases/tag/desktop_mobile"
+            target="_blank"
+            rel="noopener noreferrer"
+            className={dark ? 'hover:text-[#2AABEE]' : 'hover:text-[#0088CC]'}
+          >
+            Скачать Desktop / Android
+          </a>
+          <a
+            href="https://github.com/KnopMops/vondic-new"
+            target="_blank"
+            rel="noopener noreferrer"
+            className={dark ? 'hover:text-[#2AABEE]' : 'hover:text-[#0088CC]'}
+          >
+            GitHub
+          </a>
         </div>
       </footer>
     </div>

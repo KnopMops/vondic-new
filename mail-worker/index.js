@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { Kafka, logLevel, Partitioners } = require('kafkajs');
 const nodemailer = require('nodemailer');
+const webpush = require('web-push');
 
 // Для локального запуска вне Docker: подхватываем ../.env, если переменные не заданы окружением
 function loadDotenvFallback() {
@@ -40,6 +41,7 @@ const BROKERS = (process.env.KAFKA_BROKERS || 'kafka:9092')
   .filter(Boolean);
 const MAIL_TOPIC = process.env.MAIL_TOPIC || 'vondic.mail';
 const DLQ_TOPIC = process.env.MAIL_DLQ_TOPIC || 'vondic.mail.dlq';
+const PUSH_TOPIC = process.env.PUSH_TOPIC || 'vondic.push';
 const GROUP_ID = process.env.KAFKA_MAIL_GROUP || 'vondic-mail-workers';
 const MAX_RETRIES = Number(process.env.MAIL_MAX_RETRIES || '3');
 
@@ -50,12 +52,26 @@ const SMTP_USER = (process.env.SMTP_USER || '').trim();
 const SMTP_PASS = (process.env.SMTP_PASS || '').trim();
 const SMTP_FROM = (process.env.SMTP_FROM || SMTP_USER).trim();
 
+const VAPID_PUBLIC = (process.env.VAPID_PUBLIC_KEY || '').trim();
+const VAPID_PRIVATE = (process.env.VAPID_PRIVATE_KEY || '').trim();
+const VAPID_SUBJECT = (process.env.VAPID_SUBJECT || `mailto:${SMTP_FROM || 'no-reply@vondic.ru'}`).trim();
+
+let webPushReady = false;
+if (VAPID_PUBLIC && VAPID_PRIVATE) {
+  try {
+    webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC, VAPID_PRIVATE);
+    webPushReady = true;
+  } catch (e) {
+    console.error('[mail-worker] Ошибка инициализации VAPID ключей:', e.message);
+  }
+}
+
 function ts() {
   return new Date().toISOString().replace('T', ' ').slice(0, 19);
 }
 
-function log(level, msg) {
-  const line = `[${ts()}] [${level}] [mail-worker] ${msg}`;
+function log(level, scope, msg) {
+  const line = `[${ts()}] [${level}] [${scope}] ${msg}`;
   if (level === 'ERROR') console.error(line);
   else console.log(line);
 }
@@ -71,6 +87,8 @@ function createTransporter(portOverride) {
     host: SMTP_HOST,
     port,
     secure,
+    requireTLS: !secure,
+    tls: { minVersion: 'TLSv1.2' },
     auth: { user: SMTP_USER, pass: SMTP_PASS },
     connectionTimeout: 10000,
     greetingTimeout: 10000,
@@ -78,7 +96,7 @@ function createTransporter(portOverride) {
   });
 }
 
-async function deliverWithRetries(job) {
+async function deliverMailWithRetries(job) {
   if (!SMTP_HOST || !SMTP_USER || !SMTP_PASS) {
     throw new Error('SMTP не настроен (проверьте SMTP_HOST, SMTP_USER, SMTP_PASS в .env)');
   }
@@ -100,9 +118,8 @@ async function deliverWithRetries(job) {
       return info;
     } catch (err) {
       lastErr = err;
-      // Резервная попытка через STARTTLS :587 при недоступности :465
       if (SMTP_PORT === 465 && attempt === 1) {
-        log('WARN', `Порт 465 недоступен (${err.message}), пробую STARTTLS :587...`);
+        log('WARN', 'mail-worker', `Порт 465 недоступен (${err.message}), пробую STARTTLS :587...`);
         try {
           const fallback = createTransporter(587);
           const info = await fallback.sendMail(mailOptions);
@@ -111,7 +128,7 @@ async function deliverWithRetries(job) {
           lastErr = err587;
         }
       }
-      log('WARN', `Ошибка SMTP (попытка ${attempt}/${MAX_RETRIES}) для ${job.to}: ${lastErr.message}`);
+      log('WARN', 'mail-worker', `Ошибка SMTP (попытка ${attempt}/${MAX_RETRIES}) для ${job.to}: ${lastErr.message}`);
       if (attempt < MAX_RETRIES) {
         await sleep(backoffs[Math.min(attempt - 1, backoffs.length - 1)]);
       }
@@ -120,8 +137,55 @@ async function deliverWithRetries(job) {
   throw lastErr || new Error('Неизвестная ошибка SMTP');
 }
 
+async function handlePushJob(job, offset) {
+  if (!webPushReady) {
+    log('WARN', 'push-worker', `VAPID ключи не заданы в .env — пропуск push (offset=${offset})`);
+    return;
+  }
+  if (job.ts && Date.now() - Number(job.ts) > 5 * 60 * 1000) {
+    log('WARN', 'push-worker', `Пропуск просроченного push (>5 мин, offset=${offset})`);
+    return;
+  }
+  const subs = Array.isArray(job.subscriptions) ? job.subscriptions : [];
+  if (subs.length === 0) return;
+
+  const pushPayload = JSON.stringify({
+    title: job.title || 'Vondic',
+    body: job.body || 'Новое сообщение',
+    url: job.url || '/web',
+    tag: job.tag || 'vondic-push',
+    unread: 1,
+  });
+
+  let okCount = 0;
+  for (const sub of subs) {
+    if (!sub || !sub.endpoint || !sub.p256dh || !sub.auth) continue;
+    try {
+      await webpush.sendNotification(
+        {
+          endpoint: sub.endpoint,
+          keys: { p256dh: sub.p256dh, auth: sub.auth },
+        },
+        pushPayload,
+        { TTL: 120, urgency: String(job.tag || '').includes('call') ? 'high' : 'normal' }
+      );
+      okCount++;
+    } catch (err) {
+      const code = err && err.statusCode ? err.statusCode : '?';
+      log('WARN', 'push-worker', `Не доставлен push для @${job.username || '?'} (HTTP ${code}): ${err.message}`);
+    }
+  }
+  if (okCount > 0) {
+    log('INFO', 'push-worker', `VAPID Push доставлен -> @${job.username || '?'} (${okCount}/${subs.length} устр.) | ${job.title}`);
+  }
+}
+
 async function main() {
-  log('INFO', `Старт воркера: brokers=${BROKERS.join(',')} topic=${MAIL_TOPIC} group=${GROUP_ID}`);
+  log(
+    'INFO',
+    'mail-worker',
+    `Старт воркера: brokers=${BROKERS.join(',')} topics=[${MAIL_TOPIC}, ${PUSH_TOPIC}] vapid=${webPushReady ? 'ON' : 'OFF'}`
+  );
 
   const kafka = new Kafka({
     clientId: 'vondic-mail-worker',
@@ -137,11 +201,10 @@ async function main() {
   const producer = kafka.producer({ createPartitioner: Partitioners.DefaultPartitioner });
   const consumer = kafka.consumer({ groupId: GROUP_ID });
 
-  // Убеждаемся, что недостающие топики созданы до подписки
   await admin.connect();
   try {
     const existing = new Set(await admin.listTopics());
-    const toCreate = [MAIL_TOPIC, DLQ_TOPIC]
+    const toCreate = [MAIL_TOPIC, DLQ_TOPIC, PUSH_TOPIC]
       .filter((t) => !existing.has(t))
       .map((t) => ({ topic: t, numPartitions: 1, replicationFactor: 1 }));
     if (toCreate.length > 0) {
@@ -156,11 +219,12 @@ async function main() {
   await producer.connect();
   await consumer.connect();
   await consumer.subscribe({ topic: MAIL_TOPIC, fromBeginning: true });
+  await consumer.subscribe({ topic: PUSH_TOPIC, fromBeginning: false });
 
-  log('INFO', `Подключено к Kafka -> слушаю топик ${MAIL_TOPIC} (DLQ: ${DLQ_TOPIC})`);
+  log('INFO', 'mail-worker', `Подключено к Kafka -> слушаю ${MAIL_TOPIC} (DLQ: ${DLQ_TOPIC}) и ${PUSH_TOPIC}`);
 
   await consumer.run({
-    eachMessage: async ({ partition, message }) => {
+    eachMessage: async ({ topic, partition, message }) => {
       const offset = message.offset;
       const raw = message.value ? message.value.toString('utf8') : '';
       if (!raw) return;
@@ -169,27 +233,31 @@ async function main() {
       try {
         job = JSON.parse(raw);
       } catch (e) {
-        log('ERROR', `Битый JSON в ${MAIL_TOPIC} (p=${partition}, offset=${offset}): ${e.message}`);
+        log('ERROR', 'mail-worker', `Битый JSON в ${topic} (p=${partition}, offset=${offset}): ${e.message}`);
+        return;
+      }
+
+      if (topic === PUSH_TOPIC) {
+        await handlePushJob(job, offset);
         return;
       }
 
       if (!job.to || !job.subject || typeof job.body !== 'string' || job.body.trim() === '') {
-        log('WARN', `Пропуск устаревшего события без body (offset=${offset}, to=${job.to || '?'})`);
+        log('WARN', 'mail-worker', `Пропуск устаревшего события без body (offset=${offset}, to=${job.to || '?'})`);
         return;
       }
 
-      // Не отправляем слишком старые коды (> 15 минут), если воркер долго лежал
       if (job.ts && Date.now() - Number(job.ts) > 15 * 60 * 1000) {
-        log('WARN', `Пропуск просроченной задачи (>15 мин, offset=${offset}, id=${job.id || '-'}) -> ${job.to}`);
+        log('WARN', 'mail-worker', `Пропуск просроченной задачи (>15 мин, offset=${offset}, id=${job.id || '-'}) -> ${job.to}`);
         return;
       }
 
-      log('INFO', `Получено из Kafka (offset=${offset}, id=${job.id || '-'}) -> ${job.to} | ${job.subject}`);
+      log('INFO', 'mail-worker', `Получено из Kafka (offset=${offset}, id=${job.id || '-'}) -> ${job.to} | ${job.subject}`);
       try {
-        const info = await deliverWithRetries(job);
-        log('INFO', `Письмо доставлено через Kafka -> SMTP: ${job.to} (messageId=${info.messageId || 'ok'})`);
+        const info = await deliverMailWithRetries(job);
+        log('INFO', 'mail-worker', `Письмо доставлено через Kafka -> SMTP: ${job.to} (messageId=${info.messageId || 'ok'})`);
       } catch (err) {
-        log('ERROR', `Не удалось доставить письмо ${job.to} после ${MAX_RETRIES} попыток: ${err.message} -> отправка в DLQ (${DLQ_TOPIC})`);
+        log('ERROR', 'mail-worker', `Не удалось доставить письмо ${job.to} после ${MAX_RETRIES} попыток: ${err.message} -> DLQ (${DLQ_TOPIC})`);
         try {
           await producer.send({
             topic: DLQ_TOPIC,
@@ -205,14 +273,14 @@ async function main() {
             ],
           });
         } catch (dlqErr) {
-          log('ERROR', `Не удалось записать в DLQ: ${dlqErr.message}`);
+          log('ERROR', 'mail-worker', `Не удалось записать в DLQ: ${dlqErr.message}`);
         }
       }
     },
   });
 
   const shutdown = async () => {
-    log('INFO', 'Остановка mail-worker...');
+    log('INFO', 'mail-worker', 'Остановка воркера...');
     try { await consumer.disconnect(); } catch {}
     try { await producer.disconnect(); } catch {}
     process.exit(0);
@@ -222,6 +290,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  log('ERROR', `Критическая ошибка запуска: ${err.message}`);
+  log('ERROR', 'mail-worker', `Критическая ошибка запуска: ${err.message}`);
   process.exit(1);
 });
