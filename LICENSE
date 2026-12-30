@@ -1,0 +1,109 @@
+VONDIC & VPHP DUAL LICENSE
+Copyright (c) 2026 Vondic (KnopMops). All Rights Reserved.
+
+================================================================================
+РУССКАЯ ВЕРСИЯ
+================================================================================
+
+Данная лицензия разделяет условия использования на две части:
+  ЧАСТЬ A — Мессенджер и проект Vondic (строго только просмотр исходного кода)
+  ЧАСТЬ B — Компилятор VPHP (vphpc) (свободное использование для всех)
+
+--------------------------------------------------------------------------------
+ЧАСТЬ A: ПРОЕКТ VONDIC (ТОЛЬКО ПРОСМОТР ИСХОДНОГО КОДА — ALL RIGHTS RESERVED)
+--------------------------------------------------------------------------------
+Относится ко всему проекту Vondic (backend/, frontend/, sdk/, конфигурациям,
+дизайну, архитектуре, логотипам и бренду Vondic, за исключением компилятора VPHP).
+
+1. Разрешённое использование
+   Правообладатель предоставляет ограниченное, неисключительное, отзывное право
+   исключительно на ПРОСМОТР и ознакомление с исходным кодом проекта Vondic в
+   личных некоммерческих учебных целях.
+
+2. Строгие запреты для проекта Vondic
+   Без предварительного явного письменного разрешения правообладателя СТРОГО
+   ЗАПРЕЩАЕТСЯ:
+   - Продавать, перепродавать, сдавать в аренду, сублицензировать или любым
+     иным способом монетизировать сервис Vondic, его исходный код, бинарные
+     сборки или производные работы.
+   - Выкладывать, публиковать, размещать (хостить) или предоставлять сервис
+     Vondic (в исходном или изменённом виде) в публичный / общий доступ
+     (включая публичные серверы, SaaS-платформы, веб-сайты, приложения,
+     зеркала и публичные форки, распространяемые третьим лицам).
+   - Распространять, копировать или передавать исходный код либо собранные
+     исполняемые файлы проекта Vondic третьим лицам.
+   - Удалять или изменять уведомления об авторских правах и данную лицензию.
+
+--------------------------------------------------------------------------------
+ЧАСТЬ B: КОМПИЛЯТОР VPHP / vphpc (СВОБОДНОЕ ИСПОЛЬЗОВАНИЕ ДЛЯ ВСЕХ)
+--------------------------------------------------------------------------------
+Относится исключительно к компилятору VPHP (исполняемым файлам vphpc /
+релизам vphpc и встроенному автогенерируемому рантайму VPHP).
+
+1. Разрешается всем желающим (физическим и юридическим лицам) бесплатно:
+   - Скачивать, устанавливать и использовать компилятор VPHP (vphpc) для
+     сборки, запуска и распространения СОБСТВЕННЫХ проектов (как личных,
+     так и коммерческих).
+   - Изучать и тестировать компилятор VPHP.
+
+2. Ограничения для VPHP:
+   - Нельзя выдавать компилятор VPHP за собственную разработку или продавать
+     сам компилятор vphpc как самостоятельный продукт без согласия автора.
+   - При распространении сборок, созданных с помощью VPHP, уведомление об
+     авторских правах VPHP должно сохраняться.
+
+--------------------------------------------------------------------------------
+ОТКАЗ ОТ ГАРАНТИЙ
+--------------------------------------------------------------------------------
+Обе части предоставляются «КАК ЕСТЬ» (AS IS), без каких-либо явных или
+подразумеваемых гарантий.
+
+================================================================================
+ENGLISH VERSION
+================================================================================
+
+This license is split into two distinct parts:
+  PART A — Vondic Messenger Project (Source-View Only — All Rights Reserved)
+  PART B — VPHP Compiler (vphpc) (Free to Use by Everyone)
+
+--------------------------------------------------------------------------------
+PART A: VONDIC PROJECT (SOURCE-VIEW ONLY — ALL RIGHTS RESERVED)
+--------------------------------------------------------------------------------
+Applies to the entire Vondic messenger project (backend/, frontend/, sdk/,
+design, branding, and assets — excluding the VPHP Compiler).
+
+1. Permitted Use
+   You are granted a limited, non-exclusive, revocable right SOLELY to view
+   and read the source code of Vondic for personal, non-commercial study.
+
+2. Strictly Prohibited Actions
+   Without prior explicit written consent from the copyright holder, you may NOT:
+   - Sell, resell, rent, lease, sublicense, or commercially exploit Vondic,
+     its source code, compiled binaries, or any derivative works.
+   - Publish, host, deploy, operate, or make the Vondic service (in original
+     or modified form) publicly accessible (including public servers, SaaS,
+     websites, apps, or public mirrors).
+   - Redistribute or transfer Vondic source code or binaries in whole or part.
+   - Remove or alter copyright notices or this license.
+
+--------------------------------------------------------------------------------
+PART B: VPHP COMPILER / vphpc (FREE TO USE FOR EVERYONE)
+--------------------------------------------------------------------------------
+Applies exclusively to the VPHP Compiler (vphpc binaries/releases and its
+auto-generated VPHP runtime).
+
+1. Everyone (individuals and organizations) is freely permitted to:
+   - Download, install, and use the VPHP Compiler (vphpc) to compile, run,
+     and ship their OWN personal or commercial projects.
+   - Inspect and evaluate the VPHP Compiler.
+
+2. Conditions for VPHP:
+   - You may not misrepresent VPHP as your own creation or sell the VPHP
+     compiler itself as a standalone product without written permission.
+   - Original VPHP copyright notices must be retained.
+
+--------------------------------------------------------------------------------
+DISCLAIMER
+--------------------------------------------------------------------------------
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED.
