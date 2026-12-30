@@ -269,26 +269,64 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
         ? 'bg-[#FFFFFF] border-[#DCE1E6]'
         : 'bg-[#151821] border-white/[0.08]';
 
-  return (
-    <div className={`min-h-screen transition-colors ${pageBg}`}>
-      <Toaster theme={isLight ? 'light' : 'dark'} position="bottom-right" />
+  const inputCls = isLight
+    ? 'w-full rounded-xl border border-[#D8DDE3] bg-[#F4F6F9] px-3.5 py-2.5 text-sm text-[#111317] placeholder-[#8C95A2] focus:border-[#0088CC] focus:outline-none'
+    : 'w-full rounded-xl border border-white/10 bg-[#0D1017] px-3.5 py-2.5 text-sm text-white placeholder-[#7F91A4] focus:border-[#0077FF] focus:outline-none';
 
-      <div className="mx-auto max-w-5xl px-4 py-8">
-        <div className="mb-6 flex items-center justify-between">
+  return (
+    <div className={`min-h-svh-safe safe-top safe-bottom-pad transition-colors ${pageBg}`}>
+      <Toaster theme={isLight ? 'light' : 'dark'} position="top-center" />
+
+      <div className="mx-auto max-w-5xl px-3.5 py-4 sm:px-4 sm:py-8">
+        <div className="mb-4 flex items-center justify-between gap-2 sm:mb-6">
           <button
             type="button"
             onClick={() => onNavigate('/web')}
-            className="btn-tactile inline-flex items-center gap-2 rounded-xl border border-white/10 bg-[#171A23] px-3.5 py-2 text-xs font-medium text-white hover:bg-white/10"
+            className={`btn-tactile inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium ${
+              isLight
+                ? 'border-[#D8DDE3] bg-white text-[#111317] hover:bg-[#F2F4F7]'
+                : 'border-white/10 bg-[#171A23] text-white hover:bg-white/10'
+            }`}
           >
             <ArrowLeft className="h-4 w-4" />
-            <span>Вернуться в чаты</span>
+            <span>Чаты</span>
           </button>
-          <span className="text-xs text-[#8A94A6]">Настройки Vondic · @{active.username}</span>
+          <span className="truncate text-xs text-[#8A94A6]">Настройки · @{active.username}</span>
+        </div>
+
+        {/* Mobile horizontal tab strip */}
+        <div className="scrollbar-none mb-4 flex gap-1.5 overflow-x-auto pb-1 md:hidden">
+          {(
+            [
+              ['profile', User, 'Профиль'],
+              ['appearance', Palette, 'Тема'],
+              ['security', ShieldCheck, '2FA и Push'],
+              ['accounts', Users, `Аккаунты (${accounts.length})`],
+              ['oauth', KeyRound, 'API'],
+            ] as const
+          ).map(([k, Icon, label]) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => setTab(k)}
+              style={tab === k ? { backgroundColor: accent } : undefined}
+              className={`btn-tactile inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-medium transition-colors ${
+                tab === k
+                  ? 'border-transparent text-white'
+                  : isLight
+                    ? 'border-[#DCE1E6] bg-white text-[#555555]'
+                    : 'border-white/[0.08] bg-[#151821] text-[#A3ACBC]'
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              <span>{label}</span>
+            </button>
+          ))}
         </div>
 
         <div className="grid gap-5 md:grid-cols-[240px_1fr]">
-          {/* Sidebar */}
-          <aside className={`h-fit space-y-1 rounded-2xl border p-2.5 ${cardBg}`}>
+          {/* Desktop Sidebar */}
+          <aside className={`hidden h-fit space-y-1 rounded-2xl border p-2.5 md:block ${cardBg}`}>
             {(
               [
                 ['profile', User, 'Профиль'],
@@ -318,7 +356,7 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
           </aside>
 
           {/* Content */}
-          <section className={`rounded-2xl border p-6 ${cardBg}`}>
+          <section className={`rounded-2xl border p-4 sm:p-6 ${cardBg}`}>
             {tab === 'profile' && (
               <div className="space-y-4">
                 <h2 className="text-lg font-semibold">Профиль</h2>
@@ -328,7 +366,7 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
                     type="text"
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
-                    className="w-full rounded-xl border border-white/10 bg-[#0D1017] px-3.5 py-2.5 text-sm text-white focus:border-[#0077FF] focus:outline-none"
+                    className={inputCls}
                   />
                 </div>
                 <div>
@@ -337,7 +375,7 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
                     rows={3}
                     value={bio}
                     onChange={(e) => setBio(e.target.value)}
-                    className="w-full rounded-xl border border-white/10 bg-[#0D1017] px-3.5 py-2.5 text-sm text-white focus:border-[#0077FF] focus:outline-none"
+                    className={inputCls}
                   />
                 </div>
                 <div>
@@ -347,7 +385,7 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
                     value={avatarUrl}
                     onChange={(e) => setAvatarUrl(e.target.value)}
                     placeholder="https://..."
-                    className="w-full rounded-xl border border-white/10 bg-[#0D1017] px-3.5 py-2.5 text-sm text-white focus:border-[#0077FF] focus:outline-none"
+                    className={inputCls}
                   />
                 </div>
                 <button

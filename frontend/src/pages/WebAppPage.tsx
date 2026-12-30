@@ -68,6 +68,8 @@ import {
   Newspaper,
   RefreshCw,
   CheckCircle2,
+  UserCircle,
+  SquarePen,
 } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
 import { VondicLogo } from '../components/VondicLogo';
@@ -443,8 +445,24 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   const [section, setSection] = useState<'chats' | 'channels' | 'news' | 'calls' | 'friends'>('chats');
   const [folder, setFolder] = useState<'all' | 'direct' | 'groups'>('all');
   const [searchQ, setSearchQ] = useState('');
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const mobileSearchInputRef = useRef<HTMLInputElement | null>(null);
   const [searchResults, setSearchResults] = useState<SearchResults | null>(null);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+
+  // Sync mobile status bar theme-color with active Vondic theme
+  useEffect(() => {
+    const color = themeMode === 'midnight' ? '#111524' : themeMode !== 'light' ? '#17212B' : '#FFFFFF';
+    let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"][data-vondic-dynamic="1"]');
+    if (!meta) {
+      meta = document.createElement('meta');
+      meta.name = 'theme-color';
+      meta.setAttribute('data-vondic-dynamic', '1');
+      document.head.appendChild(meta);
+    }
+    meta.content = color;
+    document.documentElement.classList.toggle('dark', themeMode !== 'light');
+  }, [themeMode]);
 
   const [chats, setChats] = useState<ChatItem[]>([]);
   const [channels, setChannels] = useState<ChannelItem[]>([]);
@@ -2876,7 +2894,9 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   const hoverText = dark ? 'hover:text-[#F5F7FA]' : 'hover:text-[#222222]';
   const brandText = dark ? 'text-[#2AABEE]' : 'text-[#0088CC]';
 
-  const hasDetailOpen = Boolean(selectedChat || selectedChannel || activeCall || section === 'news');
+  const hasDetailOpen = Boolean(selectedChat || selectedChannel || (activeCall && !callCollapsed) || section === 'news');
+  const showMobileBottomNav = !selectedChat && !selectedChannel && !(activeCall && !callCollapsed);
+  const totalUnread = Object.values(unreadCounts).reduce((sum, n) => sum + (Number(n) || 0), 0);
 
   // Show ONLY channels the user owns or subscribed to in the Channels sidebar
   const myChannels = channels.filter(
@@ -2926,8 +2946,8 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   }
 
   return (
-    <div className={`flex h-screen w-screen flex-col overflow-hidden ${bgMain}`}>
-      <Toaster theme={dark ? 'dark' : 'light'} position="bottom-right" />
+    <div className={`app-dvh flex w-full flex-col overflow-hidden ${bgMain}`}>
+      <Toaster theme={dark ? 'dark' : 'light'} position="top-center" />
 
       {vpnBanner && (
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-amber-500/30 bg-amber-500/15 px-4 py-2 text-xs font-semibold text-amber-300">
@@ -3071,8 +3091,19 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
 
       {/* 2. Sidebar List (hidden in full-width News feed mode) */}
       <section className={`${section === 'news' ? 'hidden' : hasDetailOpen ? 'hidden md:flex' : 'flex'} w-full shrink-0 flex-col border-r md:w-80 ${bgSurface}`}>
-        <div className="flex items-center justify-between px-4 py-3">
-          <h2 className="text-base font-bold">
+        <div className="safe-top flex items-center justify-between px-4 py-3">
+          {/* Mobile Header (matches native PWA mockup) */}
+          <div className="flex items-center gap-2.5 md:hidden">
+            {section === 'chats' && <VondicLogo size={26} />}
+            <h2 className="text-[19px] font-bold tracking-tight">
+              {section === 'chats' && 'Vondic'}
+              {section === 'channels' && 'Каналы'}
+              {section === 'calls' && 'Звонки'}
+              {section === 'friends' && 'Контакты'}
+            </h2>
+          </div>
+          {/* Desktop Header */}
+          <h2 className="hidden text-base font-bold md:block">
             {section === 'chats' && 'Чаты'}
             {section === 'channels' && 'Мои каналы'}
             {section === 'calls' && 'Звонки HD'}
@@ -3095,11 +3126,63 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                   }
                   toast.success('Все чаты отмечены прочитанными');
                 }}
-                className="rounded-lg bg-[#0077FF]/15 px-2 py-1 text-[11px] font-medium text-[#4F9EFF] hover:bg-[#0077FF]/25"
+                className="hidden rounded-lg bg-[#0077FF]/15 px-2 py-1 text-[11px] font-medium text-[#4F9EFF] hover:bg-[#0077FF]/25 sm:inline-flex"
               >
                 Прочитать всё
               </button>
             )}
+            <button
+              type="button"
+              title="Контакты"
+              onClick={() => setSection(section === 'friends' ? 'chats' : 'friends')}
+              className={`btn-tactile relative flex h-9 w-9 items-center justify-center rounded-full md:hidden ${
+                section === 'friends' ? brandText : `${muted} ${bgItem}`
+              }`}
+            >
+              <Users className="h-[19px] w-[19px]" />
+              {friends.some((f) => f.friend_name === active.username && f.status === 'pending') && (
+                <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-rose-500" />
+              )}
+            </button>
+            <button
+              type="button"
+              title="Поиск"
+              onClick={() => {
+                setMobileSearchOpen((v) => {
+                  const next = !v;
+                  if (!next) setSearchQ('');
+                  else setTimeout(() => mobileSearchInputRef.current?.focus(), 40);
+                  return next;
+                });
+              }}
+              className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-full md:hidden ${
+                mobileSearchOpen || searchQ ? brandText : `${muted} ${bgItem}`
+              }`}
+            >
+              <Search className="h-[19px] w-[19px]" />
+            </button>
+            <button
+              type="button"
+              title={section === 'chats' ? 'Создать группу' : section === 'channels' ? 'Новый канал' : section === 'calls' ? 'Новый звонок' : 'Добавить контакт'}
+              onClick={() => {
+                if (section === 'chats') {
+                  setCreateGroupOpen(true);
+                } else {
+                  setCreateModal(
+                    section === 'channels' ? 'channel' : section === 'calls' ? 'call' : 'friend'
+                  );
+                }
+              }}
+              className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-full md:hidden ${brandText} ${bgItem}`}
+            >
+              {section === 'friends' ? (
+                <UserPlus className="h-[19px] w-[19px]" />
+              ) : section === 'chats' ? (
+                <SquarePen className="h-[19px] w-[19px]" />
+              ) : (
+                <Plus className="h-[20px] w-[20px]" />
+              )}
+            </button>
             <button
               type="button"
               style={{ backgroundColor: accentColor }}
@@ -3113,18 +3196,54 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                   );
                 }
               }}
-              className="btn-tactile flex h-8 w-8 items-center justify-center rounded-full text-white"
+              className="btn-tactile hidden h-8 w-8 items-center justify-center rounded-full text-white md:flex"
             >
               {section === 'friends' ? <UserPlus className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
             </button>
           </div>
         </div>
 
-        <div className="px-3 pb-2.5">
+        {/* Active Call Return Banner (matches mobile mockup: green dot + Call • Title • HD + Return pill) */}
+        {activeCall && callCollapsed && (
+          <div className="mx-3 mb-2.5 flex items-center justify-between gap-2 rounded-2xl border border-[#22A06B]/30 bg-gradient-to-r from-[#22A06B]/15 via-[#17212B]/90 to-[#0088CC]/15 px-3 py-2">
+            <button
+              type="button"
+              onClick={() => setCallCollapsed(false)}
+              className="flex min-w-0 flex-1 items-center gap-2 text-left"
+            >
+              <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-[#22A06B]" />
+              <span className="truncate text-xs font-semibold">
+                Звонок · {activeCall.title} · HD
+              </span>
+            </button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setCallCollapsed(false)}
+                style={{ backgroundColor: accentColor }}
+                className="btn-tactile rounded-full px-3 py-1 text-[11px] font-semibold text-white"
+              >
+                Вернуться
+              </button>
+              <button
+                type="button"
+                title="Завершить звонок"
+                onClick={handleLeaveCall}
+                className="btn-tactile flex h-7 w-7 items-center justify-center rounded-full bg-red-500/90 text-white hover:bg-red-600"
+              >
+                <PhoneOff className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className={`${mobileSearchOpen || searchQ ? 'block' : 'hidden md:block'} px-3 pb-2.5`}>
           <div className={`flex items-center gap-2 rounded-full px-3.5 py-2 ${bgInput}`}>
             <Search className={`h-4 w-4 ${muted}`} />
             <input
+              ref={mobileSearchInputRef}
               type="text"
+              enterKeyHint="search"
               value={searchQ}
               onChange={(e) => setSearchQ(e.target.value)}
               placeholder="Глобальный поиск..."
@@ -3313,7 +3432,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               </>
             )}
 
-            <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-20 md:pb-3 space-y-0.5">
+            <div className="scroll-contain min-h-0 flex-1 overflow-y-auto px-2 pb-3 space-y-0.5">
               {section === 'chats' && (
                 <>
                   <button
@@ -3670,31 +3789,6 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             </div>
           </>
         )}
-        {/* Sidebar Mini Active Call Bar (when call is collapsed) */}
-        {activeCall && callCollapsed && (
-          <div className="m-2 flex items-center justify-between rounded-xl border border-[#4BB34B]/30 bg-[#4BB34B]/12 px-3 py-2">
-            <button
-              type="button"
-              onClick={() => setCallCollapsed(false)}
-              className="flex min-w-0 flex-1 items-center gap-2 text-left"
-            >
-              <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[#4BB34B]" />
-              <div className="min-w-0">
-                <div className="truncate text-xs font-semibold text-white">{activeCall.title}</div>
-                <div className="text-[10px] text-[#4BB34B]">
-                  {rtcStats.rttMs !== null ? `${rtcStats.rttMs} мс · ` : ''}Нажмите, чтобы развернуть
-                </div>
-              </div>
-            </button>
-            <button
-              type="button"
-              onClick={handleLeaveCall}
-              className="rounded-lg bg-red-500 p-1.5 text-white hover:bg-red-600"
-            >
-              <PhoneOff className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        )}
       </section>
 
       {/* 3. Main Content Area (Workspace Split-Pane: Compact Call Panel + Chat simultaneously!) */}
@@ -3709,8 +3803,8 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 remoteAudioRef.current.play().catch(() => {});
               }
             }}
-            className={`flex shrink-0 flex-col justify-between overflow-hidden border-b p-3.5 transition-all ${
-              callExpanded ? 'flex-1' : 'h-[300px] sm:h-[340px]'
+            className={`safe-top flex shrink-0 flex-col justify-between overflow-hidden border-b p-3 sm:p-3.5 transition-all ${
+              callExpanded ? 'safe-bottom-pad flex-1' : 'h-[280px] sm:h-[340px]'
             } ${dark ? 'border-[#262932] bg-[#0B0D12]' : 'border-[#DCE1E6] bg-[#14171F] text-white'}`}
           >
             {/* Vondic Studio Call Header (Mockup-aligned) */}
@@ -3770,7 +3864,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             </div>
 
             {showConnInfo && (
-              <div className="mt-2 grid grid-cols-5 gap-2 rounded-xl border border-white/[0.08] bg-white/[0.04] px-3 py-2 text-[11px]">
+              <div className="mt-2 grid grid-cols-2 gap-2 rounded-xl border border-white/[0.08] bg-white/[0.04] px-3 py-2 text-[11px] sm:grid-cols-5">
                 <div>
                   <span className="block text-[9px] text-[#8A94A6]">ICE</span>
                   <span className="font-semibold text-white">{rtcStats.iceState}</span>
@@ -3799,7 +3893,9 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               className={`my-2 grid min-h-0 min-w-0 flex-1 auto-rows-fr gap-2.5 overflow-hidden ${
                 (activeCall.is_group === 't' || activeCall.is_group === 'true') && groupPeers.length >= 2
                   ? 'grid-cols-2 sm:grid-cols-3'
-                  : 'grid-cols-2'
+                  : callExpanded
+                    ? 'grid-cols-1 sm:grid-cols-2'
+                    : 'grid-cols-2'
               }`}
             >
               <div
@@ -3986,7 +4082,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                   setPttMode(next);
                   toast.info(next ? 'Режим Рация (PTT): удерживайте Space, чтобы говорить' : 'Обычный режим микрофона');
                 }}
-                className={`btn-tactile inline-flex items-center gap-1 rounded-xl px-2.5 py-2 text-[11px] font-medium ${
+                className={`btn-tactile hidden items-center gap-1 rounded-xl px-2.5 py-2 text-[11px] font-medium md:inline-flex ${
                   pttMode ? (pttHolding ? 'bg-[#4BB34B] text-white' : 'bg-[#0077FF]/25 text-[#7CC0FF]') : 'bg-white/10 text-[#A3ACBC]'
                 }`}
               >
@@ -4045,9 +4141,9 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
 
         {!callExpanded && section === 'chats' && selectedChat ? (
           <>
-            <header className={`flex h-14 shrink-0 items-center justify-between border-b px-4 ${bgSurface}`}>
-              <div className="flex items-center gap-3 min-w-0">
-                <button type="button" onClick={() => setSelectedChat(null)} className="rounded-lg p-1.5 md:hidden">
+            <header className={`safe-top flex min-h-[56px] shrink-0 items-center justify-between gap-1 border-b px-2.5 py-1.5 sm:px-4 ${bgSurface}`}>
+              <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
+                <button type="button" onClick={() => setSelectedChat(null)} className="btn-tactile flex h-9 w-9 shrink-0 items-center justify-center rounded-full md:hidden">
                   <ArrowLeft className="h-5 w-5" />
                 </button>
                 <button
@@ -4147,7 +4243,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                           const p = getDmPeer(selectedChat, active.username);
                           if (p) handleOpenSecretChat(p);
                         }}
-                        className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-xl ${muted} ${bgItem} hover:text-[#34D399]`}
+                        className={`btn-tactile hidden h-9 w-9 items-center justify-center rounded-xl sm:flex ${muted} ${bgItem} hover:text-[#34D399]`}
                       >
                         <Lock className="h-4 w-4" />
                       </button>
@@ -4172,7 +4268,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                       type="button"
                       title="Демонстрация экрана"
                       onClick={() => handleStartChatCall({ withScreen: true })}
-                      className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-xl ${muted} ${bgItem} hover:text-[#0077FF]`}
+                      className={`btn-tactile hidden h-9 w-9 items-center justify-center rounded-xl sm:flex ${muted} ${bgItem} hover:text-[#0077FF]`}
                     >
                       <ScreenShare className="h-4 w-4" />
                     </button>
@@ -4388,7 +4484,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 syncActivePinFromScroll();
               }}
               style={{ background: getWallpaperCss(selectedChat.wallpaper) }}
-              className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6 space-y-2.5 transition-all"
+              className="scroll-contain min-h-0 flex-1 overflow-y-auto p-3 sm:p-4 md:p-6 space-y-2.5 transition-all"
             >
               {hasMoreMessages && (
                 <div className="flex justify-center pb-2">
@@ -4440,7 +4536,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                       mine ? 'items-end' : 'items-start'
                     } ${highlightMsgId === m.id ? 'bg-[#0077FF]/20 ring-2 ring-[#4F9EFF]/60 p-1' : ''}`}
                   >
-                    <div className={`flex items-end gap-1.5 max-w-[82%] ${mine ? 'flex-row-reverse' : 'flex-row'}`}>
+                    <div className={`flex items-end gap-1.5 max-w-[88%] sm:max-w-[82%] ${mine ? 'flex-row-reverse' : 'flex-row'}`}>
                       <div
                         style={{
                           fontSize: `${fontSizePx}px`,
@@ -4835,7 +4931,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                     }
                     handleSend(e);
                   }}
-                  className="flex items-center gap-1.5 p-3"
+                  className="safe-bottom-pad flex items-center gap-1.5 px-2 pt-2 sm:p-3"
                 >
                   <input
                     ref={fileInputRef}
@@ -4916,6 +5012,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                     <input
                       ref={chatInputRef}
                       type="text"
+                      enterKeyHint="send"
                       value={inputText}
                       onFocus={() => setComposerMenuOpen(false)}
                       onContextMenu={(e) => handleInputContextMenu(e, 'chat')}
@@ -4925,8 +5022,8 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                         if (!editingMsg) saveDraft(selectedChat.id, v);
                         if (v.trim()) notifyTyping('typing');
                       }}
-                      placeholder="Сообщение… (выделите текст + ПКМ для форматирования)"
-                      className={`flex-1 rounded-full px-4 py-2.5 text-sm focus:outline-none ${bgInput}`}
+                      placeholder="Сообщение…"
+                      className={`min-w-0 flex-1 rounded-full px-3.5 py-2.5 text-sm focus:outline-none sm:px-4 ${bgInput}`}
                     />
                   )}
 
@@ -5038,18 +5135,11 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
           </>
         ) : !callExpanded && section === 'news' ? (
           <>
-            <header className={`flex h-14 shrink-0 items-center justify-between border-b px-5 ${bgSurface}`}>
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => setSection('chats')}
-                  className="rounded-lg p-1.5 md:hidden"
-                >
-                  <ArrowLeft className="h-5 w-5" />
-                </button>
-                <Newspaper className={`h-5 w-5 ${brandText}`} />
+            <header className={`safe-top flex min-h-[56px] shrink-0 items-center justify-between border-b px-3.5 py-2 sm:px-5 ${bgSurface}`}>
+              <div className="flex items-center gap-2.5 sm:gap-3">
+                <VondicLogo size={26} />
                 <div>
-                  <div className="text-sm font-semibold">Новости</div>
+                  <div className="text-base font-bold sm:text-sm sm:font-semibold">Новости</div>
                   <div className={`text-[11px] ${muted}`}>
                     {newsReplayMode ? 'Повторный просмотр всех постов' : 'Новые посты каналов вперемешку'}
                   </div>
@@ -5076,7 +5166,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                   loadNewsFeed({ reset: false, replay: newsReplayMode });
                 }
               }}
-              className="min-h-0 flex-1 overflow-y-auto p-5 space-y-4"
+              className="scroll-contain min-h-0 flex-1 overflow-y-auto p-3 sm:p-5 space-y-3.5 sm:space-y-4"
             >
               {newsPosts.map((p) => {
                 const ch = channels.find((c) => c.slug === p.channel_slug);
@@ -5292,9 +5382,9 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
           </>
         ) : !callExpanded && section === 'channels' && selectedChannel ? (
           <>
-            <header className={`flex h-14 shrink-0 items-center justify-between border-b px-4 ${bgSurface}`}>
-              <div className="flex min-w-0 items-center gap-3">
-                <button type="button" onClick={() => setSelectedChannel(null)} className="rounded-lg p-1.5 md:hidden">
+            <header className={`safe-top flex min-h-[56px] shrink-0 items-center justify-between gap-1 border-b px-2.5 py-1.5 sm:px-4 ${bgSurface}`}>
+              <div className="flex min-w-0 items-center gap-1.5 sm:gap-3">
+                <button type="button" onClick={() => setSelectedChannel(null)} className="btn-tactile flex h-9 w-9 shrink-0 items-center justify-center rounded-full md:hidden">
                   <ArrowLeft className="h-5 w-5" />
                 </button>
                 <button
@@ -5366,7 +5456,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                   loadOlderChannelPosts();
                 }
               }}
-              className="min-h-0 flex-1 overflow-y-auto p-5 space-y-4"
+              className="scroll-contain min-h-0 flex-1 overflow-y-auto p-3 sm:p-5 space-y-3.5 sm:space-y-4"
             >
               {hasMoreChannelPosts && (
                 <div className="flex justify-center pb-1">
@@ -5645,7 +5735,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                     }
                     handleSend(e);
                   }}
-                  className="flex items-center gap-1.5 p-3"
+                  className="safe-bottom-pad flex items-center gap-1.5 px-2 pt-2 sm:p-3"
                 >
                   <input
                     ref={fileInputRef}
@@ -5725,12 +5815,13 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                     <input
                       ref={channelInputRef}
                       type="text"
+                      enterKeyHint="send"
                       value={inputText}
                       onFocus={() => setComposerMenuOpen(false)}
                       onContextMenu={(e) => handleInputContextMenu(e, 'channel')}
                       onChange={(e) => setInputText(e.target.value)}
-                      placeholder="Опубликовать пост… (выделите текст + ПКМ для форматирования)"
-                      className={`flex-1 rounded-full px-4 py-2.5 text-sm focus:outline-none ${bgInput}`}
+                      placeholder="Опубликовать пост…"
+                      className={`min-w-0 flex-1 rounded-full px-3.5 py-2.5 text-sm focus:outline-none sm:px-4 ${bgInput}`}
                     />
                   )}
 
@@ -5748,8 +5839,21 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 </form>
               </div>
             ) : (
-              <div className={`shrink-0 border-t py-3 text-center text-xs ${bgSurface} ${muted}`}>
-                Публиковать посты в этот канал может только владелец (@{selectedChannel.owner})
+              <div className={`safe-bottom-pad shrink-0 border-t px-4 pt-2.5 text-center ${bgSurface}`}>
+                {(() => {
+                  const isSub = subscribedChannels.includes(selectedChannel.slug);
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => handleToggleChannelSubscription(selectedChannel)}
+                      className={`btn-tactile w-full rounded-xl py-2 text-sm font-medium transition-colors ${
+                        isSub ? `${brandText} ${bgItem}` : 'bg-[#0088CC] text-white'
+                      }`}
+                    >
+                      {isSub ? 'Отписаться от канала' : 'Подписаться на канал'}
+                    </button>
+                  );
+                })()}
               </div>
             )}
           </>
@@ -6268,6 +6372,74 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
         </div>
       )}
       </div>
+
+      {/* Mobile Native Bottom Tab Bar (matches PWA mockup: Chats / Channels / News / Calls / Profile) */}
+      {showMobileBottomNav && (
+        <nav
+          aria-label="Основная навигация"
+          className={`mobile-tab-bar z-30 flex shrink-0 items-center justify-around border-t px-1 pt-1.5 backdrop-blur-md md:hidden ${
+            themeMode === 'midnight'
+              ? 'border-[#1E243B] bg-[#111524]/95'
+              : dark
+                ? 'border-[#232E3C] bg-[#17212B]/95'
+                : 'border-[#EAECEF] bg-white/95'
+          }`}
+        >
+          {(
+            [
+              ['chats', MessageCircle, 'Чаты'],
+              ['channels', Megaphone, 'Каналы'],
+              ['news', Newspaper, 'Новости'],
+              ['calls', Phone, 'Звонки'],
+            ] as const
+          ).map(([key, Icon, label]) => {
+            const isActive = section === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => {
+                  setSection(key);
+                  setSelectedChat(null);
+                  setSelectedChannel(null);
+                  if (key === 'news') {
+                    setNewsReplayMode(false);
+                    loadNewsFeed({ reset: true, replay: false });
+                  }
+                }}
+                className={`btn-tactile relative flex flex-1 flex-col items-center justify-center gap-0.5 py-1 transition-colors ${
+                  isActive ? brandText : muted
+                }`}
+              >
+                <span className="relative">
+                  <Icon className="h-[22px] w-[22px]" strokeWidth={isActive ? 2.2 : 1.8} />
+                  {key === 'chats' && totalUnread > 0 && (
+                    <span
+                      style={{ backgroundColor: accentColor }}
+                      className="absolute -right-2.5 -top-1.5 inline-flex min-w-[16px] items-center justify-center rounded-full px-1 py-0.2 text-[9px] font-bold leading-tight text-white"
+                    >
+                      {totalUnread > 99 ? '99+' : totalUnread}
+                    </span>
+                  )}
+                  {key === 'calls' && activeCall && (
+                    <span className="absolute -right-1 -top-0.5 h-2 w-2 animate-pulse rounded-full bg-[#22A06B]" />
+                  )}
+                </span>
+                <span className="text-[10px] font-medium leading-tight">{label}</span>
+              </button>
+            );
+          })}
+
+          <button
+            type="button"
+            onClick={() => onNavigate('/settings')}
+            className={`btn-tactile flex flex-1 flex-col items-center justify-center gap-0.5 py-1 transition-colors ${muted}`}
+          >
+            <UserCircle className="h-[22px] w-[22px]" strokeWidth={1.8} />
+            <span className="text-[10px] font-medium leading-tight">Профиль</span>
+          </button>
+        </nav>
+      )}
     </div>
   );
 }

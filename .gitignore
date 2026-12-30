@@ -57,3 +57,6 @@ livekit.yaml
 docker-compose.yml
 
 anastasia-dancefit/
+
+# Release archives
+/releases/

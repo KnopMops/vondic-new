@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Vondic</title>
+  <link rel="icon" type="image/png" href="./logo.png" />
   <style>
     :root {
       color-scheme: dark light;
@@ -46,18 +47,13 @@
       box-shadow: 0 24px 64px rgba(0, 0, 0, 0.28);
     }
     .brand {
-      width: 56px;
-      height: 56px;
+      width: 68px;
+      height: 68px;
       margin: 0 auto 18px;
-      border-radius: 16px;
-      background: linear-gradient(135deg, #2563eb, #38bdf8);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 26px;
-      font-weight: 800;
-      color: #fff;
-      letter-spacing: -0.04em;
+      border-radius: 18px;
+      display: block;
+      object-fit: cover;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
     }
     h1 { font-size: 20px; font-weight: 650; letter-spacing: -0.02em; margin-bottom: 6px; }
     .status { font-size: 13.5px; color: var(--muted); min-height: 20px; line-height: 1.45; }
@@ -98,7 +94,7 @@
 </head>
 <body>
   <main class="shell">
-    <div class="brand">V</div>
+    <img src="./logo.png" alt="Vondic" class="brand" />
     <h1>Vondic</h1>
     <p id="status" class="status">Подключение к серверу…</p>
     <div id="spinner" class="spinner"></div>

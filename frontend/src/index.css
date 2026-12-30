@@ -27,7 +27,7 @@ body {
   input,
   textarea,
   select {
-    font-size: 16px;
+    font-size: 16px !important;
   }
 }
 
@@ -52,9 +52,35 @@ button,
   padding-bottom: var(--safe-bottom);
 }
 
+.safe-bottom-pad {
+  padding-bottom: max(0.625rem, var(--safe-bottom));
+}
+
+.mobile-tab-bar {
+  padding-bottom: max(0.45rem, var(--safe-bottom));
+}
+
+.scroll-contain {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.scrollbar-none {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
 .app-dvh {
   height: 100vh;
   height: 100dvh;
+}
+
+.min-h-svh-safe {
+  min-height: 100vh;
+  min-height: 100svh;
 }
 
 .btn-tactile {
@@ -62,6 +88,12 @@ button,
 }
 .btn-tactile:active {
   transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .hover-lift:hover {
+    transform: translateY(-1px);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -42,7 +42,7 @@ export function EmojiStickerPicker({ onSelectEmoji, onSelectSticker }: EmojiStic
   const [tab, setTab] = useState<'emoji' | 'stickers' | 'gif'>('emoji');
 
   return (
-    <div className="w-[320px] overflow-hidden rounded-2xl border border-white/10 bg-[#151A24] shadow-2xl">
+    <div className="w-[min(320px,calc(100vw-24px))] overflow-hidden rounded-2xl border border-white/10 bg-[#151A24] shadow-2xl">
       <div className="flex items-center border-b border-white/[0.08] p-1.5">
         {(
           [

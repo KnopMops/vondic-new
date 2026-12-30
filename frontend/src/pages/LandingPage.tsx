@@ -75,7 +75,7 @@ const REASONS = [
 export function LandingPage({ onNavigate }: { onNavigate: (path: string) => void }) {
   const active = getActiveAccount();
   const [installEvent, setInstallEvent] = useState<BeforeInstallPromptEvent | null>(null);
-  const [showIosGuide, setShowIosGuide] = useState(false);
+  const [installGuide, setInstallGuide] = useState<'none' | 'android' | 'ios'>('none');
   const [theme, setTheme] = useState<'light' | 'dark'>(() =>
     localStorage.getItem('vondic_theme') === 'dark' || localStorage.getItem('vondic_theme') === 'midnight'
       ? 'dark'
@@ -112,9 +112,9 @@ export function LandingPage({ onNavigate }: { onNavigate: (path: string) => void
       }`}
     >
       {/* Minimal Top Navigation (Telegram-inspired) */}
-      <header className={`border-b ${dark ? 'border-[#232E3C]' : 'border-[#EAECEF]'}`}>
-        <div className="mx-auto flex h-12 max-w-4xl items-center justify-between px-5 text-[14px]">
-          <nav className="flex items-center gap-6">
+      <header className={`safe-top border-b ${dark ? 'border-[#232E3C]' : 'border-[#EAECEF]'}`}>
+        <div className="mx-auto flex h-12 max-w-4xl items-center justify-between px-4 sm:px-5 text-[13px] sm:text-[14px]">
+          <nav className="flex items-center gap-3.5 sm:gap-6">
             <span
               className={`border-b-2 py-3 font-medium ${
                 dark ? 'border-[#2AABEE] text-[#2AABEE]' : 'border-[#0088CC] text-[#0088CC]'
@@ -248,7 +248,7 @@ export function LandingPage({ onNavigate }: { onNavigate: (path: string) => void
             )}
           </div>
 
-          {/* Downloads: Desktop, Mobile (Android), iPhone (PWA) */}
+          {/* Downloads: Desktop, Android (PWA + Push), iPhone (PWA + Push) */}
           <div className="mt-7 flex flex-wrap items-center justify-center gap-x-6 gap-y-2.5 text-[14px]">
             <a
               href="https://github.com/KnopMops/vondic-new/releases/tag/desktop_mobile"
@@ -261,20 +261,19 @@ export function LandingPage({ onNavigate }: { onNavigate: (path: string) => void
               <Monitor className="h-4 w-4" />
               <span>Скачать Desktop</span>
             </a>
-            <a
-              href="https://github.com/KnopMops/vondic-new/releases/tag/desktop_mobile"
-              target="_blank"
-              rel="noopener noreferrer"
+            <button
+              type="button"
+              onClick={() => setInstallGuide((v) => (v === 'android' ? 'none' : 'android'))}
               className={`inline-flex items-center gap-1.5 font-medium hover:underline ${
                 dark ? 'text-[#2AABEE]' : 'text-[#0088CC]'
               }`}
             >
               <Smartphone className="h-4 w-4" />
-              <span>Mobile (Android)</span>
-            </a>
+              <span>Android (PWA + Push)</span>
+            </button>
             <button
               type="button"
-              onClick={() => setShowIosGuide((v) => !v)}
+              onClick={() => setInstallGuide((v) => (v === 'ios' ? 'none' : 'ios'))}
               className={`inline-flex items-center gap-1.5 font-medium hover:underline ${
                 dark ? 'text-[#2AABEE]' : 'text-[#0088CC]'
               }`}
@@ -284,7 +283,38 @@ export function LandingPage({ onNavigate }: { onNavigate: (path: string) => void
             </button>
           </div>
 
-          {showIosGuide && (
+          {installGuide === 'android' && (
+            <div
+              className={`mt-4 max-w-md rounded-2xl border px-4 py-3 text-left text-[13px] leading-relaxed ${
+                dark
+                  ? 'border-[#2E3C4E] bg-[#1F2C39] text-[#C8D4E0]'
+                  : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#334155]'
+              }`}
+            >
+              <p className="font-semibold">Установка на Android (Chrome):</p>
+              <ol className="mt-1.5 list-decimal space-y-1 pl-4">
+                <li>Откройте <b>vondic.ru</b> в <b>Google Chrome</b>.</li>
+                <li>Нажмите на <b>три точки (⋮)</b> в правом верхнем углу браузера.</li>
+                <li>Выберите <b>«Добавить на главный экран»</b> (или <b>«Установить приложение»</b>) → нажмите <b>«Установить»</b>.</li>
+                <li>Откройте ярлык <b>Vondic</b> с рабочего стола и включите <b>Push-уведомления</b> в <b>Профиль → 2FA и Push</b>.</li>
+              </ol>
+              {installEvent && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await installEvent.prompt();
+                    setInstallEvent(null);
+                  }}
+                  className="btn-tactile mt-3 inline-flex items-center gap-1.5 rounded-full bg-[#0088CC] px-4 py-1.5 text-xs font-medium text-white hover:bg-[#0077B5]"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Установить сейчас</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {installGuide === 'ios' && (
             <div
               className={`mt-4 max-w-md rounded-2xl border px-4 py-3 text-left text-[13px] leading-relaxed ${
                 dark
@@ -296,7 +326,7 @@ export function LandingPage({ onNavigate }: { onNavigate: (path: string) => void
               <ol className="mt-1.5 list-decimal space-y-1 pl-4">
                 <li>Откройте <b>vondic.ru</b> в <b>Safari</b>.</li>
                 <li>Нажмите кнопку <b>«Поделиться»</b> (квадрат со стрелкой вверх) и выберите <b>«На экран „Домой“»</b>.</li>
-                <li>Откройте иконку Vondic с рабочего стола и включите <b>Push-уведомления</b> в Настройках.</li>
+                <li>Откройте иконку Vondic с рабочего стола и включите <b>Push-уведомления</b> в <b>Профиль → 2FA и Push</b>.</li>
               </ol>
             </div>
           )}
