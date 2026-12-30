@@ -26,7 +26,7 @@
 
 ## VPHP Compiler v1.1.0 (`vphpc`)
 
-- **Релиз компилятора:** [github.com/KnopMops/vondic-new/releases/tag/vphpc](https://github.com/KnopMops/vondic-new/releases/tag/vphpc)
+- **Релиз компилятора:** [github.com/KnopMops/vondic-new/releases/tag/vphpc](https://github.com/KnopMops/vondic-new/releases/tag/vphpcomp)
 - **Гайд по установке и Public API:** [docs/VPHP_SETUP_GUIDE.md](docs/VPHP_SETUP_GUIDE.md)
 
 **VPHP v1.1.0** — самодостаточный компилятор PHP → C++20 на Rust. Превращает модульный PHP-бэкенд в один автономный нативный бинарник без PHP-интерпретатора и без внешней папки `runtime/`:
