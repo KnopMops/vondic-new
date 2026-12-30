@@ -90,6 +90,32 @@ button,
   transform: scale(0.97);
 }
 
+/* Delete exit animation (compositor-only transform + opacity, never scale(0), 220ms strong ease-out) */
+@keyframes vondic-delete-out {
+  from {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.94) translateY(-6px);
+  }
+}
+
+@keyframes vondic-delete-fade {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+.animate-delete-out {
+  animation: vondic-delete-out 220ms var(--ease-out) forwards;
+  pointer-events: none;
+}
+
 @media (hover: hover) and (pointer: fine) {
   .hover-lift:hover {
     transform: translateY(-1px);
@@ -99,5 +125,8 @@ button,
 @media (prefers-reduced-motion: reduce) {
   .btn-tactile {
     transition: none;
+  }
+  .animate-delete-out {
+    animation-name: vondic-delete-fade;
   }
 }

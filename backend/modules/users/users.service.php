@@ -42,6 +42,9 @@ function users_service_get_profile(string $username, bool $includePrivate = fals
         }
     }
 
+    $hasCloudPass = ($includePrivate && $u["cloud_password_hash"] !== "") ? "true" : "false";
+    $hideOnline = (!$includePrivate && !privacy_can_see_online($viewer, $u["username"])) ? "true" : "false";
+
     return json_ok([
         "id" => $u["id"],
         "username" => $u["username"],
@@ -52,6 +55,8 @@ function users_service_get_profile(string $username, bool $includePrivate = fals
         "theme" => $u["theme"],
         "accent_color" => $u["accent_color"],
         "two_fa_enabled" => $u["two_fa_enabled"],
+        "has_cloud_password" => $hasCloudPass,
+        "hide_online" => $hideOnline,
         "setup_complete" => $u["setup_complete"],
         "created_at" => $u["created_at"],
         "is_bot" => $isBot,

@@ -1,11 +1,13 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { getActiveAccount } from './lib/accounts';
 import { API_BASE } from './lib/config';
+import { syncGlobalPresence } from './lib/presence';
 
 // Code-splitting: every page loads lazily in its own JS chunk
 const LandingPage = lazy(() => import('./pages/LandingPage').then((m) => ({ default: m.LandingPage })));
 const LoginPage = lazy(() => import('./pages/LoginPage').then((m) => ({ default: m.LoginPage })));
 const RegisterPage = lazy(() => import('./pages/RegisterPage').then((m) => ({ default: m.RegisterPage })));
+const RecoveryPage = lazy(() => import('./pages/RecoveryPage').then((m) => ({ default: m.RecoveryPage })));
 const OAuthAuthorizePage = lazy(() => import('./pages/OAuthAuthorizePage').then((m) => ({ default: m.OAuthAuthorizePage })));
 const SetupPage = lazy(() => import('./pages/SetupPage').then((m) => ({ default: m.SetupPage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
@@ -88,12 +90,28 @@ export default function App() {
     window.scrollTo(0, 0);
   }
 
+  const isWebAppRoute =
+    pathname !== '/' &&
+    !pathname.startsWith('/join/') &&
+    pathname !== '/login' &&
+    pathname !== '/register' &&
+    pathname !== '/recovery' &&
+    pathname !== '/oauth/authorize' &&
+    pathname !== '/setup' &&
+    pathname !== '/settings';
+
+  // Keep user "Online" on ANY Vondic page (/, /settings, /setup, etc.), not only on /web!
+  useEffect(() => {
+    syncGlobalPresence(isWebAppRoute);
+  }, [isWebAppRoute, pathname]);
+
   let content: ReactNode;
   if (pathname === '/') content = <LandingPage onNavigate={navigate} />;
   else if (pathname.startsWith('/join/')) {
     content = <JoinInviteRedirect code={decodeURIComponent(pathname.slice(6))} onNavigate={navigate} />;
   } else if (pathname === '/login') content = <LoginPage onNavigate={navigate} />;
   else if (pathname === '/register') content = <RegisterPage onNavigate={navigate} />;
+  else if (pathname === '/recovery') content = <RecoveryPage onNavigate={navigate} />;
   else if (pathname === '/oauth/authorize') content = <OAuthAuthorizePage onNavigate={navigate} />;
   else if (pathname === '/setup') content = <SetupPage onNavigate={navigate} />;
   else if (pathname === '/settings') content = <SettingsPage onNavigate={navigate} />;

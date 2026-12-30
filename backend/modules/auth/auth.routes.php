@@ -30,5 +30,14 @@ function auth_routes(Request $req): string {
     if (route_is($req, "POST", "/api/auth/sessions/revoke")) {
         return auth_controller_revoke_session($req);
     }
+    if (route_is($req, "POST", "/api/auth/cloud-password/set")) {
+        return auth_controller_set_cloud_password($req);
+    }
+    if (route_is($req, "POST", "/api/auth/recovery/start")) {
+        return auth_controller_recovery_start($req);
+    }
+    if (route_is($req, "POST", "/api/auth/recovery/complete")) {
+        return auth_controller_recovery_complete($req);
+    }
     return "";
 }

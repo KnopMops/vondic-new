@@ -17,25 +17,25 @@ const EMOJI_GROUPS: Array<{ title: string; items: string[] }> = [
   },
 ];
 
-const STICKERS: Array<{ emoji: string; label: string; bg: string }> = [
-  { emoji: '🚀', label: 'Полетели!', bg: 'from-[#0077FF]/30 to-[#06B6D4]/25' },
-  { emoji: '🔥', label: 'Огонь!', bg: 'from-[#F97316]/30 to-[#EF4444]/25' },
-  { emoji: '🫡', label: 'Принято!', bg: 'from-[#10B981]/30 to-[#059669]/25' },
-  { emoji: '🥳', label: 'Празднуем!', bg: 'from-[#EC4899]/30 to-[#8B5CF6]/25' },
-  { emoji: '🤯', label: 'Шок-контент', bg: 'from-[#6366F1]/30 to-[#0077FF]/25' },
-  { emoji: '☕', label: 'Кофе-брейк', bg: 'from-[#D97706]/30 to-[#78350F]/30' },
-  { emoji: '💻', label: 'Деплою в прод', bg: 'from-[#0EA5E9]/30 to-[#1D4ED8]/25' },
-  { emoji: '🫶', label: 'Обожаю', bg: 'from-[#F43F5E]/30 to-[#EC4899]/25' },
-  { emoji: '😴', label: 'Спать пора', bg: 'from-[#475569]/35 to-[#1E293B]/35' },
+export const WEBP_STICKERS: Array<{ id: string; src: string; label: string }> = [
+  { id: 'rocket', src: '/stickers/rocket.webp', label: 'Полетели!' },
+  { id: 'fire', src: '/stickers/fire.webp', label: 'Огонь!' },
+  { id: 'salute', src: '/stickers/salute.webp', label: 'Принято!' },
+  { id: 'party', src: '/stickers/party.webp', label: 'Празднуем!' },
+  { id: 'shock', src: '/stickers/shock.webp', label: 'Шок-контент' },
+  { id: 'coffee', src: '/stickers/coffee.webp', label: 'Кофе-брейк' },
+  { id: 'deploy', src: '/stickers/deploy.webp', label: 'В прод!' },
+  { id: 'love', src: '/stickers/love.webp', label: 'Обожаю' },
+  { id: 'sleep', src: '/stickers/sleep.webp', label: 'Спать пора' },
 ];
 
-const GIF_CARDS: Array<{ emoji: string; label: string; bg: string }> = [
-  { emoji: '🎬', label: 'GIF · Попкорн', bg: 'from-[#F59E0B]/35 to-[#B45309]/30' },
-  { emoji: '💃', label: 'GIF · Танцы', bg: 'from-[#EC4899]/35 to-[#7C3AED]/30' },
-  { emoji: '👏', label: 'GIF · Аплодисменты', bg: 'from-[#10B981]/35 to-[#047857]/30' },
-  { emoji: '👀', label: 'GIF · Смотрю...', bg: 'from-[#3B82F6]/35 to-[#1D4ED8]/30' },
-  { emoji: '🐱', label: 'GIF · Котик', bg: 'from-[#F472B6]/35 to-[#9333EA]/30' },
-  { emoji: '⚡', label: 'GIF · Молниеносно', bg: 'from-[#EAB308]/35 to-[#EA580C]/30' },
+export const WEBP_GIF_CARDS: Array<{ id: string; src: string; label: string }> = [
+  { id: 'gif_popcorn', src: '/stickers/gif_popcorn.webp', label: 'Попкорн' },
+  { id: 'gif_dance', src: '/stickers/gif_dance.webp', label: 'Танцы' },
+  { id: 'gif_clap', src: '/stickers/gif_clap.webp', label: 'Аплодисменты' },
+  { id: 'gif_eyes', src: '/stickers/gif_eyes.webp', label: 'Смотрю...' },
+  { id: 'gif_cat', src: '/stickers/gif_cat.webp', label: 'Котик' },
+  { id: 'gif_bolt', src: '/stickers/gif_bolt.webp', label: 'Молниеносно' },
 ];
 
 export function EmojiStickerPicker({ onSelectEmoji, onSelectSticker }: EmojiStickerPickerProps) {
@@ -47,8 +47,8 @@ export function EmojiStickerPicker({ onSelectEmoji, onSelectSticker }: EmojiStic
         {(
           [
             ['emoji', Smile, 'Эмодзи'],
-            ['stickers', Sparkles, 'Стикеры'],
-            ['gif', Film, 'GIF'],
+            ['stickers', Sparkles, 'Стикеры WebP'],
+            ['gif', Film, 'GIF WebP'],
           ] as const
         ).map(([k, Icon, label]) => (
           <button
@@ -65,7 +65,7 @@ export function EmojiStickerPicker({ onSelectEmoji, onSelectSticker }: EmojiStic
         ))}
       </div>
 
-      <div className="max-h-[260px] overflow-y-auto p-3">
+      <div className="scroll-contain max-h-[260px] overflow-y-auto p-3">
         {tab === 'emoji' && (
           <div className="space-y-3">
             {EMOJI_GROUPS.map((g) => (
@@ -90,31 +90,45 @@ export function EmojiStickerPicker({ onSelectEmoji, onSelectSticker }: EmojiStic
 
         {tab === 'stickers' && (
           <div className="grid grid-cols-3 gap-2">
-            {STICKERS.map((s) => (
+            {WEBP_STICKERS.map((s) => (
               <button
-                key={s.label}
+                key={s.id}
                 type="button"
-                onClick={() => onSelectSticker(`[sticker:${s.emoji}|${s.label}|${s.bg}]`)}
-                className={`flex flex-col items-center justify-center rounded-xl bg-gradient-to-br ${s.bg} p-2.5 text-center transition-transform hover:scale-105`}
+                onClick={() => onSelectSticker(`[sticker_webp:${s.src}|${s.label}]`)}
+                className="btn-tactile flex flex-col items-center justify-center rounded-xl p-1 transition-transform hover:scale-105"
               >
-                <span className="text-3xl leading-none">{s.emoji}</span>
-                <span className="mt-1 text-[10px] font-medium text-white/90">{s.label}</span>
+                <img
+                  src={s.src}
+                  alt={s.label}
+                  width={84}
+                  height={84}
+                  loading="lazy"
+                  decoding="async"
+                  className="h-[84px] w-[84px] rounded-xl object-contain"
+                />
               </button>
             ))}
           </div>
         )}
 
         {tab === 'gif' && (
-          <div className="grid grid-cols-2 gap-2">
-            {GIF_CARDS.map((g) => (
+          <div className="grid grid-cols-3 gap-2">
+            {WEBP_GIF_CARDS.map((g) => (
               <button
-                key={g.label}
+                key={g.id}
                 type="button"
-                onClick={() => onSelectSticker(`[sticker:${g.emoji}|${g.label}|${g.bg}]`)}
-                className={`flex flex-col items-center justify-center rounded-xl bg-gradient-to-br ${g.bg} p-3 text-center transition-transform hover:scale-[1.03]`}
+                onClick={() => onSelectSticker(`[sticker_webp:${g.src}|${g.label}]`)}
+                className="btn-tactile flex flex-col items-center justify-center rounded-xl p-1 transition-transform hover:scale-105"
               >
-                <span className="animate-bounce text-3xl leading-none">{g.emoji}</span>
-                <span className="mt-1.5 text-[10px] font-semibold text-white">{g.label}</span>
+                <img
+                  src={g.src}
+                  alt={g.label}
+                  width={84}
+                  height={84}
+                  loading="lazy"
+                  decoding="async"
+                  className="h-[84px] w-[84px] rounded-xl object-contain"
+                />
               </button>
             ))}
           </div>

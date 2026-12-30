@@ -105,6 +105,24 @@ function auth_check_session_anomaly(string $username, array $info, string $exclu
         } else {
             echo "[vondic-security] Аномальный вход @" . $username . " | IP=" . $newIp . " (" . $info["country"] . ", " . $info["city"] . ") | Почта не привязана\n";
         }
+
+        // Also alert in system bot Vondic on /web session anomaly (login sends its own message with exact new sessionHash)
+        if (!$forceSend && $excludeHash !== "") {
+            $locTxt = $info["city"];
+            if ($info["country"] !== "") {
+                $locTxt = ($locTxt !== "") ? ($locTxt . ", " . $info["country"]) : $info["country"];
+            }
+            if ($locTxt === "") {
+                $locTxt = "Не определено";
+            }
+            $botAlert = "⚠️ Внимание! Возможно, ваш аккаунт @" . $username . " был взломан!\n\n"
+                . "Зафиксирована активность с нового IP или страны:\n"
+                . "IP-адрес: " . $newIp . "\n"
+                . "Локация: " . $locTxt . "\n"
+                . "Устройство: " . $info["device"] . " · " . $info["browser"] . "\n\n"
+                . "[bot_ui:{\"inline\":[[{\"text\":\"Это я\",\"callback_data\":\"sec_confirm:" . $excludeHash . "\",\"style\":\"success\"},{\"text\":\"Закрыть сессию\",\"callback_data\":\"sec_revoke:" . $excludeHash . "\",\"style\":\"danger\"}]]}]";
+            vondic_bot_notify($username, $botAlert, "⚠️ Возможен взлом аккаунта (IP " . $newIp . ")");
+        }
     }
     return "true";
 }

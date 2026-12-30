@@ -81,9 +81,39 @@ function handle(string $method, string $path, string $body): string {
     $res = push_routes($req);
     if ($res !== "") { return $res; }
 
-    // Live Online Presence
-    if (route_is($req, "GET", "/api/presence")) {
-        return ws_online_users();
+    // Live Online Presence (respects users.privacy_last_seen!)
+    if (route_is($req, "GET", "/api/presence") || route_is($req, "POST", "/api/presence")) {
+        return privacy_service_filter_online($req->token());
+    }
+
+    // Compact gRPC-Web RPC transport for mobile bandwidth savings
+    if (route_prefix($req, "POST", "/api/grpc/vondic.VondicService/") || route_prefix($req, "POST", "/grpc/vondic.VondicService/")) {
+        $rpcMethod = route_prefix($req, "POST", "/api/grpc/vondic.VondicService/")
+            ? trim($req->pathTail("/api/grpc/vondic.VondicService/"))
+            : trim($req->pathTail("/grpc/vondic.VondicService/"));
+        if ($rpcMethod === "ListChats") {
+            return chats_service_list($req->token());
+        }
+        if ($rpcMethod === "GetMessages") {
+            $lim = ($req->param("limit") !== "") ? to_int($req->param("limit")) : 40;
+            $bts = ($req->param("before_ts") !== "") ? to_int($req->param("before_ts")) : 0;
+            return chats_service_get_messages($req->token(), trim($req->param("chat_id")), $bts, $lim);
+        }
+        if ($rpcMethod === "SendMessage") {
+            return chats_controller_send_message($req);
+        }
+        if ($rpcMethod === "ListChannels") {
+            return channels_service_list();
+        }
+        if ($rpcMethod === "GetPresence") {
+            return privacy_service_filter_online($req->token());
+        }
+        if ($rpcMethod === "GetFeed") {
+            $lim = ($req->param("limit") !== "") ? to_int($req->param("limit")) : 15;
+            $bts = ($req->param("before_ts") !== "") ? to_int($req->param("before_ts")) : 0;
+            return channels_service_news_feed($req->token(), $bts, $lim);
+        }
+        return json_error("unimplemented", "Unknown gRPC method: " . $rpcMethod);
     }
 
     // Lightweight GraphQL endpoint (channels / calls)

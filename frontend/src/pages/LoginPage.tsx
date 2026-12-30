@@ -38,7 +38,11 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
   const [password, setPassword] = useState('');
   const [twoFaRequired, setTwoFaRequired] = useState(false);
   const [twoFaEmail, setTwoFaEmail] = useState('');
+  const [twoFaMode, setTwoFaMode] = useState<'email' | 'system'>('email');
   const [twoFaCode, setTwoFaCode] = useState('');
+  const [cloudRequired, setCloudRequired] = useState(false);
+  const [cloudPassword, setCloudPassword] = useState('');
+  const [cloudMessage, setCloudMessage] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [doneUser, setDoneUser] = useState('');
@@ -59,6 +63,9 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
       if (twoFaRequired && twoFaCode.trim()) {
         payload.code = twoFaCode.trim();
       }
+      if (cloudRequired && cloudPassword.trim()) {
+        payload.cloud_password = cloudPassword.trim();
+      }
       const res = await fetch(`${API_BASE}/api/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -69,8 +76,15 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
         setError(data.message || 'Ошибка входа');
       } else if (data.requires_2fa === 'true') {
         setTwoFaRequired(true);
+        setTwoFaMode(data.two_fa_mode === 'system' ? 'system' : 'email');
         setTwoFaEmail(data.email || '');
         setTwoFaCode('');
+      } else if (data.requires_cloud_password === 'true') {
+        setCloudRequired(true);
+        setCloudMessage(
+          data.message || 'Обнаружен подозрительный вход с нового IP/страны. Введите облачный пароль.'
+        );
+        setCloudPassword('');
       } else if (data.token) {
         const saved = addAccount({
           id: data.id || '',
@@ -240,7 +254,7 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
-              {!twoFaRequired ? (
+              {!twoFaRequired && !cloudRequired ? (
                 <>
                   <div>
                     <label className={`mb-1.5 block text-xs font-medium ${muted}`}>
@@ -269,6 +283,52 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
                     />
                   </div>
                 </>
+              ) : cloudRequired ? (
+                <div className="space-y-3">
+                  <div
+                    className={`rounded-2xl border px-4 py-3 text-xs leading-relaxed ${
+                      dark
+                        ? 'border-amber-500/35 bg-amber-500/10 text-amber-200'
+                        : 'border-amber-300 bg-amber-50 text-amber-800'
+                    }`}
+                  >
+                    {cloudMessage}
+                  </div>
+                  <div>
+                    <label className={`mb-1.5 block text-xs font-medium ${muted}`}>
+                      Облачный пароль
+                    </label>
+                    <input
+                      type="password"
+                      required
+                      autoFocus
+                      value={cloudPassword}
+                      onChange={(e) => setCloudPassword(e.target.value)}
+                      placeholder="Введите облачный пароль"
+                      className={`w-full rounded-xl border px-4 py-2.5 text-sm transition-colors focus:outline-none ${inputCls}`}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCloudRequired(false);
+                        setCloudPassword('');
+                        setError('');
+                      }}
+                      className={`${muted} hover:underline`}
+                    >
+                      ← Назад
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('/recovery')}
+                      className={`${brand} hover:underline`}
+                    >
+                      Восстановление аккаунта
+                    </button>
+                  </div>
+                </div>
               ) : (
                 <div className="space-y-3">
                   <div
@@ -278,9 +338,18 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
                         : 'border-[#0088CC]/25 bg-[#E8F6FE] text-[#006699]'
                     }`}
                   >
-                    Двухфакторная защита (2FA) активна. Введите 6-значный код, отправленный на{' '}
-                    <span className="font-semibold">{twoFaEmail || 'привязанную почту'}</span> и в системный чат{' '}
-                    <span className="font-semibold">Вондик</span>.
+                    {twoFaMode === 'system' ? (
+                      <>
+                        Активна <span className="font-semibold">системная 2FA</span>. Введите 6-значный код из системного чата{' '}
+                        <span className="font-semibold">Вондик</span>.
+                      </>
+                    ) : (
+                      <>
+                        Двухфакторная защита (2FA) активна. Введите 6-значный код, отправленный на{' '}
+                        <span className="font-semibold">{twoFaEmail || 'привязанную почту'}</span> и в системный чат{' '}
+                        <span className="font-semibold">Вондик</span>.
+                      </>
+                    )}
                   </div>
                   <div>
                     <label className={`mb-1.5 block text-xs font-medium ${muted}`}>
@@ -346,20 +415,29 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
                 className="btn-tactile flex w-full items-center justify-center gap-2 rounded-full bg-[#0088CC] py-2.5 text-sm font-medium text-white hover:bg-[#0077B5] disabled:opacity-60"
               >
                 {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-                {twoFaRequired ? 'Подтвердить и войти' : 'Войти'}
+                {cloudRequired ? 'Подтвердить облачный пароль' : twoFaRequired ? 'Подтвердить и войти' : 'Войти'}
               </button>
             </form>
           )}
 
-          <div className={`mt-6 text-center text-[13px] ${muted}`}>
-            Нет аккаунта?{' '}
+          <div className={`mt-5 flex flex-col items-center gap-2 text-center text-[13px] ${muted}`}>
             <button
               type="button"
-              onClick={() => onNavigate('/register')}
-              className={`font-medium hover:underline ${brand}`}
+              onClick={() => onNavigate('/recovery')}
+              className={`text-xs font-medium hover:underline ${brand}`}
             >
-              Создать аккаунт
+              Забыли пароль? Восстановление аккаунта
             </button>
+            <div>
+              Нет аккаунта?{' '}
+              <button
+                type="button"
+                onClick={() => onNavigate('/register')}
+                className={`font-medium hover:underline ${brand}`}
+              >
+                Создать аккаунт
+              </button>
+            </div>
           </div>
         </div>
       </main>

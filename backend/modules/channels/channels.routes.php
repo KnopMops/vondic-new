@@ -39,6 +39,9 @@ function channels_routes(Request $req): string {
     if (route_is($req, "DELETE", "/api/channels")) {
         return channels_controller_delete($req);
     }
+    if (route_is($req, "DELETE", "/api/channels/posts")) {
+        return channels_controller_delete_post($req);
+    }
     if (route_is($req, "POST", "/api/channels/posts/react")) {
         return channels_controller_react_post($req);
     }

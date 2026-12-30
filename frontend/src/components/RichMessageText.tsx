@@ -347,7 +347,8 @@ function renderInlineMarkdown(
 }
 
 export function isStickerMessage(raw: string): boolean {
-  return raw.trim().startsWith('[sticker:') && raw.trim().endsWith(']');
+  const t = raw.trim();
+  return (t.startsWith('[sticker:') || t.startsWith('[sticker_webp:')) && t.endsWith(']');
 }
 
 export function getMessagePreviewText(raw: string): string {
@@ -364,6 +365,10 @@ export function getMessagePreviewText(raw: string): string {
   if (t.startsWith('[call:')) {
     const [, status, dur] = t.slice(1, -1).split(/[:|]/);
     return status === 'missed' ? '📞 Пропущенный звонок' : `📞 Звонок · ${dur || '0:00'}`;
+  }
+  if (t.startsWith('[sticker_webp:')) {
+    const inner = t.slice(14, -1).split('|');
+    return `✨ Стикер${inner[1] ? `: ${inner[1]}` : ''}`;
   }
   if (t.startsWith('[sticker:')) {
     const inner = t.slice(9, -1).split('|');
@@ -481,10 +486,61 @@ export function RichMessageText({
     );
   }
 
+  if (trimmed.startsWith('[sticker_webp:') && trimmed.endsWith(']')) {
+    const parts = trimmed.slice(14, -1).split('|');
+    const src = parts[0] || '/stickers/rocket.webp';
+    const label = parts[1] || 'Стикер';
+    return (
+      <div className="inline-flex flex-col items-center">
+        <img
+          src={src.startsWith('/stickers/') ? src : '/stickers/rocket.webp'}
+          alt={label}
+          width={148}
+          height={148}
+          loading="lazy"
+          decoding="async"
+          className="h-[148px] w-[148px] rounded-2xl object-contain drop-shadow-md transition-transform duration-150 hover:scale-105"
+        />
+      </div>
+    );
+  }
+
   if (trimmed.startsWith('[sticker:') && trimmed.endsWith(']')) {
     const parts = trimmed.slice(9, -1).split('|');
     const emoji = parts[0] || '✨';
     const label = parts[1] || '';
+    const legacyMap: Record<string, string> = {
+      '🚀': '/stickers/rocket.webp',
+      '🔥': '/stickers/fire.webp',
+      '🫡': '/stickers/salute.webp',
+      '🥳': '/stickers/party.webp',
+      '🤯': '/stickers/shock.webp',
+      '☕': '/stickers/coffee.webp',
+      '💻': '/stickers/deploy.webp',
+      '🫶': '/stickers/love.webp',
+      '❤️': '/stickers/love.webp',
+      '😴': '/stickers/sleep.webp',
+      '🎬': '/stickers/gif_popcorn.webp',
+      '💃': '/stickers/gif_dance.webp',
+      '👏': '/stickers/gif_clap.webp',
+      '👀': '/stickers/gif_eyes.webp',
+      '🐱': '/stickers/gif_cat.webp',
+      '⚡': '/stickers/gif_bolt.webp',
+    };
+    const webpSrc = legacyMap[emoji];
+    if (webpSrc) {
+      return (
+        <img
+          src={webpSrc}
+          alt={label || 'Стикер'}
+          width={148}
+          height={148}
+          loading="lazy"
+          decoding="async"
+          className="h-[148px] w-[148px] rounded-2xl object-contain drop-shadow-md transition-transform duration-150 hover:scale-105"
+        />
+      );
+    }
     const bg = parts[2] || 'from-[#0077FF]/20 to-[#7C3AED]/20';
     return (
       <div className={`inline-flex flex-col items-center rounded-2xl bg-gradient-to-br ${bg} px-5 py-3 text-center`}>

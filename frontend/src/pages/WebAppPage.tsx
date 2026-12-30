@@ -81,6 +81,21 @@ import { ChannelSettingsModal } from '../components/ChannelSettingsModal';
 import { CreateGroupModal } from '../components/CreateGroupModal';
 import { UserProfileModal } from '../components/UserProfileModal';
 import {
+  getNetworkInfo,
+  isWeakConnection,
+  shouldUseGrpcTransport,
+  grpcCall,
+} from '../lib/grpcTransport';
+import {
+  cacheSaveJson,
+  cacheReadJson,
+  cacheSaveChatMessages,
+  cacheReadChatMessages,
+  readOutbox,
+  enqueueOutboxMessage,
+  removeOutboxMessage,
+} from '../lib/offlineCache';
+import {
   RichMessageText,
   LightboxItem,
   isStickerMessage,
@@ -501,6 +516,11 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   const [pendingChannelSlugs, setPendingChannelSlugs] = useState<string[]>([]);
   const [newChannelPrivate, setNewChannelPrivate] = useState(false);
   const [profileUsername, setProfileUsername] = useState<string | null>(null);
+  const [createMenuOpen, setCreateMenuOpen] = useState(false);
+  const [deletingMsgIds, setDeletingMsgIds] = useState<string[]>([]);
+  const [deletingPostIds, setDeletingPostIds] = useState<string[]>([]);
+  const [weakNet, setWeakNet] = useState<boolean>(() => isWeakConnection());
+  const usingGrpc = shouldUseGrpcTransport();
   const [activeCall, setActiveCall] = useState<CallItem | null>(null);
   const activeCallRef = useRef<CallItem | null>(null);
   useEffect(() => {
@@ -744,20 +764,88 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     }
   }
 
-  // Load initial data + presence (all authenticated calls pass token in raw JSON body)
+  // Monitor weak / offline network state & auto-flush queued text messages on reconnect
+  useEffect(() => {
+    const refreshNet = () => {
+      const weak = isWeakConnection();
+      setWeakNet(weak);
+      if (!weak && active) {
+        const queued = readOutbox(active.username);
+        if (queued.length > 0) {
+          queued.forEach((item) => {
+            fetch(`${API_BASE}/api/chats/messages`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                token: active.token,
+                chat_id: item.chatId,
+                text: item.text,
+                reply_to_id: item.replyToId || '',
+                reply_author: item.replyAuthor || '',
+                reply_preview: item.replyPreview || '',
+              }),
+            })
+              .then((r) => r.json())
+              .then((d) => {
+                if (d && d.id) {
+                  removeOutboxMessage(active.username, item.tempId);
+                  setMessages((prev) =>
+                    prev.map((m) => (m.id === item.tempId ? d : m))
+                  );
+                }
+              })
+              .catch(() => {});
+          });
+        }
+      }
+    };
+    window.addEventListener('online', refreshNet);
+    window.addEventListener('offline', refreshNet);
+    const conn = getNetworkInfo();
+    conn?.addEventListener?.('change', refreshNet);
+    return () => {
+      window.removeEventListener('online', refreshNet);
+      window.removeEventListener('offline', refreshNet);
+      conn?.removeEventListener?.('change', refreshNet);
+    };
+  }, [active?.token, active?.username]);
+
+  // Load initial data + presence (instant hydration from offline cache + gRPC-Web on mobile/weak net)
   useEffect(() => {
     if (!active) return;
     const authBody = JSON.stringify({ token: active.token });
     const postJson = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: authBody };
+    const authHeaders = { Authorization: `Bearer ${active.token}` };
 
-    fetch(`${API_BASE}/api/chats/list`, postJson)
-      .then((r) => r.json())
-      .then((d) => Array.isArray(d) && setChats(d))
+    const cachedChats = cacheReadJson<ChatItem[]>(active.username, 'chats', []);
+    if (cachedChats.length > 0) setChats(cachedChats);
+    const cachedChannels = cacheReadJson<ChannelItem[]>(active.username, 'channels', []);
+    if (cachedChannels.length > 0) setChannels(cachedChannels);
+    const cachedSubs = cacheReadJson<string[]>(active.username, 'subs', []);
+    if (cachedSubs.length > 0) setSubscribedChannels(cachedSubs);
+
+    const loadChatsPromise = shouldUseGrpcTransport()
+      ? grpcCall<ChatItem[]>('ListChats', { token: active.token }, { token: active.token })
+      : fetch(`${API_BASE}/api/chats/list`, postJson).then((r) => r.json());
+    loadChatsPromise
+      .then((d) => {
+        if (Array.isArray(d)) {
+          setChats(d);
+          cacheSaveJson(active.username, 'chats', d);
+        }
+      })
       .catch(() => {});
 
-    fetch(`${API_BASE}/api/channels`)
-      .then((r) => r.json())
-      .then((d) => Array.isArray(d) && setChannels(d))
+    const loadChannelsPromise = shouldUseGrpcTransport()
+      ? grpcCall<ChannelItem[]>('ListChannels', {}, { token: active.token })
+      : fetch(`${API_BASE}/api/channels`).then((r) => r.json());
+    loadChannelsPromise
+      .then((d) => {
+        if (Array.isArray(d)) {
+          setChannels(d);
+          cacheSaveJson(active.username, 'channels', d);
+        }
+      })
       .catch(() => {});
 
     fetch(`${API_BASE}/api/calls`)
@@ -770,8 +858,10 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       .then((d) => Array.isArray(d) && setFriends(d))
       .catch(() => {});
 
-    fetch(`${API_BASE}/api/presence`)
-      .then((r) => r.json())
+    const loadPresencePromise = shouldUseGrpcTransport()
+      ? grpcCall<{ online?: string[]; last_seen?: Record<string, number> }>('GetPresence', { token: active.token }, { token: active.token })
+      : fetch(`${API_BASE}/api/presence`, { headers: authHeaders }).then((r) => r.json());
+    loadPresencePromise
       .then((d) => {
         if (d && Array.isArray(d.online)) setOnlineUsers(d.online);
         if (d && d.last_seen) setLastSeenMap(d.last_seen);
@@ -1029,17 +1119,32 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
         if (disposed) return;
         try {
           const parsed = JSON.parse(ev.data);
-          if (parsed.event === 'presence.update' && parsed.username) {
-            setOnlineUsers((prev) =>
-              parsed.online
-                ? prev.includes(parsed.username)
-                  ? prev
-                  : [...prev, parsed.username]
-                : prev.filter((u) => u !== parsed.username)
-            );
-            if (!parsed.online && parsed.last_seen) {
-              setLastSeenMap((prev) => ({ ...prev, [parsed.username]: parsed.last_seen }));
-            }
+          if (parsed.event === 'presence.update' || parsed.event === 'presence.refresh') {
+            fetch(`${API_BASE}/api/presence`, {
+              headers: { Authorization: `Bearer ${active.token}` },
+            })
+              .then((r) => r.json())
+              .then((d) => {
+                if (d && Array.isArray(d.online)) setOnlineUsers(d.online);
+                if (d && d.last_seen) setLastSeenMap(d.last_seen);
+              })
+              .catch(() => {});
+          }
+          if (parsed.event === 'session.revoked' && parsed.data && parsed.data.username === active.username) {
+            fetch(`${API_BASE}/api/auth/me`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ token: active.token }),
+            })
+              .then((r) => r.json())
+              .then((d) => {
+                if (d && d.error) {
+                  toast.error('Эта сессия была закрыта владельцем аккаунта');
+                  removeAccount(active.username);
+                  setTick((t) => t + 1);
+                }
+              })
+              .catch(() => {});
           }
           if (parsed.event === 'chat.new' && parsed.data) {
             const members: string = parsed.data.members || '';
@@ -1309,8 +1414,22 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               prev.map((m) => (m.id === parsed.data.id ? { ...m, text: parsed.data.text } : m))
             );
           }
+          if (parsed.event === 'channel.post_deleted' && parsed.data && parsed.data.id) {
+            const delPid: string = parsed.data.id;
+            setDeletingPostIds((prev) => (prev.includes(delPid) ? prev : [...prev, delPid]));
+            window.setTimeout(() => {
+              setChannelPosts((prev) => prev.filter((p) => p.id !== delPid));
+              setNewsPosts((prev) => prev.filter((p) => p.id !== delPid));
+              setDeletingPostIds((prev) => prev.filter((id) => id !== delPid));
+            }, 220);
+          }
           if (parsed.event === 'message.deleted' && parsed.data) {
-            setMessages((prev) => prev.filter((m) => m.id !== parsed.data.id));
+            const delMid: string = parsed.data.id;
+            setDeletingMsgIds((prev) => (prev.includes(delMid) ? prev : [...prev, delMid]));
+            window.setTimeout(() => {
+              setMessages((prev) => prev.filter((m) => m.id !== delMid));
+              setDeletingMsgIds((prev) => prev.filter((id) => id !== delMid));
+            }, 220);
           }
           if (parsed.event === 'message.reacted' && parsed.data) {
             setMessages((prev) =>
@@ -1552,16 +1671,26 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       body: JSON.stringify({ token: active.token, chat_id: selectedChat.id }),
     }).catch(() => {});
 
-    fetch(`${API_BASE}/api/chats/messages/list`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token: active.token, chat_id: selectedChat.id, limit: '50' }),
-    })
-      .then((r) => r.json())
+    const cachedMsgs = cacheReadChatMessages<MessageItem>(active.username, selectedChat.id);
+    if (cachedMsgs.length > 0) setMessages(cachedMsgs);
+
+    const loadMsgsPromise = shouldUseGrpcTransport()
+      ? grpcCall<MessageItem[]>(
+          'GetMessages',
+          { token: active.token, chat_id: selectedChat.id, limit: 50 },
+          { token: active.token }
+        )
+      : fetch(`${API_BASE}/api/chats/messages/list`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: active.token, chat_id: selectedChat.id, limit: '50' }),
+        }).then((r) => r.json());
+    loadMsgsPromise
       .then((d) => {
         if (Array.isArray(d)) {
           const ordered = d.slice().sort((a, b) => Number(a.ts || 0) - Number(b.ts || 0));
           setMessages(ordered);
+          cacheSaveChatMessages(active.username, selectedChat.id, ordered);
           setHasMoreMessages(d.length >= 50);
           for (let i = ordered.length - 1; i >= 0; i--) {
             const { ui } = parseBotMessage(ordered[i].text || '');
@@ -1888,25 +2017,55 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     if (opts?.forwardedFrom) {
       payload.forwarded_from = opts.forwardedFrom;
     }
-    const res = await fetch(`${API_BASE}/api/chats/messages`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    const data = await res.json();
-    if (data.error) {
-      toast.error(data.message || 'Не удалось отправить сообщение');
-      return;
-    }
-    if (opts?.scheduledAt && opts.scheduledAt > Date.now()) {
-      toast.success(`Отложенное сообщение запланировано на ${new Date(opts.scheduledAt).toLocaleString('ru-RU')}`);
-      return;
-    }
-    if (data.id && selectedChat && targetChatId === selectedChat.id) {
-      if (isE2ee) {
-        setDecryptedMap((prev) => ({ ...prev, [data.id]: text }));
+    try {
+      const data = shouldUseGrpcTransport()
+        ? await grpcCall<MessageItem & { error?: string; message?: string }>('SendMessage', payload, { token: active.token })
+        : await fetch(`${API_BASE}/api/chats/messages`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          }).then((r) => r.json());
+      if (data.error) {
+        toast.error(data.message || 'Не удалось отправить сообщение');
+        return;
       }
-      setMessages((prev) => (prev.some((m) => m.id === data.id) ? prev : [...prev, data]));
+      if (opts?.scheduledAt && opts.scheduledAt > Date.now()) {
+        toast.success(`Отложенное сообщение запланировано на ${new Date(opts.scheduledAt).toLocaleString('ru-RU')}`);
+        return;
+      }
+      if (data.id && selectedChat && targetChatId === selectedChat.id) {
+        if (isE2ee) {
+          setDecryptedMap((prev) => ({ ...prev, [data.id]: text }));
+        }
+        setMessages((prev) => {
+          const next = prev.some((m) => m.id === data.id) ? prev : [...prev, data];
+          cacheSaveChatMessages(active.username, targetChatId, next);
+          return next;
+        });
+      }
+    } catch {
+      const tempId = `outbox_${Date.now()}`;
+      const tsNow = Date.now();
+      enqueueOutboxMessage(active.username, {
+        tempId,
+        chatId: targetChatId,
+        text: finalBodyText,
+        replyToId: opts?.replyTo?.id,
+        replyAuthor: opts?.replyTo?.author,
+        replyPreview: opts?.replyTo ? getMessagePreviewText(opts.replyTo.text) : undefined,
+        ts: tsNow,
+      });
+      if (selectedChat && targetChatId === selectedChat.id) {
+        const localMsg: MessageItem = {
+          id: tempId,
+          chat_id: targetChatId,
+          author: active.username,
+          text: `${text} (⏳ ожидает сети)`,
+          ts: String(tsNow),
+        };
+        setMessages((prev) => [...prev, localMsg]);
+      }
+      toast.info('Слабая сеть — сообщение в очереди и отправится автоматически');
     }
   }
 
@@ -2378,6 +2537,10 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
 
   async function handleStartChatCall(opts?: { withVideo?: boolean; withScreen?: boolean }) {
     if (!active || !selectedChat) return;
+    if (weakNet) {
+      toast.warning('Звонки недоступны при слабом соединении — текстовый режим активен');
+      return;
+    }
     const isGroupChat = selectedChat.is_group === 't' || selectedChat.is_group === 'true';
     const peer = getDmPeer(selectedChat, active.username) || '';
     const roomTitle = getChatDisplayTitle(selectedChat, active.username);
@@ -3002,11 +3165,44 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
 
   async function handleDeleteMessage(msgId: string) {
     if (!active) return;
-    await fetch(`${API_BASE}/api/chats/messages`, {
+    setDeletingMsgIds((prev) => (prev.includes(msgId) ? prev : [...prev, msgId]));
+    const res = await fetch(`${API_BASE}/api/chats/messages`, {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ token: active.token, message_id: msgId }),
-    });
+    }).catch(() => null);
+    window.setTimeout(() => {
+      if (res && res.ok) {
+        setMessages((prev) => prev.filter((m) => m.id !== msgId));
+      }
+      setDeletingMsgIds((prev) => prev.filter((id) => id !== msgId));
+    }, 220);
+  }
+
+  async function handleDeleteChannelPost(postId: string) {
+    if (!active) return;
+    setDeletingPostIds((prev) => (prev.includes(postId) ? prev : [...prev, postId]));
+    try {
+      const res = await fetch(`${API_BASE}/api/channels/posts`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: active.token, post_id: postId }),
+      });
+      const d = await res.json();
+      if (d.error) {
+        setDeletingPostIds((prev) => prev.filter((id) => id !== postId));
+        toast.error(d.message || 'Не удалось удалить пост');
+        return;
+      }
+      window.setTimeout(() => {
+        setChannelPosts((prev) => prev.filter((p) => p.id !== postId));
+        setNewsPosts((prev) => prev.filter((p) => p.id !== postId));
+        setDeletingPostIds((prev) => prev.filter((id) => id !== postId));
+      }, 220);
+    } catch {
+      setDeletingPostIds((prev) => prev.filter((id) => id !== postId));
+      toast.error('Ошибка сети');
+    }
   }
 
   async function handleSend(e: FormEvent) {
@@ -3043,7 +3239,18 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
           dark ? 'bg-[#17212B] text-[#F5F7FA]' : 'bg-[#FFFFFF] text-[#222222]'
         }`}
       >
-        {vpnBanner && (
+        {weakNet && (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-sky-500/25 bg-sky-500/15 px-4 py-1.5 text-[11px] font-medium text-sky-300">
+          <div className="flex items-center gap-2 min-w-0">
+            <Wifi className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+            <span className="truncate">
+              Слабое соединение · Текстовый режим (звонки отключены{usingGrpc ? ', gRPC-Web активен' : ''})
+            </span>
+          </div>
+        </div>
+      )}
+
+      {vpnBanner && (
           <div
             className={`mb-6 flex max-w-md items-center justify-between gap-3 rounded-full border px-4 py-2 text-left text-xs font-medium ${
               dark
@@ -3183,6 +3390,17 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   return (
     <div className={`app-dvh flex w-full flex-col overflow-hidden ${bgMain}`}>
       <Toaster theme={dark ? 'dark' : 'light'} position="top-center" />
+
+      {weakNet && (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-sky-500/25 bg-sky-500/15 px-4 py-1.5 text-[11px] font-medium text-sky-300">
+          <div className="flex items-center gap-2 min-w-0">
+            <Wifi className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+            <span className="truncate">
+              Слабое соединение · Текстовый режим (звонки отключены{usingGrpc ? ', gRPC-Web активен' : ''})
+            </span>
+          </div>
+        </div>
+      )}
 
       {vpnBanner && (
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-amber-500/30 bg-amber-500/15 px-4 py-2 text-xs font-semibold text-amber-300">
@@ -3394,43 +3612,98 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             >
               <Search className="h-[19px] w-[19px]" />
             </button>
-            <button
-              type="button"
-              title={section === 'chats' ? (folder === 'channels' ? 'Новый канал' : 'Создать группу') : section === 'calls' ? 'Новый звонок' : 'Добавить контакт'}
-              onClick={() => {
-                if (section === 'chats') {
-                  if (folder === 'channels') setCreateModal('channel');
-                  else setCreateGroupOpen(true);
-                } else {
-                  setCreateModal(section === 'calls' ? 'call' : 'friend');
-                }
-              }}
-              className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-full md:hidden ${brandText} ${bgItem}`}
-            >
-              {section === 'friends' ? (
-                <UserPlus className="h-[19px] w-[19px]" />
-              ) : section === 'chats' && folder !== 'channels' ? (
-                <SquarePen className="h-[19px] w-[19px]" />
-              ) : (
-                <Plus className="h-[20px] w-[20px]" />
+            <div className="relative">
+              <button
+                type="button"
+                title={section === 'chats' ? 'Создать канал или группу' : section === 'calls' ? 'Новый звонок' : 'Добавить контакт'}
+                onClick={() => {
+                  if (section === 'chats') {
+                    setCreateMenuOpen((o) => !o);
+                  } else {
+                    setCreateModal(section === 'calls' ? 'call' : 'friend');
+                  }
+                }}
+                className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-full md:hidden ${brandText} ${bgItem}`}
+              >
+                {section === 'friends' ? (
+                  <UserPlus className="h-[19px] w-[19px]" />
+                ) : section === 'chats' ? (
+                  <SquarePen className="h-[19px] w-[19px]" />
+                ) : (
+                  <Plus className="h-[20px] w-[20px]" />
+                )}
+              </button>
+              <button
+                type="button"
+                style={{ backgroundColor: accentColor }}
+                title={section === 'chats' ? 'Создать канал или группу' : section === 'calls' ? 'Новый звонок' : 'Добавить контакт'}
+                onClick={() => {
+                  if (section === 'chats') {
+                    setCreateMenuOpen((o) => !o);
+                  } else {
+                    setCreateModal(section === 'calls' ? 'call' : 'friend');
+                  }
+                }}
+                className="btn-tactile hidden h-8 w-8 items-center justify-center rounded-full text-white md:flex"
+              >
+                {section === 'friends' ? <UserPlus className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+              </button>
+
+              {createMenuOpen && section === 'chats' && (
+                <>
+                  <div className="fixed inset-0 z-40" onClick={() => setCreateMenuOpen(false)} />
+                  <div
+                    className={`absolute right-0 top-10 z-50 w-52 rounded-2xl border p-1.5 shadow-2xl ${bgSurface}`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCreateMenuOpen(false);
+                        setNewChannelPrivate(false);
+                        setCreateModal('channel');
+                      }}
+                      className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium ${bgItem}`}
+                    >
+                      <Megaphone className={`h-4 w-4 ${brandText}`} />
+                      <span>Создать канал</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCreateMenuOpen(false);
+                        setCreateGroupOpen(true);
+                      }}
+                      className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium ${bgItem}`}
+                    >
+                      <Users className="h-4 w-4 text-[#22A06B]" />
+                      <span>Создать группу</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCreateMenuOpen(false);
+                        setCreateModal('call');
+                      }}
+                      className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium ${bgItem}`}
+                    >
+                      <Phone className="h-4 w-4 text-[#7C5CFF]" />
+                      <span>Новый звонок</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCreateMenuOpen(false);
+                        setCreateModal('friend');
+                      }}
+                      className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium ${bgItem}`}
+                    >
+                      <UserPlus className="h-4 w-4 text-amber-400" />
+                      <span>Добавить контакт</span>
+                    </button>
+                  </div>
+                </>
               )}
-            </button>
-            <button
-              type="button"
-              style={{ backgroundColor: accentColor }}
-              title={section === 'chats' ? (folder === 'channels' ? 'Новый канал' : 'Создать группу') : section === 'calls' ? 'Новый звонок' : 'Добавить контакт'}
-              onClick={() => {
-                if (section === 'chats') {
-                  if (folder === 'channels') setCreateModal('channel');
-                  else setCreateGroupOpen(true);
-                } else {
-                  setCreateModal(section === 'calls' ? 'call' : 'friend');
-                }
-              }}
-              className="btn-tactile hidden h-8 w-8 items-center justify-center rounded-full text-white md:flex"
-            >
-              {section === 'friends' ? <UserPlus className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-            </button>
+            </div>
           </div>
         </div>
 
@@ -4907,7 +5180,9 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                     key={m.id}
                     className={`group flex flex-col rounded-2xl transition-all duration-300 ${
                       mine ? 'items-end' : 'items-start'
-                    } ${highlightMsgId === m.id ? 'bg-[#0077FF]/20 ring-2 ring-[#4F9EFF]/60 p-1' : ''}`}
+                    } ${deletingMsgIds.includes(m.id) ? 'animate-delete-out' : ''} ${
+                      highlightMsgId === m.id ? 'bg-[#0077FF]/20 ring-2 ring-[#4F9EFF]/60 p-1' : ''
+                    }`}
                   >
                     <div className={`flex items-end gap-1.5 max-w-[88%] sm:max-w-[82%] ${mine ? 'flex-row-reverse' : 'flex-row'}`}>
                       <div
@@ -5977,6 +6252,8 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                     <article
                       key={p.id}
                       className={`mx-auto max-w-2xl rounded-2xl border p-4 shadow-xs ${
+                        deletingPostIds.includes(p.id) ? 'animate-delete-out' : ''
+                      } ${
                         dark ? 'border-[#232E3C] bg-[#17212B]' : 'border-[#EAECEF] bg-white'
                       }`}
                     >
@@ -6000,9 +6277,21 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                             {selectedChannel.title}
                           </span>
                         </div>
-                        <span className={`text-[11px] ${muted}`}>
-                          @{p.author}{p.created_at ? ` · ${fmtTime(p.created_at)}` : ''}
-                        </span>
+                        <div className="flex items-center gap-2">
+                          <span className={`text-[11px] ${muted}`}>
+                            @{p.author}{p.created_at ? ` · ${fmtTime(p.created_at)}` : ''}
+                          </span>
+                          {(p.author === active.username || selectedChannel.owner === active.username) && (
+                            <button
+                              type="button"
+                              title="Удалить пост"
+                              onClick={() => handleDeleteChannelPost(p.id)}
+                              className={`btn-tactile rounded-lg p-1 ${muted} hover:bg-red-500/15 hover:text-red-400`}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </div>
                       <div className="text-sm leading-relaxed">
                         <RichMessageText

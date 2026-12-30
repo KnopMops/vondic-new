@@ -202,5 +202,18 @@ function db_migrate(): void {
         log_info("Миграция v15_system_bot_private_channels_botmod применена");
     }
 
+    if (!db_migration_applied("v16_cloud_password_and_recovery")) {
+        pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS cloud_password_hash TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS registration_ip TEXT NOT NULL DEFAULT ''");
+        db_migration_mark("v16_cloud_password_and_recovery");
+        log_info("Миграция v16_cloud_password_and_recovery применена");
+    }
+
+    if (!db_migration_applied("v17_system_2fa_lockdown")) {
+        pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS two_fa_mode TEXT NOT NULL DEFAULT 'email'");
+        db_migration_mark("v17_system_2fa_lockdown");
+        log_info("Миграция v17_system_2fa_lockdown применена");
+    }
+
     log_info("Схема PostgreSQL актуальна (versioned migrations)");
 }

@@ -82,6 +82,11 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
   const [code, setCode] = useState('');
   const [codeSent, setCodeSent] = useState(false);
   const [twoFaEnabled, setTwoFaEnabled] = useState(false);
+  const [hasCloudPassword, setHasCloudPassword] = useState(false);
+  const [cloudPassInput, setCloudPassInput] = useState('');
+  const [cloudPassConfirm, setCloudPassConfirm] = useState('');
+  const [savingCloudPass, setSavingCloudPass] = useState(false);
+  const [grpcPref, setGrpcPref] = useState<string>(() => localStorage.getItem('vondic_grpc_mobile') || 'auto');
   const [sessions, setSessions] = useState<TrackedSession[]>([]);
   const [currentSessionHash, setCurrentSessionHash] = useState('');
 
@@ -118,6 +123,9 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
           if (u.email) setEmail(u.email);
           if (u.two_fa_enabled === 't' || u.two_fa_enabled === 'true' || u.two_fa_enabled === true) {
             setTwoFaEnabled(true);
+          }
+          if (u.has_cloud_password === 't' || u.has_cloud_password === 'true' || u.has_cloud_password === true) {
+            setHasCloudPassword(true);
           }
           if (u.theme) {
             setTheme(u.theme);
@@ -513,6 +521,124 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
                     </button>
                   </div>
                 )}
+
+                {/* Cloud Password (anti-hijack, changeable only via Account Recovery) */}
+                <div className="pt-4 border-t border-white/[0.07] space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold">Облачный пароль</h3>
+                    {hasCloudPassword && (
+                      <span className="rounded-full bg-[#10B981]/15 px-2.5 py-0.5 text-[11px] font-semibold text-[#34D399]">
+                        Установлен
+                      </span>
+                    )}
+                  </div>
+                  {hasCloudPassword ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-[#0D1017] px-3.5 py-3">
+                      <span className="text-xs text-[#A3ACBC]">
+                        Запрашивается при подозрительном входе. Смена доступна только через восстановление аккаунта.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onNavigate('/recovery')}
+                        className="btn-tactile rounded-lg bg-[#0077FF]/15 px-3 py-1.5 text-xs font-medium text-[#4F9EFF] hover:bg-[#0077FF]/25"
+                      >
+                        Восстановление аккаунта
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        <input
+                          type="password"
+                          value={cloudPassInput}
+                          onChange={(e) => setCloudPassInput(e.target.value)}
+                          placeholder="Облачный пароль (мин. 6 символов)"
+                          className="rounded-xl border border-white/10 bg-[#0D1017] px-3.5 py-2.5 text-xs text-white focus:border-[#0077FF] focus:outline-none"
+                        />
+                        <input
+                          type="password"
+                          value={cloudPassConfirm}
+                          onChange={(e) => setCloudPassConfirm(e.target.value)}
+                          placeholder="Повторите облачный пароль"
+                          className="rounded-xl border border-white/10 bg-[#0D1017] px-3.5 py-2.5 text-xs text-white focus:border-[#0077FF] focus:outline-none"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        disabled={savingCloudPass}
+                        onClick={async () => {
+                          if (cloudPassInput.trim().length < 6) {
+                            toast.error('Облачный пароль должен быть не короче 6 символов');
+                            return;
+                          }
+                          if (cloudPassInput !== cloudPassConfirm) {
+                            toast.error('Пароли не совпадают');
+                            return;
+                          }
+                          setSavingCloudPass(true);
+                          try {
+                            const res = await fetch(`${API_BASE}/api/auth/cloud-password/set`, {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({
+                                token: active.token,
+                                cloud_password: cloudPassInput.trim(),
+                              }),
+                            });
+                            const d = await res.json();
+                            if (d.error) {
+                              toast.error(d.message || 'Не удалось установить облачный пароль');
+                            } else {
+                              setHasCloudPassword(true);
+                              setCloudPassInput('');
+                              setCloudPassConfirm('');
+                              toast.success('Облачный пароль установлен');
+                            }
+                          } finally {
+                            setSavingCloudPass(false);
+                          }
+                        }}
+                        className="btn-tactile inline-flex items-center gap-1.5 rounded-xl bg-[#0077FF] px-4 py-2 text-xs font-semibold text-white disabled:opacity-50"
+                      >
+                        <KeyRound className="h-3.5 w-3.5" />
+                        <span>Установить облачный пароль</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Mobile gRPC-Web Traffic Saver */}
+                <div className="pt-4 border-t border-white/[0.07] space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold">gRPC-Web экономия трафика</h3>
+                    <div className="flex items-center gap-1.5">
+                      {(
+                        [
+                          ['auto', 'Авто (мобильные)'],
+                          ['on', 'Всегда вкл'],
+                          ['off', 'Выкл'],
+                        ] as const
+                      ).map(([val, lbl]) => (
+                        <button
+                          key={val}
+                          type="button"
+                          onClick={() => {
+                            setGrpcPref(val);
+                            localStorage.setItem('vondic_grpc_mobile', val);
+                            toast.success(`gRPC-Web: ${lbl}`);
+                          }}
+                          className={`btn-tactile rounded-lg border px-2.5 py-1 text-[11px] font-medium ${
+                            grpcPref === val
+                              ? 'border-[#0077FF] bg-[#0077FF]/20 text-[#4F9EFF]'
+                              : 'border-white/10 bg-[#0D1017] text-[#8A94A6]'
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
 
                 <div className="pt-4 border-t border-white/[0.07] space-y-3">
                   <h3 className="text-sm font-semibold">Приватность и уведомления</h3>

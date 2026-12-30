@@ -14,7 +14,32 @@ function auth_controller_login(Request $req): string {
     return auth_service_login(
         trim($req->param("username")),
         $req->param("password"),
-        trim($req->param("code"))
+        trim($req->param("code")),
+        $req->param("cloud_password")
+    );
+}
+
+function auth_controller_set_cloud_password(Request $req): string {
+    return auth_service_set_cloud_password(
+        $req->token(),
+        $req->param("cloud_password")
+    );
+}
+
+function auth_controller_recovery_start(Request $req): string {
+    return auth_service_recovery_start(
+        trim($req->param("username")),
+        trim($req->param("email"))
+    );
+}
+
+function auth_controller_recovery_complete(Request $req): string {
+    return auth_service_recovery_complete(
+        trim($req->param("username")),
+        trim($req->param("code")),
+        $req->param("new_password"),
+        $req->param("new_cloud_password"),
+        trim($req->param("new_email"))
     );
 }
 

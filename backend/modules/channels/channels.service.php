@@ -619,6 +619,56 @@ function channels_service_delete(string $token, string $slug): string {
     return $out;
 }
 
+function channels_service_delete_post(string $token, string $postId): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    if ($postId === "") {
+        return json_error("validation_error", "Укажите post_id");
+    }
+    $pq = orm_table("channel_posts");
+    $pq->where("id", $postId);
+    $pq->limit(1);
+    $post = pg_first_row($pq->selectJson());
+    if ($post["id"] === "") {
+        return json_error("not_found", "Пост не найден");
+    }
+    $slug = $post["channel_slug"];
+    $cq = orm_table("channels");
+    $cq->select("owner");
+    $cq->where("slug", $slug);
+    $cq->limit(1);
+    $ch = pg_first_row($cq->selectJson());
+
+    if ($post["author"] !== $me && $ch["owner"] !== $me) {
+        return json_error("forbidden", "Удалить пост может только автор или владелец канала");
+    }
+
+    $dc = orm_table("channel_comments");
+    $dc->where("post_id", $postId);
+    $dc->delete();
+
+    $dr = orm_table("user_reactions");
+    $dr->where("target_type", "post");
+    $dr->where("target_id", $postId);
+    $dr->delete();
+
+    $dp = orm_table("channel_posts");
+    $dp->where("id", $postId);
+    $dp->delete();
+
+    cache_del("ch_posts:" . $slug);
+
+    $out = json_ok([
+        "id" => $postId,
+        "channel_slug" => $slug,
+        "deleted" => "true"
+    ]);
+    ws_broadcast("{\"event\":\"channel.post_deleted\",\"data\":" . $out . "}");
+    return $out;
+}
+
 function channels_build_reactions_summary(string $postId): string {
     $q = orm_table("user_reactions");
     $q->select("username, emoji");

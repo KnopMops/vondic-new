@@ -1,0 +1,87 @@
+syntax = "proto3";
+
+package vondic;
+
+// Compact gRPC-Web service used by mobile / low-bandwidth Vondic clients
+service VondicService {
+  rpc ListChats (TokenRequest) returns (ChatListResponse);
+  rpc GetMessages (MessagesRequest) returns (MessageListResponse);
+  rpc SendMessage (SendMessageRequest) returns (MessageResponse);
+  rpc ListChannels (EmptyRequest) returns (ChannelListResponse);
+  rpc GetPresence (TokenRequest) returns (PresenceResponse);
+  rpc GetFeed (FeedRequest) returns (FeedResponse);
+}
+
+message EmptyRequest {}
+
+message TokenRequest {
+  string token = 1;
+}
+
+message MessagesRequest {
+  string token = 1;
+  string chat_id = 2;
+  int64 before_ts = 3;
+  int32 limit = 4;
+}
+
+message SendMessageRequest {
+  string token = 1;
+  string chat_id = 2;
+  string text = 3;
+  string reply_to_id = 4;
+}
+
+message FeedRequest {
+  string token = 1;
+  int64 before_ts = 2;
+  int32 limit = 3;
+}
+
+message ChatItem {
+  string id = 1;
+  string title = 2;
+  bool is_group = 3;
+  string members = 4;
+  string avatar_url = 5;
+  bool pinned = 6;
+  bool muted = 7;
+}
+
+message ChatListResponse {
+  repeated ChatItem chats = 1;
+}
+
+message MessageResponse {
+  string id = 1;
+  string chat_id = 2;
+  string author = 3;
+  string text = 4;
+  int64 ts = 5;
+}
+
+message MessageListResponse {
+  repeated MessageResponse messages = 1;
+}
+
+message ChannelItem {
+  string slug = 1;
+  string title = 2;
+  string description = 3;
+  string avatar_url = 4;
+  string owner = 5;
+  int32 subscribers = 6;
+  bool is_private = 7;
+}
+
+message ChannelListResponse {
+  repeated ChannelItem channels = 1;
+}
+
+message PresenceResponse {
+  repeated string online = 1;
+}
+
+message FeedResponse {
+  repeated MessageResponse posts = 1;
+}

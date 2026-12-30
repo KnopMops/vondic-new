@@ -34,6 +34,93 @@ function privacy_are_contacts(string $a, string $b): bool {
     return $r2["id"] !== "";
 }
 
+function privacy_can_see_online(string $viewer, string $target): bool {
+    if ($target === "") {
+        return false;
+    }
+    if ($viewer !== "" && $viewer === $target) {
+        return true;
+    }
+    if ($viewer !== "" && privacy_is_blocked($target, $viewer)) {
+        return false;
+    }
+    $uq = orm_table("users");
+    $uq->select("privacy_last_seen");
+    $uq->where("username", $target);
+    $uq->limit(1);
+    $u = pg_first_row($uq->selectJson());
+    $rule = $u["privacy_last_seen"];
+    if ($rule === "nobody") {
+        return false;
+    }
+    if ($rule === "contacts") {
+        return ($viewer !== "") && privacy_are_contacts($viewer, $target);
+    }
+    return true;
+}
+
+function privacy_service_filter_online(string $token): string {
+    $viewer = ($token !== "") ? auth_get_user($token) : "";
+    $raw = ws_online_users();
+    if ($raw === "") {
+        return "{\"online\":[],\"last_seen\":{}}";
+    }
+
+    // Parse "online":[...]
+    $onlineOut = "[";
+    $firstOn = true;
+    $onIdx = strpos($raw, "\"online\":[");
+    if ($onIdx >= 0) {
+        $start = $onIdx + 10;
+        $end = strpos($raw, "]", $start);
+        if ($end > $start) {
+            $listStr = substr($raw, $start, $end - $start);
+            $parts = explode(",", $listStr);
+            foreach ($parts as $p) {
+                $u = trim(str_replace("\"", "", $p));
+                if ($u !== "" && privacy_can_see_online($viewer, $u)) {
+                    if (!$firstOn) {
+                        $onlineOut .= ",";
+                    }
+                    $onlineOut .= "\"" . $u . "\"";
+                    $firstOn = false;
+                }
+            }
+        }
+    }
+    $onlineOut .= "]";
+
+    // Parse "last_seen":{...}
+    $lsOut = "{";
+    $firstLs = true;
+    $lsIdx = strpos($raw, "\"last_seen\":{");
+    if ($lsIdx >= 0) {
+        $start = $lsIdx + 13;
+        $end = strpos($raw, "}", $start);
+        if ($end > $start) {
+            $objStr = substr($raw, $start, $end - $start);
+            $pairs = explode(",", $objStr);
+            foreach ($pairs as $pair) {
+                $col = strpos($pair, ":");
+                if ($col > 0) {
+                    $u = trim(str_replace("\"", "", substr($pair, 0, $col)));
+                    $tsVal = trim(substr($pair, $col + 1));
+                    if ($u !== "" && $tsVal !== "" && privacy_can_see_online($viewer, $u)) {
+                        if (!$firstLs) {
+                            $lsOut .= ",";
+                        }
+                        $lsOut .= "\"" . $u . "\":" . $tsVal;
+                        $firstLs = false;
+                    }
+                }
+            }
+        }
+    }
+    $lsOut .= "}";
+
+    return "{\"online\":" . $onlineOut . ",\"last_seen\":" . $lsOut . "}";
+}
+
 function privacy_can_interact(string $sender, string $target, string $kind): string {
     if ($sender === $target || $target === "" || $target === "BotFather") {
         return "";
@@ -113,6 +200,7 @@ function privacy_service_update(
         "notif_sound" => $snd,
         "notif_mute_until" => $mu
     ]);
+    ws_broadcast("{\"event\":\"presence.refresh\",\"data\":{\"username\":\"" . $me . "\"}}");
     return json_ok([
         "privacy_last_seen" => $ls,
         "privacy_messages" => $ms,

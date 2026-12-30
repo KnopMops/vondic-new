@@ -1,9 +1,11 @@
-const CACHE_NAME = 'vondic-pwa-v3';
+const CACHE_NAME = 'vondic-pwa-v4';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(['/web', '/manifest.webmanifest', '/icon-192.png']).catch(() => {}))
+    caches.open(CACHE_NAME).then((cache) =>
+      cache.addAll(['/', '/web', '/manifest.webmanifest', '/icon-192.png', '/logo.png']).catch(() => {})
+    )
   );
 });
 
@@ -16,19 +18,62 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+function fetchWithTimeout(request, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timeout')), timeoutMs);
+    fetch(request)
+      .then((res) => {
+        clearTimeout(timer);
+        resolve(res);
+      })
+      .catch((err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+  });
+}
+
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (
     url.origin !== self.location.origin ||
     event.request.method !== 'GET' ||
     url.pathname.startsWith('/api/') ||
+    url.pathname.startsWith('/grpc/') ||
     url.pathname.startsWith('/public/') ||
     url.pathname.startsWith('/media/')
   ) {
     return;
   }
+
+  // Immutable hashed assets & WebP stickers: Cache-First (zero bandwidth on weak mobile connections!)
+  if (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/stickers/')) {
+    event.respondWith(
+      caches.match(event.request).then((cached) => {
+        if (cached) return cached;
+        return fetch(event.request).then((res) => {
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((c) => c.put(event.request, copy)).catch(() => {});
+          }
+          return res;
+        });
+      })
+    );
+    return;
+  }
+
+  // App shell & pages: Network-First with 3.5s weak-network timeout -> falls back to cached shell instantly
   event.respondWith(
-    fetch(event.request).catch(() => caches.match(event.request))
+    fetchWithTimeout(event.request, 3500)
+      .then((res) => {
+        if (res && res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((c) => c.put(event.request, copy)).catch(() => {});
+        }
+        return res;
+      })
+      .catch(() => caches.match(event.request).then((m) => m || caches.match('/web')))
   );
 });
 

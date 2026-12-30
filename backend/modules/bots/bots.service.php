@@ -118,6 +118,43 @@ function vondic_bot_handle_callback(string $chatId, string $user, string $data):
         bots_push_message_to_chat($chatId, "Vondic", $resText);
         return;
     }
+    if (str_starts_with($data, "sec_confirm:")) {
+        $sHash = trim(str_after($data, "sec_confirm:"));
+        if ($sHash !== "") {
+            cache_set("sec_confirmed:" . $user . ":" . $sHash, "1", 2592000);
+        }
+        bots_push_message_to_chat($chatId, "Vondic", "✅ Вход подтверждён. Сессия отмечена как доверенная.");
+        return;
+    }
+    if (str_starts_with($data, "sec_revoke:")) {
+        $sHash = trim(str_after($data, "sec_revoke:"));
+        if ($sHash === "") {
+            return;
+        }
+        $sq = orm_table("sessions");
+        $sq->select("token, ip");
+        $sq->where("username", $user);
+        $sq->where("token", $sHash);
+        $sq->limit(1);
+        $ex = pg_first_row($sq->selectJson());
+        if ($ex["token"] === "") {
+            bots_push_message_to_chat($chatId, "Vondic", "ℹ️ Эта сессия уже завершена.");
+            return;
+        }
+        $sessionIp = $ex["ip"];
+        jwt_revoke_hash($sHash);
+        $del = orm_table("sessions");
+        $del->where("username", $user);
+        $del->where("token", $sHash);
+        $del->delete();
+        ws_broadcast("{\"event\":\"session.revoked\",\"data\":" . json_ok([
+            "username" => $user,
+            "session_hash" => $sHash
+        ]) . "}");
+        bots_push_message_to_chat($chatId, "Vondic", "🔒 Сессия закрыта! Активируем экстренную защиту и блокируем IP " . $sessionIp . " на 15 минут…");
+        auth_emergency_lockdown($user, $sessionIp, "Закрытие подозрительной сессии через бота Вондик");
+        return;
+    }
 }
 
 // =============================================================================

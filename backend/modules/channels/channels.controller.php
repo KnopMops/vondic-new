@@ -71,6 +71,10 @@ function channels_controller_delete(Request $req): string {
     return channels_service_delete($req->token(), trim($req->param("slug")));
 }
 
+function channels_controller_delete_post(Request $req): string {
+    return channels_service_delete_post($req->token(), trim($req->param("post_id")));
+}
+
 function channels_controller_react_post(Request $req): string {
     return channels_service_react_post($req->token(), trim($req->param("post_id")), trim($req->param("emoji")));
 }

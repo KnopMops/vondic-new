@@ -30,6 +30,7 @@ export interface PublicUserProfile {
   is_system?: string;
   bot_owner?: string;
   bot_commands?: string;
+  hide_online?: string;
 }
 
 function ProfileAvatar({
@@ -224,16 +225,18 @@ export function UserProfileModal({
                   </span>
                 ) : null}
               </div>
-              <div className={`mt-0.5 text-xs ${isOnline && !isBot ? 'text-[#22A06B] font-medium' : muted}`}>
+              <div className={`mt-0.5 text-xs ${isOnline && !isBot && profile.hide_online !== 'true' ? 'text-[#22A06B] font-medium' : muted}`}>
                 {isSystem
                   ? 'Официальные уведомления Vondic'
                   : isBot
                     ? 'бот'
-                    : isOnline
-                      ? 'В сети'
-                      : lastSeenMs
-                        ? `Был(а) в сети в ${new Date(lastSeenMs).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`
-                        : 'Не в сети'}
+                    : profile.hide_online === 'true'
+                      ? 'Был(а) недавно'
+                      : isOnline
+                        ? 'В сети'
+                        : lastSeenMs
+                          ? `Был(а) в сети в ${new Date(lastSeenMs).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`
+                          : 'Не в сети'}
               </div>
             </div>
 
