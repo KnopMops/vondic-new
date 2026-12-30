@@ -1,5 +1,5 @@
 import { useState, FormEvent } from 'react';
-import { Loader2, CheckCircle2, Sun, Moon } from 'lucide-react';
+import { Loader2, CheckCircle2, Sun, Moon, LifeBuoy } from 'lucide-react';
 import { VondicLogo } from '../components/VondicLogo';
 import { addAccount } from '../lib/accounts';
 import { API_BASE } from '../lib/config';
@@ -215,14 +215,24 @@ export function RegisterPage({ onNavigate }: RegisterPageProps) {
             </form>
           )}
 
-          <div className={`mt-6 text-center text-[13px] ${muted}`}>
-            Уже есть аккаунт?{' '}
+          <div className={`mt-6 flex flex-col items-center gap-2 text-center text-[13px] ${muted}`}>
+            <div>
+              Уже есть аккаунт?{' '}
+              <button
+                type="button"
+                onClick={() => onNavigate('/login')}
+                className={`font-medium hover:underline ${brand}`}
+              >
+                Войти
+              </button>
+            </div>
             <button
               type="button"
-              onClick={() => onNavigate('/login')}
-              className={`font-medium hover:underline ${brand}`}
+              onClick={() => onNavigate('/support')}
+              className={`inline-flex items-center gap-1.5 text-xs font-medium hover:underline ${brand}`}
             >
-              Войти
+              <LifeBuoy className="h-3.5 w-3.5" />
+              <span>Техподдержка</span>
             </button>
           </div>
         </div>

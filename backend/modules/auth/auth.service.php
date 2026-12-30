@@ -1,5 +1,26 @@
 <?php
 
+function auth_is_admin(string $username): bool {
+    if ($username === "") {
+        return false;
+    }
+    $envAdmins = env_get("ADMIN_USERS");
+    if ($envAdmins !== "") {
+        $list = explode(",", $envAdmins);
+        foreach ($list as $a) {
+            if (strtolower(trim($a)) === strtolower($username)) {
+                return true;
+            }
+        }
+    }
+    $q = orm_table("users");
+    $q->select("role");
+    $q->where("username", $username);
+    $q->limit(1);
+    $row = pg_first_row($q->selectJson());
+    return $row["role"] === "admin";
+}
+
 function auth_effective_ip(array $info): string {
     $ip = $info["ip"];
     if ($ip === "") {

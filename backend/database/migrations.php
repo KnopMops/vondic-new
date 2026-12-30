@@ -215,5 +215,17 @@ function db_migrate(): void {
         log_info("Миграция v17_system_2fa_lockdown применена");
     }
 
+    if (!db_migration_applied("v18_roles_and_support")) {
+        pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'user'");
+        pg_sql("UPDATE users SET role = 'admin' WHERE username IN ('knopmops', 'andrew', 'admin')");
+        pg_sql("CREATE TABLE IF NOT EXISTS support_tickets (id TEXT PRIMARY KEY, username TEXT NOT NULL DEFAULT '', guest_key TEXT NOT NULL DEFAULT '', category TEXT NOT NULL DEFAULT 'custom', status TEXT NOT NULL DEFAULT 'open', bot_step TEXT NOT NULL DEFAULT '', ip TEXT NOT NULL DEFAULT '', country TEXT NOT NULL DEFAULT '', city TEXT NOT NULL DEFAULT '', subject TEXT NOT NULL DEFAULT '', created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL)");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_support_tickets_status ON support_tickets (status, updated_at DESC)");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_support_tickets_user ON support_tickets (username, updated_at DESC)");
+        pg_sql("CREATE TABLE IF NOT EXISTS support_messages (id TEXT PRIMARY KEY, ticket_id TEXT NOT NULL, sender TEXT NOT NULL, sender_role TEXT NOT NULL DEFAULT 'user', text TEXT NOT NULL, created_at BIGINT NOT NULL)");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_support_msgs_ticket ON support_messages (ticket_id, created_at ASC)");
+        db_migration_mark("v18_roles_and_support");
+        log_info("Миграция v18_roles_and_support применена");
+    }
+
     log_info("Схема PostgreSQL актуальна (versioned migrations)");
 }

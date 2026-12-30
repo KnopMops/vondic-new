@@ -1,5 +1,5 @@
 import { FormEvent, useState } from 'react';
-import { ArrowLeft, ShieldAlert, Mail, KeyRound, CheckCircle2, Loader2, Sun, Moon } from 'lucide-react';
+import { ArrowLeft, ShieldAlert, Mail, KeyRound, CheckCircle2, Loader2, Sun, Moon, LifeBuoy } from 'lucide-react';
 import { VondicLogo } from '../components/VondicLogo';
 import { API_BASE } from '../lib/config';
 
@@ -136,9 +136,19 @@ export function RecoveryPage({ onNavigate }: RecoveryPageProps) {
         </p>
 
         {error && (
-          <div className="mt-5 flex w-full items-start gap-2 rounded-2xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-400">
-            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>{error}</span>
+          <div className="mt-5 w-full space-y-2.5 rounded-2xl border border-red-500/30 bg-red-500/10 px-3.5 py-3 text-xs text-red-400">
+            <div className="flex items-start gap-2">
+              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('/support')}
+              className="btn-tactile flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#0088CC] px-3 py-2 text-xs font-medium text-white hover:bg-[#0077B5]"
+            >
+              <LifeBuoy className="h-3.5 w-3.5" />
+              <span>Обратиться в техподдержку (сменить IP / восстановить)</span>
+            </button>
           </div>
         )}
 
@@ -259,10 +269,20 @@ export function RecoveryPage({ onNavigate }: RecoveryPageProps) {
           </div>
         )}
 
-        <div className={`mt-6 text-center text-xs ${muted}`}>
-          Вспомнили пароль?{' '}
-          <button type="button" onClick={() => onNavigate('/login')} className={`font-medium hover:underline ${brand}`}>
-            Войти
+        <div className={`mt-6 flex flex-col items-center gap-2 text-center text-xs ${muted}`}>
+          <div>
+            Вспомнили пароль?{' '}
+            <button type="button" onClick={() => onNavigate('/login')} className={`font-medium hover:underline ${brand}`}>
+              Войти
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('/support')}
+            className={`inline-flex items-center gap-1.5 font-medium hover:underline ${brand}`}
+          >
+            <LifeBuoy className="h-3.5 w-3.5" />
+            <span>Не получается восстановить? Техподдержка</span>
           </button>
         </div>
       </main>

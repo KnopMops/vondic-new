@@ -73,6 +73,7 @@ import {
   Globe,
   ShieldCheck,
   User,
+  LifeBuoy,
 } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
 import { VondicLogo } from '../components/VondicLogo';
@@ -469,6 +470,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   const dark = themeMode !== 'light';
 
   const [section, setSection] = useState<'chats' | 'news' | 'calls' | 'friends'>('chats');
+  const [userRole, setUserRole] = useState<'admin' | 'user'>('user');
   const [folder, setFolder] = useState<'all' | 'direct' | 'channels' | 'groups'>('all');
   const [searchQ, setSearchQ] = useState('');
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
@@ -873,6 +875,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       .then((r) => r.json())
       .then((u) => {
         if (u && !u.error) {
+          setUserRole(u.role === 'admin' ? 'admin' : 'user');
           if (u.theme && !localStorage.getItem('vondic_theme')) {
             setThemeMode(u.theme);
             localStorage.setItem('vondic_theme', u.theme);
@@ -3466,6 +3469,23 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
         <div className="flex flex-col items-center gap-2">
           <button
             type="button"
+            onClick={() => onNavigate('/support')}
+            title={userRole === 'admin' ? 'Панель поддержки (Админ)' : 'Техподдержка'}
+            className={`btn-tactile relative flex h-9 w-9 items-center justify-center rounded-full ${
+              userRole === 'admin'
+                ? dark
+                  ? 'bg-[#2AABEE]/18 text-[#2AABEE] hover:bg-[#2AABEE]/28'
+                  : 'bg-[#E8F6FE] text-[#0088CC] hover:bg-[#D6EFFD]'
+                : `${muted} ${bgItem} ${hoverText}`
+            }`}
+          >
+            <LifeBuoy className="h-4 w-4" />
+            {userRole === 'admin' && (
+              <span className={`absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 ${dotRing} bg-[#0088CC]`} />
+            )}
+          </button>
+          <button
+            type="button"
             onClick={toggleTheme}
             title={dark ? 'Светлая тема' : 'Тёмная тема'}
             className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-full ${muted} ${bgItem} ${hoverText}`}
@@ -3580,6 +3600,16 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 className="hidden rounded-lg bg-[#0077FF]/15 px-2 py-1 text-[11px] font-medium text-[#4F9EFF] hover:bg-[#0077FF]/25 sm:inline-flex"
               >
                 Прочитать всё
+              </button>
+            )}
+            {userRole === 'admin' && (
+              <button
+                type="button"
+                title="Панель поддержки (Админ)"
+                onClick={() => onNavigate('/support')}
+                className={`btn-tactile relative flex h-9 w-9 items-center justify-center rounded-full md:hidden ${brandText} ${bgItem}`}
+              >
+                <LifeBuoy className="h-[19px] w-[19px]" />
               </button>
             )}
             <button

@@ -11,6 +11,7 @@ const RecoveryPage = lazy(() => import('./pages/RecoveryPage').then((m) => ({ de
 const OAuthAuthorizePage = lazy(() => import('./pages/OAuthAuthorizePage').then((m) => ({ default: m.OAuthAuthorizePage })));
 const SetupPage = lazy(() => import('./pages/SetupPage').then((m) => ({ default: m.SetupPage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+const SupportPage = lazy(() => import('./pages/SupportPage').then((m) => ({ default: m.SupportPage })));
 const WebAppPage = lazy(() => import('./pages/WebAppPage').then((m) => ({ default: m.WebAppPage })));
 
 function PageFallback() {
@@ -98,11 +99,12 @@ export default function App() {
     pathname !== '/recovery' &&
     pathname !== '/oauth/authorize' &&
     pathname !== '/setup' &&
-    pathname !== '/settings';
+    pathname !== '/settings' &&
+    pathname !== '/support';
 
   // Keep user "Online" on ANY Vondic page (/, /settings, /setup, etc.), not only on /web!
   useEffect(() => {
-    syncGlobalPresence(isWebAppRoute);
+    syncGlobalPresence(isWebAppRoute || pathname === '/support');
   }, [isWebAppRoute, pathname]);
 
   let content: ReactNode;
@@ -115,6 +117,7 @@ export default function App() {
   else if (pathname === '/oauth/authorize') content = <OAuthAuthorizePage onNavigate={navigate} />;
   else if (pathname === '/setup') content = <SetupPage onNavigate={navigate} />;
   else if (pathname === '/settings') content = <SettingsPage onNavigate={navigate} />;
+  else if (pathname === '/support') content = <SupportPage onNavigate={navigate} />;
   else content = <WebAppPage onNavigate={navigate} />;
 
   return <Suspense fallback={<PageFallback />}>{content}</Suspense>;

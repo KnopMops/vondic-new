@@ -49,9 +49,11 @@ function auth_controller_me(Request $req): string {
     if ($username === "") {
         return json_error("unauthorized", "Недействительный или просроченный JWT-токен");
     }
+    $role = auth_is_admin($username) ? "admin" : "user";
     return json_ok([
         "authenticated" => "true",
-        "username" => $username
+        "username" => $username,
+        "role" => $role
     ]);
 }
 

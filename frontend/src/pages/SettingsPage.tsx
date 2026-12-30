@@ -18,6 +18,7 @@ import {
   RefreshCw,
   Bell,
   Ban,
+  LifeBuoy,
 } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
 import { playNotificationSound } from '../lib/notifications';
@@ -73,6 +74,7 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
   const [displayName, setDisplayName] = useState(active?.username || '');
   const [bio, setBio] = useState('');
   const [avatarUrl, setAvatarUrl] = useState('');
+  const [userRole, setUserRole] = useState<'admin' | 'user'>('user');
 
   const [theme, setTheme] = useState(() => localStorage.getItem('vondic_theme') || 'dark');
   const [accent, setAccent] = useState(() => localStorage.getItem('vondic_accent') || '#0077FF');
@@ -120,6 +122,7 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
           if (u.display_name) setDisplayName(u.display_name);
           if (u.bio) setBio(u.bio);
           if (u.avatar_url) setAvatarUrl(u.avatar_url);
+          if (u.role === 'admin') setUserRole('admin');
           if (u.email) setEmail(u.email);
           if (u.two_fa_enabled === 't' || u.two_fa_enabled === 'true' || u.two_fa_enabled === true) {
             setTwoFaEnabled(true);
@@ -299,7 +302,25 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
             <ArrowLeft className="h-4 w-4" />
             <span>Чаты</span>
           </button>
-          <span className="truncate text-xs text-[#8A94A6]">Настройки · @{active.username}</span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onNavigate('/support')}
+              className={`btn-tactile inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium ${
+                userRole === 'admin'
+                  ? 'border-[#0088CC]/40 bg-[#0088CC]/15 text-[#2AABEE] hover:bg-[#0088CC]/25'
+                  : isLight
+                    ? 'border-[#D8DDE3] bg-white text-[#111317] hover:bg-[#F2F4F7]'
+                    : 'border-white/10 bg-[#171A23] text-white hover:bg-white/10'
+              }`}
+            >
+              <LifeBuoy className="h-3.5 w-3.5" />
+              <span>{userRole === 'admin' ? 'Поддержка (Админ)' : 'Поддержка'}</span>
+            </button>
+            <span className="hidden truncate text-xs text-[#8A94A6] sm:inline">
+              Настройки · @{active.username}
+            </span>
+          </div>
         </div>
 
         {/* Mobile horizontal tab strip */}

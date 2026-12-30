@@ -44,6 +44,10 @@ function users_service_get_profile(string $username, bool $includePrivate = fals
 
     $hasCloudPass = ($includePrivate && $u["cloud_password_hash"] !== "") ? "true" : "false";
     $hideOnline = (!$includePrivate && !privacy_can_see_online($viewer, $u["username"])) ? "true" : "false";
+    $roleOut = ($u["role"] !== "") ? $u["role"] : "user";
+    if ($roleOut !== "admin" && auth_is_admin($u["username"])) {
+        $roleOut = "admin";
+    }
 
     return json_ok([
         "id" => $u["id"],
@@ -52,6 +56,7 @@ function users_service_get_profile(string $username, bool $includePrivate = fals
         "bio" => $bioOut,
         "avatar_url" => $avatarOut,
         "email" => $emailOut,
+        "role" => $roleOut,
         "theme" => $u["theme"],
         "accent_color" => $u["accent_color"],
         "two_fa_enabled" => $u["two_fa_enabled"],

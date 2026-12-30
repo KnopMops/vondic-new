@@ -7,6 +7,7 @@ import {
   Globe,
   Sun,
   Moon,
+  LifeBuoy,
 } from 'lucide-react';
 import { VondicLogo } from '../components/VondicLogo';
 import { addAccount } from '../lib/accounts';
@@ -399,13 +400,21 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
 
               {error && (
                 <div
-                  className={`rounded-xl border px-3.5 py-2.5 text-xs ${
+                  className={`space-y-2 rounded-xl border px-3.5 py-2.5 text-xs ${
                     dark
                       ? 'border-red-500/25 bg-red-500/10 text-red-400'
                       : 'border-red-200 bg-red-50 text-red-600'
                   }`}
                 >
-                  {error}
+                  <div>{error}</div>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('/support')}
+                    className={`inline-flex items-center gap-1.5 font-medium hover:underline ${brand}`}
+                  >
+                    <LifeBuoy className="h-3.5 w-3.5" />
+                    <span>Нужна помощь? Написать в техподдержку</span>
+                  </button>
                 </div>
               )}
 
@@ -427,6 +436,14 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
               className={`text-xs font-medium hover:underline ${brand}`}
             >
               Забыли пароль? Восстановление аккаунта
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('/support')}
+              className={`inline-flex items-center gap-1.5 text-xs font-medium hover:underline ${brand}`}
+            >
+              <LifeBuoy className="h-3.5 w-3.5" />
+              <span>Техподдержка</span>
             </button>
             <div>
               Нет аккаунта?{' '}
