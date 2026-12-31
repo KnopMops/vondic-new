@@ -19,6 +19,7 @@ export function RegisterPage({ onNavigate }: RegisterPageProps) {
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [doneUser, setDoneUser] = useState('');
@@ -32,6 +33,10 @@ export function RegisterPage({ onNavigate }: RegisterPageProps) {
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError('');
+    if (!acceptedTerms) {
+      setError('Подтвердите согласие с Пользовательским соглашением и Политикой обработки ПДн');
+      return;
+    }
     setLoading(true);
     try {
       const res = await fetch(`${API_BASE}/api/auth/register`, {
@@ -191,6 +196,42 @@ export function RegisterPage({ onNavigate }: RegisterPageProps) {
                   className={`w-full rounded-xl border px-4 py-2.5 text-sm transition-colors focus:outline-none ${inputCls}`}
                 />
               </div>
+
+              <label className={`flex cursor-pointer items-start gap-2.5 text-[11.5px] leading-snug ${muted}`}>
+                <input
+                  type="checkbox"
+                  checked={acceptedTerms}
+                  onChange={(e) => setAcceptedTerms(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 shrink-0 rounded border-[#94A3B8] accent-[#0088CC]"
+                />
+                <span>
+                  Я принимаю{' '}
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('/documents/terms-of-use')}
+                    className={`underline underline-offset-2 ${brand}`}
+                  >
+                    Пользовательское соглашение
+                  </button>
+                  ,{' '}
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('/documents/privacy-policy')}
+                    className={`underline underline-offset-2 ${brand}`}
+                  >
+                    Политику конфиденциальности
+                  </button>{' '}
+                  и даю{' '}
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('/documents/personal-data-consent')}
+                    className={`underline underline-offset-2 ${brand}`}
+                  >
+                    Согласие на обработку ПДн
+                  </button>
+                  .
+                </span>
+              </label>
 
               {error && (
                 <div

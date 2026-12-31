@@ -405,6 +405,13 @@ export function LandingPage({ onNavigate }: { onNavigate: (path: string) => void
           >
             Документы
           </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('/status')}
+            className={dark ? 'hover:text-[#2AABEE]' : 'hover:text-[#0088CC]'}
+          >
+            Статус
+          </button>
           <a
             href="https://github.com/KnopMops/vondic-new/releases/tag/desktop_mobile"
             target="_blank"

@@ -77,9 +77,16 @@ import {
   ShieldCheck,
   User,
   LifeBuoy,
+  Flag,
+  QrCode,
+  FolderOpen,
 } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
 import { VondicLogo } from '../components/VondicLogo';
+import { QrCodeModal } from '../components/QrCodeModal';
+import { ReportModal, type ReportTarget } from '../components/ReportModal';
+import { SharedMediaModal } from '../components/SharedMediaModal';
+import { getMutedMap, isItemMuted, setItemMute } from '../lib/chatPrefs';
 import { ChatSettingsModal, getWallpaperCss } from '../components/ChatSettingsModal';
 import { ChannelSettingsModal } from '../components/ChannelSettingsModal';
 import { CreateGroupModal } from '../components/CreateGroupModal';
@@ -680,6 +687,10 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   const [archivedChannelSlugs, setArchivedChannelSlugs] = useState<string[]>([]);
   const [chatListMenu, setChatListMenu] = useState<{ chat: ChatItem; x: number; y: number } | null>(null);
   const [channelListMenu, setChannelListMenu] = useState<{ channel: ChannelItem; x: number; y: number } | null>(null);
+  const [sharedMediaOpen, setSharedMediaOpen] = useState(false);
+  const [qrModal, setQrModal] = useState<{ title: string; subtitle?: string; url: string } | null>(null);
+  const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
+  const [mutedMap, setMutedMap] = useState<Record<string, number>>(() => getMutedMap(active?.username || ''));
   const [selectedMsgIds, setSelectedMsgIds] = useState<string[]>([]);
   const [photoEditorFile, setPhotoEditorFile] = useState<File | null>(null);
   const [albumFiles, setAlbumFiles] = useState<File[] | null>(null);
@@ -4918,6 +4929,11 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                       const isArch = c.archived === 't' || c.archived === 'true';
                       return showArchive ? isArch : !isArch;
                     })
+                    .sort((a, b) => {
+                      const ap = a.pinned === 't' || a.pinned === 'true' ? 1 : 0;
+                      const bp = b.pinned === 't' || b.pinned === 'true' ? 1 : 0;
+                      return bp - ap;
+                    })
                     .map((c) => {
                     const displayTitle = getChatDisplayTitle(c, active.username);
                     const bannedChat = isChatBanned(c);
@@ -5018,7 +5034,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                               )}
                             </div>
                             <div className="flex shrink-0 items-center gap-1">
-                              {!bannedChat && (c.muted === 't' || c.muted === 'true') && <BellOff className="h-3 w-3 text-amber-400" />}
+                              {!bannedChat && (c.muted === 't' || c.muted === 'true' || isItemMuted(mutedMap, c.id)) && <BellOff className="h-3 w-3 text-amber-400" />}
                               {!bannedChat && (c.pinned === 't' || c.pinned === 'true') && <Pin className={`h-3 w-3 ${brandText}`} />}
                               {!bannedChat && (mentionCounts[c.id] || 0) > 0 && (
                                 <span
@@ -6093,6 +6109,49 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                     </button>
                   );
                 })()}
+                <button
+                  type="button"
+                  title="Вложения (Медиа, Файлы, Ссылки, Голосовые)"
+                  onClick={() => setSharedMediaOpen(true)}
+                  className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-xl ${muted} ${bgItem} hover:text-[#2AABEE]`}
+                >
+                  <FolderOpen className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  title="QR-код и ссылка"
+                  onClick={() => {
+                    const dmPeer = getDmPeer(selectedChat, active.username);
+                    const url = dmPeer
+                      ? `${window.location.origin}/@${dmPeer}`
+                      : selectedChat.invite_code
+                        ? `${window.location.origin}/join/${selectedChat.invite_code}`
+                        : `${window.location.origin}/web`;
+                    setQrModal({
+                      title: getChatDisplayTitle(selectedChat, active.username),
+                      subtitle: dmPeer ? `Публичная ссылка профиля @${dmPeer}` : 'Поделитесь чатом по QR-коду',
+                      url,
+                    });
+                  }}
+                  className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-xl ${muted} ${bgItem} hover:text-[#2AABEE]`}
+                >
+                  <QrCode className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  title="Пожаловаться"
+                  onClick={() => {
+                    const isGrp = selectedChat.is_group === 't' || selectedChat.is_group === 'true';
+                    setReportTarget({
+                      kind: isGrp ? 'group' : 'user',
+                      id: selectedChat.id,
+                      label: getChatDisplayTitle(selectedChat, active.username),
+                    });
+                  }}
+                  className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-xl ${muted} ${bgItem} hover:text-red-400`}
+                >
+                  <Flag className="h-4 w-4" />
+                </button>
                 <button
                   type="button"
                   title="Настройки и оформление чата"
@@ -7611,6 +7670,42 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                     <span className="hidden sm:inline">Обсудить</span>
                   </button>
                 )}
+                <button
+                  type="button"
+                  title="Вложения канала (Медиа, Файлы, Ссылки)"
+                  onClick={() => setSharedMediaOpen(true)}
+                  className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-full ${muted} ${bgItem} ${hoverText}`}
+                >
+                  <FolderOpen className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  title="QR-код канала"
+                  onClick={() =>
+                    setQrModal({
+                      title: selectedChannel.title,
+                      subtitle: `Публичная страница канала @${selectedChannel.slug}`,
+                      url: `${window.location.origin}/@${selectedChannel.slug}`,
+                    })
+                  }
+                  className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-full ${muted} ${bgItem} ${hoverText}`}
+                >
+                  <QrCode className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  title="Пожаловаться на канал"
+                  onClick={() =>
+                    setReportTarget({
+                      kind: 'channel',
+                      id: selectedChannel.slug,
+                      label: `${selectedChannel.title} (@${selectedChannel.slug})`,
+                    })
+                  }
+                  className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-full ${muted} ${bgItem} hover:text-red-400`}
+                >
+                  <Flag className="h-4 w-4" />
+                </button>
                 <button
                   type="button"
                   title="Настройки канала"
@@ -9243,6 +9338,48 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               </button>
 
               {!isBan && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const key = `ch:${mch.slug}`;
+                      const mutedNow = isItemMuted(mutedMap, key);
+                      const next = setItemMute(active.username, key, mutedNow ? 'off' : 'forever');
+                      setMutedMap(next);
+                      setChannelListMenu(null);
+                      toast.info(mutedNow ? 'Уведомления канала включены' : 'Канал переведён в режим «Без звука»');
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left font-medium hover:bg-white/[0.08]"
+                  >
+                    <BellOff className="h-4 w-4 text-amber-400" />
+                    <span>{isItemMuted(mutedMap, `ch:${mch.slug}`) ? 'Включить звук' : 'Без звука'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setChannelListMenu(null);
+                      setQrModal({
+                        title: mch.title,
+                        subtitle: `Публичная страница канала @${mch.slug}`,
+                        url: `${window.location.origin}/@${mch.slug}`,
+                      });
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left font-medium hover:bg-white/[0.08]"
+                  >
+                    <QrCode className="h-4 w-4 text-[#2AABEE]" />
+                    <span>QR-код канала</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setChannelListMenu(null);
+                      setReportTarget({ kind: 'channel', id: mch.slug, label: `${mch.title} (@${mch.slug})` });
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left font-medium text-red-400 hover:bg-red-500/10"
+                  >
+                    <Flag className="h-4 w-4" />
+                    <span>Пожаловаться</span>
+                  </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -9256,6 +9393,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                   <SlidersHorizontal className="h-4 w-4 text-[#4F9EFF]" />
                   <span>Настройки канала</span>
                 </button>
+                </>
               )}
 
               {!isOwner && (
@@ -9380,6 +9518,14 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                     type="button"
                     onClick={async () => {
                       const nextPin = !(mc.pinned === 't' || mc.pinned === 'true');
+                      if (nextPin) {
+                        const pinnedCount = chats.filter((x) => x.pinned === 't' || x.pinned === 'true').length;
+                        if (pinnedCount >= 5) {
+                          setChatListMenu(null);
+                          toast.error('Можно закрепить не более 5 чатов');
+                          return;
+                        }
+                      }
                       setChatListMenu(null);
                       await fetch(`${API_BASE}/api/chats/update`, {
                         method: 'PUT',
@@ -9451,6 +9597,37 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                     <MessageCircle className="h-4 w-4 text-emerald-400" />
                     <span>{mc.marked_unread === 't' || mc.marked_unread === 'true' ? 'Пометить прочитанным' : 'Пометить непрочитанным'}</span>
                   </button>
+
+                  <div className="my-1 flex items-center justify-between gap-1 px-2 text-[10px] opacity-75">
+                    <span>Без звука:</span>
+                    {(['1h', '8h', 'forever'] as const).map((dur) => (
+                      <button
+                        key={dur}
+                        type="button"
+                        onClick={() => {
+                          setMutedMap(setItemMute(active.username, mc.id, dur));
+                          setChatListMenu(null);
+                          toast.info(dur === '1h' ? 'Без звука на 1 ч' : dur === '8h' ? 'Без звука на 8 ч' : 'Без звука навсегда');
+                        }}
+                        className="rounded-md bg-white/[0.08] px-1.5 py-0.5 hover:bg-white/[0.16]"
+                      >
+                        {dur === '1h' ? '1ч' : dur === '8h' ? '8ч' : '∞'}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setChatListMenu(null);
+                      const isGrp = mc.is_group === 't' || mc.is_group === 'true';
+                      setReportTarget({ kind: isGrp ? 'group' : 'user', id: mc.id, label: titleLabel });
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left font-medium text-red-400 hover:bg-red-500/10"
+                  >
+                    <Flag className="h-4 w-4" />
+                    <span>Пожаловаться</span>
+                  </button>
                 </>
               )}
             </div>
@@ -9470,6 +9647,41 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
           onHangup={handleLeaveCall}
         />
       )}
+
+      <SharedMediaModal
+        open={sharedMediaOpen}
+        title={
+          selectedChannel
+            ? selectedChannel.title
+            : selectedChat
+              ? getChatDisplayTitle(selectedChat, active.username)
+              : 'Чат'
+        }
+        messages={
+          selectedChannel
+            ? channelPosts.map((p) => ({ id: p.id, author: p.author, text: p.text, ts: p.created_at }))
+            : messages.map((m) => ({ id: m.id, author: m.author, text: m.text, ts: m.ts }))
+        }
+        dark={dark}
+        onClose={() => setSharedMediaOpen(false)}
+      />
+
+      <QrCodeModal
+        open={Boolean(qrModal)}
+        title={qrModal?.title || 'Vondic'}
+        subtitle={qrModal?.subtitle}
+        url={qrModal?.url || window.location.origin}
+        dark={dark}
+        onClose={() => setQrModal(null)}
+      />
+
+      <ReportModal
+        target={reportTarget}
+        token={active.token}
+        username={active.username}
+        dark={dark}
+        onClose={() => setReportTarget(null)}
+      />
     </div>
   );
 }
