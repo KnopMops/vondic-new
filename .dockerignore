@@ -16,7 +16,7 @@
 build/
 frontend/dist/
 desktop/
-vphp/vphp/target/
+vphp/
 vphpc.exe
 
 # Другие сервисы / отдельные VM (собираются из своих контекстов)

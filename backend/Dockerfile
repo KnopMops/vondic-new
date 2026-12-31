@@ -19,19 +19,23 @@ RUN npm run build
 FROM rust:1.83-bookworm AS backend-builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      g++ libssl-dev ca-certificates curl && \
+      g++ libssl-dev ca-certificates curl git && \
     rm -rf /var/lib/apt/lists/*
+
+# Build latest VPHP compiler (v1.6.0+) directly from the vphp-compiler branch (cached across backend rebuilds)
+ARG VPHP_REPO="https://github.com/KnopMops/vondic-new.git"
+ARG VPHP_BRANCH="vphp-compiler"
+ARG VPHP_VERSION="1.6.0"
+RUN git clone --depth 1 --branch "${VPHP_BRANCH}" "${VPHP_REPO}" /tmp/vphp-src && \
+    cd /tmp/vphp-src && \
+    cargo build --release && \
+    cp target/release/vphpc /usr/local/bin/vphpc && \
+    rm -rf /tmp/vphp-src && \
+    vphpc --version
 
 WORKDIR /src
 COPY vphp.cfg ./
 COPY backend/ ./backend/
-COPY vphp/ ./vphp/
-
-RUN if [ -f vphp/vphp/Cargo.toml ]; then \
-      cd vphp/vphp && cargo build --release && cp target/release/vphpc /usr/local/bin/vphpc; \
-    else \
-      curl -fsSL "https://github.com/KnopMops/vondic-new/releases/download/vphpc/vphpc-linux-x64" -o /usr/local/bin/vphpc && chmod +x /usr/local/bin/vphpc; \
-    fi
 
 # Empty placeholder .env at build time; real secrets come from docker-compose env_file at runtime
 RUN touch /src/.env && \
