@@ -159,4 +159,23 @@ if (false) {
     function unlink(string $path): bool { return false; }
     function file_get_contents(string $path): string { return ""; }
     function file_put_contents(string $path, string $data): int { return 0; }
+
+    // --- VPHP v1.5.0: Gzip Compression, SSE/Streaming, Custom HTTP Responses & Prometheus Metrics ---
+    function gzip_compress(string $data): string { return ""; }
+    function gzip_decompress(string $gz): string { return ""; }
+    function http_set_gzip(bool $enabled): void {}
+    function http_enable_metrics(bool $enabled = true): void {}
+    function metrics_inc(string $name, int $delta = 1): void {}
+    function metrics_gauge(string $name, float $value): void {}
+    function metrics_observe_ms(string $name, float $ms): void {}
+    function metrics_export_prometheus(): string { return ""; }
+    function sse_event(string $event, string $data, string $id = ""): string { return ""; }
+    function sse_response(string $eventsPayload): string { return ""; }
+    function stream_response(array $chunks, string $contentType = "text/plain; charset=utf-8"): string { return ""; }
+    function http_response(int $statusCode, string $contentType, string $body): string { return ""; }
+    function strval(mixed $v): string { return ""; }
+    function intval(mixed $v): int { return 0; }
+    function floatval(mixed $v): float { return 0.0; }
+    function boolval(mixed $v): bool { return false; }
+    function intdiv(int $a, int $b): int { return 0; }
 }

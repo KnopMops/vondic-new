@@ -1,6 +1,6 @@
 [package]
 name = "vphpc"
-version = "1.4.0"
+version = "1.5.0"
 edition = "2021"
 description = "VPHP v1.4.0 — PHP 8.x to native C++20 compiler (PSR-4, Enums, Closures, Redis RESP, Embedded SQL/PDO, Universal HTTP Client, Multi-TU, RequestArena, Futures, Test/Check/Fmt CLI)"
 

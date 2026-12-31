@@ -9,6 +9,42 @@ namespace vphp {
 
 using HttpHandler = std::function<std::string(const std::string&, const std::string&, const std::string&)>;
 
+inline std::atomic<bool>& http_gzip_flag() { static std::atomic<bool> v{true}; return v; }
+inline std::atomic<bool>& http_metrics_flag() { static std::atomic<bool> v{false}; return v; }
+
+inline void http_set_gzip(bool enabled) { http_gzip_flag().store(enabled); }
+inline void http_enable_metrics(bool enabled = true) { http_metrics_flag().store(enabled); }
+
+inline std::string http_status_text(int code) {
+    switch (code) {
+        case 200: return "OK";
+        case 201: return "Created";
+        case 202: return "Accepted";
+        case 204: return "No Content";
+        case 301: return "Moved Permanently";
+        case 302: return "Found";
+        case 304: return "Not Modified";
+        case 400: return "Bad Request";
+        case 401: return "Unauthorized";
+        case 403: return "Forbidden";
+        case 404: return "Not Found";
+        case 405: return "Method Not Allowed";
+        case 409: return "Conflict";
+        case 422: return "Unprocessable Entity";
+        case 429: return "Too Many Requests";
+        case 502: return "Bad Gateway";
+        case 503: return "Service Unavailable";
+        default: return (code >= 500) ? "Internal Server Error" : "OK";
+    }
+}
+
+inline bool is_compressible_mime(const std::string& mime) {
+    return str_starts_with(mime, "application/json") ||
+           str_starts_with(mime, "text/") ||
+           str_starts_with(mime, "application/javascript") ||
+           str_starts_with(mime, "image/svg+xml");
+}
+
 inline bool rate_limit_allow(const std::string& ip, int max_per_min = 300) {
     static std::mutex mtx;
     static std::unordered_map<std::string, std::pair<int64_t, int>> counters;
@@ -258,6 +294,8 @@ inline void http_serve(int64_t port, HttpHandler handler) {
     }
     std::string strict_cfg = strtolower(env_get("STRICT_SITE_API"));
     bool strict_site_api = (strict_cfg != "false" && strict_cfg != "0");
+    if (strtolower(env_get("VPHP_HTTP_GZIP")) == "false") http_set_gzip(false);
+    if (strtolower(env_get("VPHP_METRICS")) == "true") http_enable_metrics(true);
     log_info(std::string("Защита внутреннего API (только сайт Vondic): ") + (strict_site_api ? "ВКЛЮЧЕНА" : "выключена"));
 
     while (!shutdown_requested()) {
@@ -291,6 +329,10 @@ inline void http_serve(int64_t port, HttpHandler handler) {
         std::string client_ip(ip_buf);
 
         bool queued = worker_pool.submit([client_fd, client_ip, static_dir, strict_site_api, handler]() {
+            metrics_registry().http_active.fetch_add(1, std::memory_order_relaxed);
+            auto _active_guard = make_scope_guard([]() {
+                metrics_registry().http_active.fetch_sub(1, std::memory_order_relaxed);
+            });
             char buf[16384];
             std::string leftover;
             for (int ka_req = 0; ka_req < 64 && !shutdown_requested(); ++ka_req) {
@@ -428,6 +470,15 @@ inline void http_serve(int64_t port, HttpHandler handler) {
                 if (method == "OPTIONS") {
                     std::string resp = "HTTP/1.1 204 No Content\r\n" + sec_headers + conn_resp_hdr + "Content-Length: 0\r\n\r\n";
                     send_all(client_fd, resp.data(), resp.size());
+                } else if (method == "GET" && clean_p == "/metrics" && http_metrics_flag().load()) {
+                    std::string prom = metrics_export_prometheus();
+                    std::string resp =
+                        "HTTP/1.1 200 OK\r\n"
+                        "Content-Type: text/plain; version=0.0.4; charset=utf-8\r\n"
+                        "Cache-Control: no-store\r\n" + conn_resp_hdr +
+                        "Content-Length: " + std::to_string(prom.size()) + "\r\n\r\n" + prom;
+                    send_all(client_fd, resp.data(), resp.size());
+                    log_http(method, clean_p, 200, steady_ms() - req_start_ms, real_ip);
                 } else if (method == "GET" && clean_p == "/api/csrf") {
                     if (strict_site_api && !origin_ok) {
                         log_security("Блокировка /api/csrf с недоверенного источника: ip=" + real_ip + " origin=" + eff_origin);
@@ -594,17 +645,99 @@ inline void http_serve(int64_t port, HttpHandler handler) {
                         log_error("Unhandled unknown exception on " + method + " " + clean_p + " | trace: " + php_backtrace());
                         resp_body = "{\"error\":\"internal_error\",\"message\":\"Internal server error\"}";
                     }
-                    std::string ctype = (!resp_body.empty() && resp_body[0] == '<')
-                        ? "text/html; charset=utf-8"
-                        : "application/json; charset=utf-8";
-                    std::string status_line = (status_code == 200) ? "HTTP/1.1 200 OK\r\n" : "HTTP/1.1 500 Internal Server Error\r\n";
-                    std::string resp =
-                        status_line +
-                        "Content-Type: " + ctype + "\r\n" +
-                        sec_headers + conn_resp_hdr +
-                        "Content-Length: " + std::to_string(resp_body.size()) + "\r\n\r\n" + resp_body;
-                    send_all(client_fd, resp.data(), resp.size());
-                    log_http(method, clean_p, status_code, steady_ms() - req_start_ms, real_ip);
+
+                    std::string accept_enc = strtolower(extract_http_header(hdr_block, "accept-encoding"));
+                    bool client_accepts_gzip = http_gzip_flag().load() && (accept_enc.find("gzip") != std::string::npos);
+
+                    if (str_starts_with(resp_body, "\x01VPHP_SSE\x01")) {
+                        std::string sse_data = resp_body.substr(10);
+                        std::string hdr =
+                            "HTTP/1.1 200 OK\r\n"
+                            "Content-Type: text/event-stream; charset=utf-8\r\n"
+                            "Cache-Control: no-cache, no-transform\r\n"
+                            "X-Accel-Buffering: no\r\n"
+                            "Transfer-Encoding: chunked\r\n" +
+                            sec_headers + "Connection: close\r\n\r\n";
+                        send_all(client_fd, hdr.data(), hdr.size());
+                        if (!sse_data.empty()) {
+                            std::ostringstream ch;
+                            ch << std::hex << sse_data.size() << "\r\n" << sse_data << "\r\n0\r\n\r\n";
+                            std::string chunked = ch.str();
+                            send_all(client_fd, chunked.data(), chunked.size());
+                        } else {
+                            send_all(client_fd, "0\r\n\r\n", 5);
+                        }
+                        keep_alive = false;
+                    } else if (str_starts_with(resp_body, "\x01VPHP_STREAM\x01")) {
+                        size_t sep2 = resp_body.find('\x01', 13);
+                        std::string ctype = (sep2 != std::string::npos) ? resp_body.substr(13, sep2 - 13) : "text/plain; charset=utf-8";
+                        size_t cur = (sep2 != std::string::npos) ? (sep2 + 1) : resp_body.size();
+                        std::string hdr =
+                            "HTTP/1.1 200 OK\r\n"
+                            "Content-Type: " + ctype + "\r\n"
+                            "Cache-Control: no-cache\r\n"
+                            "X-Accel-Buffering: no\r\n"
+                            "Transfer-Encoding: chunked\r\n" +
+                            sec_headers + "Connection: close\r\n\r\n";
+                        send_all(client_fd, hdr.data(), hdr.size());
+                        while (cur < resp_body.size()) {
+                            size_t m = resp_body.find('\x02', cur);
+                            if (m == std::string::npos) break;
+                            size_t clen = static_cast<size_t>(to_int(resp_body.substr(cur, m - cur)));
+                            cur = m + 1;
+                            if (cur + clen > resp_body.size()) break;
+                            if (clen > 0) {
+                                std::ostringstream ch;
+                                ch << std::hex << clen << "\r\n";
+                                std::string prefix = ch.str();
+                                send_all(client_fd, prefix.data(), prefix.size());
+                                send_all(client_fd, resp_body.data() + cur, clen);
+                                send_all(client_fd, "\r\n", 2);
+                            }
+                            cur += clen;
+                        }
+                        send_all(client_fd, "0\r\n\r\n", 5);
+                        keep_alive = false;
+                    } else {
+                        std::string ctype = (!resp_body.empty() && resp_body[0] == '<')
+                            ? "text/html; charset=utf-8"
+                            : "application/json; charset=utf-8";
+                        if (str_starts_with(resp_body, "\x01VPHP_RESP\x01")) {
+                            size_t s1 = resp_body.find('\x01', 11);
+                            size_t s2 = (s1 != std::string::npos) ? resp_body.find('\x01', s1 + 1) : std::string::npos;
+                            if (s1 != std::string::npos && s2 != std::string::npos) {
+                                status_code = static_cast<int>(to_int(resp_body.substr(11, s1 - 11)));
+                                ctype = resp_body.substr(s1 + 1, s2 - s1 - 1);
+                                resp_body = resp_body.substr(s2 + 1);
+                            }
+                        }
+                        std::string enc_hdr;
+                        if (client_accepts_gzip && status_code == 200 && resp_body.size() >= 1024 && is_compressible_mime(ctype)) {
+                            std::string gz = gzip_compress(resp_body);
+                            if (!gz.empty() && gz.size() < resp_body.size()) {
+                                metrics_registry().http_gzip_saved_bytes.fetch_add(
+                                    static_cast<int64_t>(resp_body.size() - gz.size()),
+                                    std::memory_order_relaxed
+                                );
+                                resp_body = std::move(gz);
+                                enc_hdr = "Content-Encoding: gzip\r\nVary: Accept-Encoding\r\n";
+                            }
+                        }
+                        std::string status_line = "HTTP/1.1 " + std::to_string(status_code) + " " + http_status_text(status_code) + "\r\n";
+                        std::string resp =
+                            status_line +
+                            "Content-Type: " + ctype + "\r\n" +
+                            enc_hdr +
+                            sec_headers + conn_resp_hdr +
+                            "Content-Length: " + std::to_string(resp_body.size()) + "\r\n\r\n" + resp_body;
+                        send_all(client_fd, resp.data(), resp.size());
+                    }
+
+                    int64_t dur_ms = steady_ms() - req_start_ms;
+                    metrics_registry().http_requests.fetch_add(1, std::memory_order_relaxed);
+                    metrics_registry().http_duration_ms_sum.fetch_add(dur_ms, std::memory_order_relaxed);
+                    if (status_code >= 500) metrics_registry().http_errors.fetch_add(1, std::memory_order_relaxed);
+                    log_http(method, clean_p, status_code, dur_ms, real_ip);
                 }
 
                 if (!keep_alive) break;

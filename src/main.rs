@@ -5,7 +5,7 @@ mod parser;
 mod runtime_gen;
 mod typecheck;
 
-const VPHP_VERSION: &str = "1.4.0";
+const VPHP_VERSION: &str = "1.5.0";
 const VPHP_IDE_STUBS: &str = include_str!("rt/vphp_stubs.php");
 
 fn ensure_ide_stubs(target_dir: &Path) {
@@ -451,32 +451,44 @@ fn build_binary(
     Ok((split.rt_modules, compiled_count, total_units))
 }
 
-fn init_project(dir: &Path) -> Result<(), String> {
+fn init_project(dir: &Path, template: &str) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let cfg_path = dir.join("vphp.cfg");
     let env_path = dir.join(".env.example");
     let idx_path = dir.join("index.php");
 
+    let app_name = match template {
+        "cli" => "app-cli",
+        "ws" => "ws-server",
+        "crud" => "crud-server",
+        _ => "app-server",
+    };
+
     if !cfg_path.exists() {
         fs::write(
             &cfg_path,
-            "[compiler]\nentry = index.php\nout_dir = build\nname = app-server\nenv_file = .env\nkeep_cpp = false\nopt = -O3\n\n[app]\ntitle = My VPHP v1.0 App\n",
+            format!(
+                "[compiler]\nentry = index.php\nout_dir = build\nname = {}\nenv_file = .env\nkeep_cpp = false\nopt = -O3\n\n[app]\ntitle = My VPHP v{} App ({})\n",
+                app_name, VPHP_VERSION, template
+            ),
         )
         .map_err(|e| e.to_string())?;
     }
     if !env_path.exists() {
         fs::write(
             &env_path,
-            "APP_PORT=8080\nLOG_LEVEL=info\nLOG_HTTP=true\nLOG_COLOR=true\nSTRICT_SITE_API=false\nJWT_SECRET=change_me\n",
+            "APP_PORT=8080\nLOG_LEVEL=info\nLOG_HTTP=true\nLOG_COLOR=true\nSTRICT_SITE_API=false\nVPHP_HTTP_GZIP=true\nVPHP_METRICS=true\nJWT_SECRET=change_me\n",
         )
         .map_err(|e| e.to_string())?;
     }
     if !idx_path.exists() {
-        fs::write(
-            &idx_path,
-            "<?php\n\nfunction handle(string $method, string $path, string $body): string {\n    $clean = path_clean($path);\n    if ($method === \"GET\" && $clean === \"/health\") {\n        return json_encode([\"status\" => \"ok\", \"app\" => cfg(\"title\")]);\n    }\n    return json_encode([\"message\" => \"Hello from VPHP v1.0.0!\", \"path\" => $clean]);\n}\n\nenv_load(\".env\");\n$port = env_int(\"APP_PORT\");\nif ($port === 0) {\n    $port = 8080;\n}\nlog_info(\"Server listening on http://127.0.0.1:{$port}\");\nvphp_http_serve($port, \"handle\");\n",
-        )
-        .map_err(|e| e.to_string())?;
+        let code = match template {
+            "cli" => "<?php\ndeclare(strict_types=1);\n\nfunction greet(string $name): string {\n    return \"Hello from native VPHP CLI, \" . $name . \"!\";\n}\n\necho greet(\"Developer\") . \"\\n\";\n",
+            "crud" => "<?php\ndeclare(strict_types=1);\n\n$DB = pdo_connect(\"sqlite:data.vdb\");\npdo_exec($DB, \"CREATE TABLE IF NOT EXISTS items (id TEXT, title TEXT, done INT)\");\n\nfunction handle(string $method, string $path, string $body): string {\n    $clean = path_clean($path);\n    $db = pdo_connect(\"sqlite:data.vdb\");\n    if ($method === \"GET\" && $clean === \"/items\") {\n        $rows = pdo_query($db, \"SELECT id, title, done FROM items ORDER BY id DESC LIMIT 100\");\n        pdo_close($db);\n        return $rows;\n    }\n    if ($method === \"POST\" && $clean === \"/items\") {\n        $data = json_decode($body);\n        $id = gen_id(\"it\");\n        $title = $data[\"title\"] ?? \"Untitled\";\n        pdo_exec($db, \"INSERT INTO items (id, title, done) VALUES (?, ?, ?)\", [$id, $title, \"0\"]);\n        pdo_close($db);\n        metrics_inc(\"items_created_total\");\n        return http_response(201, \"application/json; charset=utf-8\", json_encode([\"id\" => $id, \"title\" => $title]));\n    }\n    pdo_close($db);\n    return json_encode([\"service\" => cfg(\"title\"), \"endpoints\" => [\"GET /items\", \"POST /items\", \"GET /metrics\"]]);\n}\n\nenv_load(\".env\");\nhttp_enable_metrics(true);\n$port = env_int(\"APP_PORT\");\nif ($port === 0) { $port = 8080; }\nlog_info(\"CRUD server listening on http://127.0.0.1:{$port}\");\nvphp_http_serve($port, \"handle\");\n",
+            "ws" => "<?php\ndeclare(strict_types=1);\n\nfunction handle(string $method, string $path, string $body): string {\n    $clean = path_clean($path);\n    if ($method === \"POST\" && $clean === \"/broadcast\") {\n        $data = json_decode($body);\n        $msg = $data[\"message\"] ?? \"ping\";\n        ws_broadcast(\"lobby\", json_encode([\"type\" => \"msg\", \"text\" => $msg]));\n        metrics_inc(\"ws_broadcasts_total\");\n        return json_encode([\"ok\" => \"true\", \"online\" => ws_online_users()]);\n    }\n    return json_encode([\"service\" => cfg(\"title\"), \"ws_port\" => 8081, \"online\" => ws_online_users()]);\n}\n\nenv_load(\".env\");\nhttp_enable_metrics(true);\nws_start(8081, env_get(\"JWT_SECRET\"));\n$port = env_int(\"APP_PORT\");\nif ($port === 0) { $port = 8080; }\nlog_info(\"HTTP on :{$port}, WebSocket on :8081\");\nvphp_http_serve($port, \"handle\");\n",
+            _ => "<?php\ndeclare(strict_types=1);\n\nfunction handle(string $method, string $path, string $body): string {\n    $clean = path_clean($path);\n    if ($method === \"GET\" && $clean === \"/health\") {\n        return json_encode([\"status\" => \"ok\", \"app\" => cfg(\"title\")]);\n    }\n    if ($method === \"GET\" && $clean === \"/events\") {\n        $stream = sse_event(\"hello\", json_encode([\"status\" => \"connected\"]), \"1\")\n                . sse_event(\"tick\", json_encode([\"ts\" => now_ms()]), \"2\");\n        return sse_response($stream);\n    }\n    metrics_inc(\"app_hits_total\");\n    return json_encode([\"message\" => \"Hello from VPHP v1.5.0!\", \"path\" => $clean]);\n}\n\nenv_load(\".env\");\nhttp_set_gzip(true);\nhttp_enable_metrics(true);\n$port = env_int(\"APP_PORT\");\nif ($port === 0) {\n    $port = 8080;\n}\nlog_info(\"Server listening on http://127.0.0.1:{$port} (Gzip + SSE + /metrics enabled)\");\nvphp_http_serve($port, \"handle\");\n",
+        };
+        fs::write(&idx_path, code).map_err(|e| e.to_string())?;
     }
     ensure_ide_stubs(dir);
     Ok(())
@@ -629,7 +641,7 @@ fn run_test_suite(target: &Path, out_dir: &str) -> Result<(usize, usize), String
 fn print_usage() {
     eprintln!("VPHP Compiler v{} (Self-Contained Rust -> C++20 Native PHP 8.x + PSR-4 + Test/Check/Fmt CLI)", VPHP_VERSION);
     eprintln!("Usage:");
-    eprintln!("  vphpc init  [dir]                                                      Create a starter VPHP project");
+    eprintln!("  vphpc init  [dir] [--template api|crud|ws|cli]                         Create a starter VPHP project");
     eprintln!("  vphpc check [file.php] [--config <file.cfg>]                           Instant syntax & type check (no g++)");
     eprintln!("  vphpc test  [file.php|dir]                                             Run test_*() unit tests natively");
     eprintln!("  vphpc fmt   <file.php>                                                 Format PHP source file");
@@ -657,10 +669,23 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     if cmd == "init" {
-        let dir = args.get(2).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
-        match init_project(&dir) {
+        let mut dir = PathBuf::from(".");
+        let mut template = "api".to_string();
+        let mut idx = 2;
+        while idx < args.len() {
+            if (args[idx] == "--template" || args[idx] == "-t") && idx + 1 < args.len() {
+                template = args[idx + 1].to_lowercase();
+                idx += 2;
+            } else if !args[idx].starts_with('-') {
+                dir = PathBuf::from(&args[idx]);
+                idx += 1;
+            } else {
+                idx += 1;
+            }
+        }
+        match init_project(&dir, &template) {
             Ok(()) => {
-                println!("[vphpc v{}] Initialized starter VPHP project in {}", VPHP_VERSION, dir.display());
+                println!("[vphpc v{}] Initialized '{}' VPHP project in {}", VPHP_VERSION, template, dir.display());
                 println!("Next: vphpc build && ./build/app-server");
                 return ExitCode::SUCCESS;
             }

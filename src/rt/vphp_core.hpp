@@ -1254,6 +1254,442 @@ inline int64_t file_put_contents(const std::string& path, const std::string& dat
     return static_cast<int64_t>(data.size());
 }
 
+// ---- VPHP v1.5.0: Zero-Dependency RFC 1951/1952 Gzip (LZ77 + Fixed/Dynamic Huffman + CRC32) ----
+inline uint32_t crc32_bytes(const uint8_t* data, size_t len) {
+    static const auto table = []() {
+        std::array<uint32_t, 256> t{};
+        for (uint32_t i = 0; i < 256; ++i) {
+            uint32_t c = i;
+            for (int k = 0; k < 8; ++k) c = (c & 1) ? (0xEDB88320U ^ (c >> 1)) : (c >> 1);
+            t[i] = c;
+        }
+        return t;
+    }();
+    uint32_t crc = 0xFFFFFFFFU;
+    for (size_t i = 0; i < len; ++i) crc = table[(crc ^ data[i]) & 0xFFU] ^ (crc >> 8);
+    return crc ^ 0xFFFFFFFFU;
+}
+
+inline std::string gzip_compress(const std::string& input) {
+    struct BitWriter {
+        std::string out;
+        uint32_t bitbuf = 0;
+        int bitcnt = 0;
+        void put_bits(uint32_t val, int n) {
+            bitbuf |= (val << bitcnt);
+            bitcnt += n;
+            while (bitcnt >= 8) {
+                out.push_back(static_cast<char>(bitbuf & 0xFFU));
+                bitbuf >>= 8;
+                bitcnt -= 8;
+            }
+        }
+        void put_huff(uint32_t code, int bits) {
+            uint32_t rev = 0;
+            for (int i = 0; i < bits; ++i) rev = (rev << 1) | ((code >> i) & 1U);
+            put_bits(rev, bits);
+        }
+        void emit_lit(uint32_t sym) {
+            if (sym <= 143) put_huff(0x30U + sym, 8);
+            else if (sym <= 255) put_huff(0x190U + (sym - 144), 9);
+            else if (sym <= 279) put_huff(sym - 256, 7);
+            else put_huff(0xC0U + (sym - 280), 8);
+        }
+        void flush() {
+            if (bitcnt > 0) {
+                out.push_back(static_cast<char>(bitbuf & 0xFFU));
+                bitbuf = 0;
+                bitcnt = 0;
+            }
+        }
+    };
+
+    static constexpr uint16_t LEN_BASE[29] = {
+        3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258
+    };
+    static constexpr uint8_t LEN_EXTRA[29] = {
+        0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0
+    };
+    static constexpr uint16_t DIST_BASE[30] = {
+        1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,
+        1025,1537,2049,3073,4097,6145,8193,12289,16385,24577
+    };
+    static constexpr uint8_t DIST_EXTRA[30] = {
+        0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13
+    };
+
+    BitWriter bw;
+    bw.out.reserve(input.size() / 2 + 32);
+    // RFC 1952 Gzip header (10 bytes)
+    const unsigned char hdr[10] = {0x1F, 0x8B, 0x08, 0x00, 0, 0, 0, 0, 0x00, 0xFF};
+    bw.out.append(reinterpret_cast<const char*>(hdr), 10);
+
+    // BFINAL=1, BTYPE=01 (Fixed Huffman)
+    bw.put_bits(1, 1);
+    bw.put_bits(1, 2);
+
+    const uint8_t* src = reinterpret_cast<const uint8_t*>(input.data());
+    const size_t n = input.size();
+    constexpr size_t HASH_SIZE = 16384;
+    std::vector<int32_t> head(HASH_SIZE, -1);
+
+    auto hash3 = [&](size_t i) -> size_t {
+        return ((uint32_t(src[i]) << 10) ^ (uint32_t(src[i + 1]) << 5) ^ uint32_t(src[i + 2])) & (HASH_SIZE - 1);
+    };
+
+    size_t i = 0;
+    while (i < n) {
+        size_t best_len = 0;
+        size_t best_dist = 0;
+        if (i + 3 <= n) {
+            size_t h = hash3(i);
+            int32_t prev = head[h];
+            head[h] = static_cast<int32_t>(i);
+            if (prev >= 0 && i > static_cast<size_t>(prev) && (i - static_cast<size_t>(prev)) <= 32768) {
+                size_t dist = i - static_cast<size_t>(prev);
+                size_t max_l = std::min<size_t>(258, n - i);
+                size_t l = 0;
+                while (l < max_l && src[static_cast<size_t>(prev) + l] == src[i + l]) l++;
+                if (l >= 3) {
+                    best_len = l;
+                    best_dist = dist;
+                }
+            }
+        }
+        if (best_len >= 3) {
+            int lc = 0;
+            while (lc < 28 && best_len >= LEN_BASE[lc + 1]) lc++;
+            bw.emit_lit(257 + static_cast<uint32_t>(lc));
+            if (LEN_EXTRA[lc] > 0) bw.put_bits(static_cast<uint32_t>(best_len - LEN_BASE[lc]), LEN_EXTRA[lc]);
+
+            int dc = 0;
+            while (dc < 29 && best_dist >= DIST_BASE[dc + 1]) dc++;
+            bw.put_huff(static_cast<uint32_t>(dc), 5);
+            if (DIST_EXTRA[dc] > 0) bw.put_bits(static_cast<uint32_t>(best_dist - DIST_BASE[dc]), DIST_EXTRA[dc]);
+
+            size_t end_i = i + best_len;
+            for (size_t k = i + 1; k < end_i && k + 3 <= n; ++k) {
+                head[hash3(k)] = static_cast<int32_t>(k);
+            }
+            i = end_i;
+        } else {
+            bw.emit_lit(src[i]);
+            i++;
+        }
+    }
+    bw.emit_lit(256); // End-of-block
+    bw.flush();
+
+    uint32_t crc = crc32_bytes(src, n);
+    uint32_t isize = static_cast<uint32_t>(n & 0xFFFFFFFFU);
+    for (int k = 0; k < 4; ++k) bw.out.push_back(static_cast<char>((crc >> (k * 8)) & 0xFFU));
+    for (int k = 0; k < 4; ++k) bw.out.push_back(static_cast<char>((isize >> (k * 8)) & 0xFFU));
+    return bw.out;
+}
+
+inline std::string gzip_decompress(const std::string& gz) {
+    if (gz.size() < 18) return "";
+    const uint8_t* p = reinterpret_cast<const uint8_t*>(gz.data());
+    if (p[0] != 0x1F || p[1] != 0x8B || p[2] != 0x08) return "";
+    uint8_t flg = p[3];
+    size_t pos = 10;
+    if (flg & 0x04) {
+        if (pos + 2 > gz.size()) return "";
+        uint16_t xlen = static_cast<uint16_t>(p[pos] | (p[pos + 1] << 8));
+        pos += 2 + xlen;
+    }
+    if (flg & 0x08) { while (pos < gz.size() && p[pos] != 0) pos++; pos++; }
+    if (flg & 0x10) { while (pos < gz.size() && p[pos] != 0) pos++; pos++; }
+    if (flg & 0x02) pos += 2;
+    if (pos + 8 > gz.size()) return "";
+
+    size_t data_end = gz.size() - 8;
+    uint32_t bitbuf = 0;
+    int bitcnt = 0;
+    auto need_bits = [&](int n) -> bool {
+        while (bitcnt < n) {
+            if (pos >= data_end) return false;
+            bitbuf |= static_cast<uint32_t>(p[pos++]) << bitcnt;
+            bitcnt += 8;
+        }
+        return true;
+    };
+    auto get_bits = [&](int n) -> uint32_t {
+        if (n == 0) return 0;
+        if (!need_bits(n)) return 0;
+        uint32_t v = bitbuf & ((1U << n) - 1U);
+        bitbuf >>= n;
+        bitcnt -= n;
+        return v;
+    };
+
+    struct HuffTree {
+        std::array<int, 16> count{};
+        std::vector<int> symbol;
+        void build(const std::vector<int>& lengths) {
+            count.fill(0);
+            for (int l : lengths) if (l > 0 && l < 16) count[l]++;
+            std::array<int, 16> offs{};
+            for (int i = 1; i < 15; ++i) offs[i + 1] = offs[i] + count[i];
+            symbol.assign(lengths.size(), 0);
+            for (size_t s = 0; s < lengths.size(); ++s) {
+                int l = lengths[s];
+                if (l > 0 && l < 16) symbol[offs[l]++] = static_cast<int>(s);
+            }
+        }
+    };
+    auto decode_sym = [&](const HuffTree& t) -> int {
+        int code = 0, first = 0, index = 0;
+        for (int len = 1; len <= 15; ++len) {
+            code |= static_cast<int>(get_bits(1));
+            int c = t.count[len];
+            if (code - c < first) return t.symbol[static_cast<size_t>(index + (code - first))];
+            index += c;
+            first = (first + c) << 1;
+            code <<= 1;
+        }
+        return -1;
+    };
+
+    static constexpr uint16_t LEN_BASE[29] = {
+        3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258
+    };
+    static constexpr uint8_t LEN_EXTRA[29] = {
+        0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0
+    };
+    static constexpr uint16_t DIST_BASE[30] = {
+        1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,
+        1025,1537,2049,3073,4097,6145,8193,12289,16385,24577
+    };
+    static constexpr uint8_t DIST_EXTRA[30] = {
+        0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13
+    };
+
+    std::string out;
+    bool bfinal = false;
+    while (!bfinal) {
+        if (!need_bits(3)) return "";
+        bfinal = get_bits(1) != 0;
+        uint32_t btype = get_bits(2);
+        if (btype == 0) {
+            bitbuf = 0; bitcnt = 0;
+            if (pos + 4 > data_end) return "";
+            uint16_t len = static_cast<uint16_t>(p[pos] | (p[pos + 1] << 8));
+            pos += 4;
+            if (pos + len > data_end) return "";
+            out.append(reinterpret_cast<const char*>(p + pos), len);
+            pos += len;
+        } else if (btype == 1 || btype == 2) {
+            HuffTree lit_tree, dist_tree;
+            if (btype == 1) {
+                std::vector<int> ll(288);
+                for (int i = 0; i <= 143; ++i) ll[i] = 8;
+                for (int i = 144; i <= 255; ++i) ll[i] = 9;
+                for (int i = 256; i <= 279; ++i) ll[i] = 7;
+                for (int i = 280; i <= 287; ++i) ll[i] = 8;
+                lit_tree.build(ll);
+                dist_tree.build(std::vector<int>(30, 5));
+            } else {
+                int hlit = static_cast<int>(get_bits(5)) + 257;
+                int hdist = static_cast<int>(get_bits(5)) + 1;
+                int hclen = static_cast<int>(get_bits(4)) + 4;
+                static constexpr int ORDER[19] = {16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15};
+                std::vector<int> clens(19, 0);
+                for (int i = 0; i < hclen; ++i) clens[ORDER[i]] = static_cast<int>(get_bits(3));
+                HuffTree cl_tree;
+                cl_tree.build(clens);
+                std::vector<int> all_lens;
+                all_lens.reserve(static_cast<size_t>(hlit + hdist));
+                while (static_cast<int>(all_lens.size()) < hlit + hdist) {
+                    int sym = decode_sym(cl_tree);
+                    if (sym < 0) return "";
+                    if (sym < 16) all_lens.push_back(sym);
+                    else if (sym == 16) {
+                        int rep = static_cast<int>(get_bits(2)) + 3;
+                        int prev = all_lens.empty() ? 0 : all_lens.back();
+                        for (int r = 0; r < rep; ++r) all_lens.push_back(prev);
+                    } else if (sym == 17) {
+                        int rep = static_cast<int>(get_bits(3)) + 3;
+                        for (int r = 0; r < rep; ++r) all_lens.push_back(0);
+                    } else {
+                        int rep = static_cast<int>(get_bits(7)) + 11;
+                        for (int r = 0; r < rep; ++r) all_lens.push_back(0);
+                    }
+                }
+                lit_tree.build(std::vector<int>(all_lens.begin(), all_lens.begin() + hlit));
+                dist_tree.build(std::vector<int>(all_lens.begin() + hlit, all_lens.end()));
+            }
+            while (true) {
+                int sym = decode_sym(lit_tree);
+                if (sym < 0) return "";
+                if (sym < 256) {
+                    out.push_back(static_cast<char>(sym));
+                } else if (sym == 256) {
+                    break;
+                } else {
+                    int lc = sym - 257;
+                    if (lc < 0 || lc >= 29) return "";
+                    size_t length = LEN_BASE[lc] + get_bits(LEN_EXTRA[lc]);
+                    int dc = decode_sym(dist_tree);
+                    if (dc < 0 || dc >= 30) return "";
+                    size_t dist = DIST_BASE[dc] + get_bits(DIST_EXTRA[dc]);
+                    if (dist == 0 || dist > out.size()) return "";
+                    for (size_t k = 0; k < length; ++k) out.push_back(out[out.size() - dist]);
+                }
+            }
+        } else {
+            return "";
+        }
+    }
+
+    uint32_t expected_crc = static_cast<uint32_t>(p[data_end]) |
+                            (static_cast<uint32_t>(p[data_end + 1]) << 8) |
+                            (static_cast<uint32_t>(p[data_end + 2]) << 16) |
+                            (static_cast<uint32_t>(p[data_end + 3]) << 24);
+    uint32_t actual_crc = crc32_bytes(reinterpret_cast<const uint8_t*>(out.data()), out.size());
+    if (actual_crc != expected_crc) return "";
+    return out;
+}
+
+// ---- VPHP v1.5.0: Prometheus Metrics Registry (Counters, Gauges, Latency Summaries) ----
+inline int64_t core_steady_ms() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()
+    ).count();
+}
+
+struct MetricsRegistry {
+    std::mutex mu;
+    int64_t start_ms = core_steady_ms();
+    std::atomic<int64_t> http_requests{0};
+    std::atomic<int64_t> http_errors{0};
+    std::atomic<int64_t> http_active{0};
+    std::atomic<int64_t> http_duration_ms_sum{0};
+    std::atomic<int64_t> http_gzip_saved_bytes{0};
+    std::unordered_map<std::string, int64_t> counters;
+    std::unordered_map<std::string, double> gauges;
+    std::unordered_map<std::string, std::pair<double, int64_t>> summaries;
+};
+
+inline MetricsRegistry& metrics_registry() {
+    static MetricsRegistry reg;
+    return reg;
+}
+
+inline std::string metrics_clean_name(const std::string& name) {
+    std::string out;
+    out.reserve(name.size());
+    for (char c : name) {
+        if (std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == ':') out.push_back(c);
+        else out.push_back('_');
+    }
+    return out.empty() ? "vphp_custom" : out;
+}
+
+inline void metrics_inc(const std::string& name, int64_t delta = 1) {
+    auto& r = metrics_registry();
+    std::lock_guard<std::mutex> lk(r.mu);
+    r.counters[metrics_clean_name(name)] += delta;
+}
+
+inline void metrics_gauge(const std::string& name, double val) {
+    auto& r = metrics_registry();
+    std::lock_guard<std::mutex> lk(r.mu);
+    r.gauges[metrics_clean_name(name)] = val;
+}
+
+inline void metrics_observe_ms(const std::string& name, double ms) {
+    auto& r = metrics_registry();
+    std::lock_guard<std::mutex> lk(r.mu);
+    auto& p = r.summaries[metrics_clean_name(name)];
+    p.first += ms;
+    p.second += 1;
+}
+
+inline std::string metrics_export_prometheus() {
+    auto& r = metrics_registry();
+    std::ostringstream ss;
+    int64_t uptime_sec = std::max<int64_t>(0, (core_steady_ms() - r.start_ms) / 1000);
+    ss << "# HELP vphp_uptime_seconds Process uptime in seconds\n"
+       << "# TYPE vphp_uptime_seconds gauge\n"
+       << "vphp_uptime_seconds " << uptime_sec << "\n"
+       << "# HELP vphp_http_requests_total Total HTTP requests handled\n"
+       << "# TYPE vphp_http_requests_total counter\n"
+       << "vphp_http_requests_total " << r.http_requests.load() << "\n"
+       << "# HELP vphp_http_errors_total Total HTTP 5xx errors\n"
+       << "# TYPE vphp_http_errors_total counter\n"
+       << "vphp_http_errors_total " << r.http_errors.load() << "\n"
+       << "# HELP vphp_http_active_connections Current active HTTP connections\n"
+       << "# TYPE vphp_http_active_connections gauge\n"
+       << "vphp_http_active_connections " << r.http_active.load() << "\n"
+       << "# HELP vphp_http_request_duration_ms_sum Sum of HTTP request durations in ms\n"
+       << "# TYPE vphp_http_request_duration_ms_sum counter\n"
+       << "vphp_http_request_duration_ms_sum " << r.http_duration_ms_sum.load() << "\n"
+       << "# HELP vphp_http_gzip_saved_bytes_total Total response bytes saved by Gzip compression\n"
+       << "# TYPE vphp_http_gzip_saved_bytes_total counter\n"
+       << "vphp_http_gzip_saved_bytes_total " << r.http_gzip_saved_bytes.load() << "\n";
+
+    std::lock_guard<std::mutex> lk(r.mu);
+    for (const auto& [k, v] : r.counters) {
+        ss << "# TYPE " << k << " counter\n" << k << " " << v << "\n";
+    }
+    for (const auto& [k, v] : r.gauges) {
+        ss << "# TYPE " << k << " gauge\n" << k << " " << v << "\n";
+    }
+    for (const auto& [k, p] : r.summaries) {
+        ss << "# TYPE " << k << " summary\n"
+           << k << "_sum " << p.first << "\n"
+           << k << "_count " << p.second << "\n";
+    }
+    return ss.str();
+}
+
+// ---- VPHP v1.5.0: SSE, Streaming & Custom HTTP Response Builders ----
+inline std::string sse_event(const std::string& event, const std::string& data, const std::string& id = "") {
+    std::string out;
+    if (!id.empty()) out += "id: " + id + "\n";
+    if (!event.empty()) out += "event: " + event + "\n";
+    size_t pos = 0;
+    while (pos <= data.size()) {
+        auto nl = data.find('\n', pos);
+        if (nl == std::string::npos) {
+            out += "data: " + data.substr(pos) + "\n";
+            break;
+        }
+        out += "data: " + data.substr(pos, nl - pos) + "\n";
+        pos = nl + 1;
+    }
+    out += "\n";
+    return out;
+}
+
+inline std::string sse_response(const std::string& events_payload) {
+    return std::string("\x01VPHP_SSE\x01") + events_payload;
+}
+
+inline std::string stream_response(const Array& chunks, const std::string& content_type = "text/plain; charset=utf-8") {
+    std::string out = std::string("\x01VPHP_STREAM\x01") + content_type + "\x01";
+    for (const auto& [_, c] : chunks.entries) {
+        out += std::to_string(c.size()) + "\x02" + c;
+    }
+    return out;
+}
+
+inline std::string http_response(int64_t status_code, const std::string& content_type, const std::string& body) {
+    return std::string("\x01VPHP_RESP\x01") + std::to_string(status_code) + "\x01" + content_type + "\x01" + body;
+}
+
+// ---- Standard PHP Scalar Cast & Math Helpers ----
+template <typename T>
+inline std::string strval(const T& v) { return to_string(v); }
+template <typename T>
+inline int64_t intval(const T& v) { return to_int(v); }
+template <typename T>
+inline double floatval(const T& v) { return std::stod(to_string(v)); }
+template <typename T>
+inline bool boolval(const T& v) { return !is_empty(v); }
+inline int64_t intdiv(int64_t a, int64_t b) { return b == 0 ? 0 : (a / b); }
+
 inline void install_runtime_guards() {
     std::signal(SIGINT, handle_graceful_signal);
     std::signal(SIGTERM, handle_graceful_signal);

@@ -263,6 +263,8 @@ pub fn analyze_features(program: &Program) -> RuntimeFeatures {
         let n = name.as_str();
         if n == "vphp_http_serve"
             || n == "http_serve"
+            || n == "http_set_gzip"
+            || n == "http_enable_metrics"
             || n.starts_with("site_gate_")
             || n == "rate_limit_allow"
         {
