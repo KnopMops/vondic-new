@@ -6,7 +6,7 @@ mod parser;
 mod runtime_gen;
 mod typecheck;
 
-const VPHP_VERSION: &str = "1.6.0";
+const VPHP_VERSION: &str = "1.6.1";
 const VPHP_IDE_STUBS: &str = include_str!("rt/vphp_stubs.php");
 
 fn ensure_ide_stubs(target_dir: &Path) {
@@ -354,6 +354,39 @@ fn build_binary(
     }
 
     let compiled_count = dirty_jobs.len();
+
+    // Build Precompiled Header (vphp_common.hpp.gch) once so g++ does not re-parse 4500+ lines per module!
+    if dirty_jobs.len() >= 2 {
+        let pch_path = cache_dir.join("vphp_common.hpp.gch");
+        let pch_hash_path = cache_dir.join("vphp_common.gch.hash");
+        let pch_hash = fnv1a_hex(&format!("{}|{}|{}|{}", common_hash, eff_opt, prod_mode, cxx));
+        let pch_ok = !no_cache
+            && common_unchanged
+            && pch_path.exists()
+            && fs::read_to_string(&pch_hash_path).ok().as_deref() == Some(pch_hash.as_str());
+        if !pch_ok {
+            let _ = fs::remove_file(&pch_path);
+            let mut pch_cmd = Command::new(&cxx);
+            pch_cmd
+                .arg(eff_opt)
+                .arg("-std=c++20")
+                .arg("-x")
+                .arg("c++-header")
+                .arg(&common_path)
+                .arg("-o")
+                .arg(&pch_path);
+            if prod_mode {
+                pch_cmd.arg("-DNDEBUG");
+            }
+            if let Ok(out) = pch_cmd.output() {
+                if out.status.success() {
+                    let _ = fs::write(&pch_hash_path, &pch_hash);
+                } else {
+                    let _ = fs::remove_file(&pch_path);
+                }
+            }
+        }
+    }
 
     // Compile dirty translation units IN PARALLEL across CPU cores!
     if !dirty_jobs.is_empty() {
