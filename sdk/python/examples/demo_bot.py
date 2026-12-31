@@ -26,7 +26,7 @@ from vondic_bot import (
     StatesGroup,
 )
 
-BOT_TOKEN = os.environ.get("VONDIC_BOT_TOKEN", "PASTE_YOUR_VBOT_TOKEN_HERE")
+BOT_TOKEN = os.environ.get("VONDIC_BOT_TOKEN", "...")
 dp = Dispatcher()
 
 
@@ -151,7 +151,7 @@ async def on_feedback_submitted(sub: ModalSubmission):
 
 
 async def main():
-    bot = Bot(token=BOT_TOKEN, api_url="http://127.0.0.1:8080")
+    bot = Bot(token=BOT_TOKEN, api_url="https://vondic.ru")
     await dp.start_polling(bot)
 
 
