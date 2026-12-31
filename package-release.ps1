@@ -1,13 +1,15 @@
-# Builds VPHP v1.6.0 Release archives for GitHub Releases (Windows x64 + VS Code extension)
+# Builds VPHP v1.6.1 + VPHP Framework v2.0.0 Release archives for GitHub Releases
 $ErrorActionPreference = "Stop"
 
-$Ver = "1.6.0"
+$Ver = "1.6.1"
+$FwVer = "2.0.0"
 $DistDir = Join-Path $PSScriptRoot "dist"
 $Stage = Join-Path $DistDir "vphp-v$Ver-windows-x64"
 $ZipPath = Join-Path $DistDir "vphp-v$Ver-windows-x64.zip"
 $CompatZipPath = Join-Path $DistDir "vphp-windows-x64.zip"
 $StandaloneExe = Join-Path $DistDir "vphpc-v$Ver-windows-x64.exe"
 $VsCodeZip = Join-Path $DistDir "vscode-vphp-v$Ver.zip"
+$FrameworkZip = Join-Path $DistDir "vphp-framework-v$FwVer.zip"
 
 Write-Host "[1/4] Compiling vphpc.exe v$Ver (release, LTO, zero external Rust deps)..."
 Push-Location $PSScriptRoot
@@ -91,15 +93,17 @@ Write-Host "[4/4] Creating GitHub Release archives..."
 if (Test-Path $ZipPath) { Remove-Item -Force $ZipPath }
 if (Test-Path $CompatZipPath) { Remove-Item -Force $CompatZipPath }
 if (Test-Path $VsCodeZip) { Remove-Item -Force $VsCodeZip }
+if (Test-Path $FrameworkZip) { Remove-Item -Force $FrameworkZip }
 
 Compress-Archive -Path "$Stage\*" -DestinationPath $ZipPath
 Copy-Item -Force $ZipPath $CompatZipPath
 Compress-Archive -Path (Join-Path $PSScriptRoot "editors\vscode-vphp\*") -DestinationPath $VsCodeZip
+Compress-Archive -Path (Join-Path $PSScriptRoot "framework\*") -DestinationPath $FrameworkZip
 
 Write-Host ""
-Write-Host "Release v$Ver ready for GitHub Releases:"
-Write-Host "  1. Starter ZIP:  $ZipPath"
-Write-Host "  2. Compat ZIP:   $CompatZipPath"
-Write-Host "  3. Standalone:   $StandaloneExe"
-Write-Host "  4. VS Code Ext:  $VsCodeZip"
+Write-Host "Release v$Ver + Framework v$FwVer ready for GitHub Releases:"
+Write-Host "  1. VPHP v$Ver ZIP:      $ZipPath"
+Write-Host "  2. Framework v${FwVer}:   $FrameworkZip"
+Write-Host "  3. Standalone EXE:      $StandaloneExe"
+Write-Host "  4. VS Code Ext ZIP:     $VsCodeZip"
 Write-Host "Upload to https://github.com/KnopMops/vondic-new/releases/tag/vphpc"

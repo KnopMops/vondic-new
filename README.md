@@ -9,7 +9,8 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/release-v1.6.0-6366f1?style=for-the-badge" alt="Release v1.6.0" />
+  <img src="https://img.shields.io/badge/release-v1.6.1-6366f1?style=for-the-badge" alt="Release v1.6.1" />
+  <img src="https://img.shields.io/badge/framework-v2.0%20(Laravel--style)-ec4899?style=for-the-badge" alt="VPHP Framework v2.0" />
   <img src="https://img.shields.io/badge/PHP-8.1--8.4-8b5cf6?style=for-the-badge" alt="PHP 8.x" />
   <img src="https://img.shields.io/badge/backend-C%2B%2B20%20AOT-22d3ee?style=for-the-badge" alt="C++20 AOT" />
   <img src="https://img.shields.io/badge/IDE-Native%20LSP%20%2B%20VS%20Code-a855f7?style=for-the-badge" alt="LSP + VS Code" />
@@ -62,7 +63,7 @@
 
 ## Сравнение с аналогами
 
-| Критерий | VPHP `v1.6.0` | PHP-FPM 8.x | FrankenPHP | KPHP (VK) | Go |
+| Критерий | VPHP `v1.6.1` | PHP-FPM 8.x | FrankenPHP | KPHP (VK) | Go |
 |---|:---:|:---:|:---:|:---:|:---:|
 | Нативная компиляция в машинный код (AOT) | ✅ C++20 | ❌ Интерпретатор | ❌ Zend VM | ✅ C++ | ✅ |
 | Одиночный бинарник с 0 внешними библиотеками | ✅ | ❌ | ⚠️ (встроенный PHP) | ❌ | ✅ |
@@ -218,13 +219,23 @@ cargo build --release
 Готовый компилятор: `target/release/vphpc` (`target\release\vphpc.exe` на Windows).
 
 ### Сборка релизных архивов для GitHub Releases
-- **Windows x64:** `./package-release.ps1` → создаёт `dist/vphp-v1.6.0-windows-x64.zip`, `dist/vphpc-v1.6.0-windows-x64.exe`, `dist/vscode-vphp-v1.6.0.zip`
-- **Linux x64:** `./package-release.sh` → создаёт `dist/vphp-v1.6.0-linux-x64.tar.gz`, `dist/vphpc-v1.6.0-linux-x64`, `dist/vscode-vphp-v1.6.0.zip`
+- **Windows x64:** `./package-release.ps1` → создаёт `dist/vphp-v1.6.1-windows-x64.zip`, `dist/vphp-framework-v2.0.0.zip`, `dist/vphpc-v1.6.1-windows-x64.exe`, `dist/vscode-vphp-v1.6.1.zip`
+- **Linux x64:** `./package-release.sh` → создаёт `dist/vphp-v1.6.1-linux-x64.tar.gz`, `dist/vphpc-v1.6.1-linux-x64`
+
+---
+
+## VPHP Framework v2.0 (Laravel / Symfony Style)
+
+Вместе с компилятором поставляется [VPHP Framework v2.0](./framework/README.md) (отдельный архив `vphp-framework-v2.0.0.zip`):
+- **Параметризованный роутер:** `route_get($req, "/api/users/{id}")`, `route_post/put/patch/delete`, `route_param()`.
+- **Fluent-валидатор:** `validator_make($req->json())` (`required`, `email`, `url`, `minLen`, `maxLen`, `intRange`, `inList`, `regex`, `errorResponse()` → HTTP 422).
+- **Пагинация, Middleware, DI и Event Bus:** `paginate_from_request()`, `mw_rate_limit_response()`, `container_set/get()`, `event_emit/last()`, `res_ok/created/not_found/unprocessable/sse/stream()`.
 
 ---
 
 ## История версий
 
+- **`v1.6.1`** — Precompiled Header (`vphp_common.hpp.gch`) для ускорения холодных Multi-TU сборок (−25%) + **VPHP Framework v2.0** (Laravel/Symfony-стиль).
 - **`v1.6.0`** — Нативный LSP-сервер (`vphpc lsp`), готовое расширение VS Code / Antigravity (`editors/vscode-vphp`), подсветка `vphp.cfg`.
 - **`v1.5.0`** — Нативное zero-dep HTTP Gzip-сжатие, SSE и Chunked-стриминг, Prometheus `/metrics`, `http_response()`, шаблоны `vphpc init --template`, бенчмарки и логотип.
 - **`v1.4.0`** — Zero-dep Redis RESP2/RESP3 клиент, встроенный локальный SQL-движок + единый PDO API (`sqlite:` / `pgsql:`), универсальный `http_request()`/`http_request_async()`, стандартный файловый I/O.
