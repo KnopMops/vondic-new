@@ -19,11 +19,27 @@ impl fmt::Display for ParseError {
 pub struct Parser {
     tokens: Vec<Token>,
     pos: usize,
+    line_modules: Vec<String>,
 }
 
 impl Parser {
     pub fn new(tokens: Vec<Token>) -> Self {
-        Self { tokens, pos: 0 }
+        Self { tokens, pos: 0, line_modules: Vec::new() }
+    }
+
+    pub fn with_line_modules(tokens: Vec<Token>, line_modules: Vec<String>) -> Self {
+        Self { tokens, pos: 0, line_modules }
+    }
+
+    fn current_module(&self, line: usize) -> String {
+        if line >= 2 {
+            if let Some(m) = self.line_modules.get(line - 2) {
+                if !m.is_empty() {
+                    return m.clone();
+                }
+            }
+        }
+        "main".into()
     }
 
     fn peek(&self) -> &Token {
@@ -79,6 +95,7 @@ impl Parser {
                 | TokenKind::TypeBool
                 | TokenKind::TypeVoid
                 | TokenKind::TypeArray
+                | TokenKind::TypeMixed
                 | TokenKind::Ident(_)
         )
     }
@@ -92,6 +109,7 @@ impl Parser {
             TokenKind::TypeBool => Ok("bool".into()),
             TokenKind::TypeVoid => Ok("void".into()),
             TokenKind::TypeArray => Ok("array".into()),
+            TokenKind::TypeMixed => Ok("mixed".into()),
             TokenKind::Ident(name) => Ok(name),
             other => Err(ParseError {
                 message: format!("Expected type name, got {:?}", other),
@@ -165,7 +183,7 @@ impl Parser {
                 "void".into()
             };
             self.expect(&TokenKind::Semi)?;
-            methods.push(FuncDecl { name: mname, is_static: false, params, return_type, body: Vec::new() });
+            methods.push(FuncDecl { name: mname, module: "iface".into(), is_static: false, params, return_type, body: Vec::new() });
         }
         self.expect(&TokenKind::RBrace)?;
         Ok(InterfaceDecl { name, methods })
@@ -239,7 +257,8 @@ impl Parser {
     }
 
     fn parse_class(&mut self) -> Result<ClassDecl, ParseError> {
-        self.expect(&TokenKind::Class)?;
+        let start_tok = self.expect(&TokenKind::Class)?;
+        let module = self.current_module(start_tok.line);
         let name = self.expect_ident()?;
         let parent = if self.match_kind(&TokenKind::Extends) {
             Some(self.expect_ident()?)
@@ -322,11 +341,12 @@ impl Parser {
         }
 
         self.expect(&TokenKind::RBrace)?;
-        Ok(ClassDecl { name, parent, implements, traits, consts, properties, methods })
+        Ok(ClassDecl { name, module, parent, implements, traits, consts, properties, methods })
     }
 
     fn parse_function(&mut self) -> Result<FuncDecl, ParseError> {
-        self.expect(&TokenKind::Function)?;
+        let start_tok = self.expect(&TokenKind::Function)?;
+        let module = self.current_module(start_tok.line);
         let name = self.expect_ident()?;
         self.expect(&TokenKind::LParen)?;
 
@@ -361,7 +381,7 @@ impl Parser {
         };
 
         let body = self.parse_block()?;
-        Ok(FuncDecl { name, is_static: false, params, return_type, body })
+        Ok(FuncDecl { name, module, is_static: false, params, return_type, body })
     }
 
     fn parse_block(&mut self) -> Result<Vec<Stmt>, ParseError> {
@@ -403,6 +423,24 @@ impl Parser {
         }
     }
 
+    fn is_assign_op(kind: &TokenKind) -> bool {
+        matches!(
+            kind,
+            TokenKind::Assign
+                | TokenKind::PlusAssign
+                | TokenKind::MinusAssign
+                | TokenKind::StarAssign
+                | TokenKind::SlashAssign
+                | TokenKind::PercentAssign
+                | TokenKind::BitAndAssign
+                | TokenKind::BitOrAssign
+                | TokenKind::BitXorAssign
+                | TokenKind::ShlAssign
+                | TokenKind::ShrAssign
+                | TokenKind::DotAssign
+        )
+    }
+
     fn parse_simple_stmt(&mut self) -> Result<Stmt, ParseError> {
         // Check for $var++ / $var--
         if let TokenKind::Var(name) = self.peek().kind.clone() {
@@ -431,10 +469,7 @@ impl Parser {
 
         // Parse LHS expression (handles $x, $this->prop, $arr[$i], $arr[])
         if let TokenKind::Var(name) = self.peek().kind.clone() {
-            if matches!(
-                self.peek_at(1).kind,
-                TokenKind::Assign | TokenKind::PlusAssign | TokenKind::MinusAssign | TokenKind::DotAssign
-            ) {
+            if Self::is_assign_op(&self.peek_at(1).kind) {
                 self.advance();
                 let op = self.parse_assign_op()?;
                 let value = self.parse_expr()?;
@@ -471,10 +506,7 @@ impl Parser {
         }
 
         // Assignment to property or index: $this->x = $v, $arr[$k] = $v
-        if matches!(
-            self.peek().kind,
-            TokenKind::Assign | TokenKind::PlusAssign | TokenKind::MinusAssign | TokenKind::DotAssign
-        ) {
+        if Self::is_assign_op(&self.peek().kind) {
             let op = self.parse_assign_op()?;
             let value = self.parse_expr()?;
             match expr {
@@ -506,6 +538,14 @@ impl Parser {
             TokenKind::Assign => Ok("=".into()),
             TokenKind::PlusAssign => Ok("+=".into()),
             TokenKind::MinusAssign => Ok("-=".into()),
+            TokenKind::StarAssign => Ok("*=".into()),
+            TokenKind::SlashAssign => Ok("/=".into()),
+            TokenKind::PercentAssign => Ok("%=".into()),
+            TokenKind::BitAndAssign => Ok("&=".into()),
+            TokenKind::BitOrAssign => Ok("|=".into()),
+            TokenKind::BitXorAssign => Ok("^=".into()),
+            TokenKind::ShlAssign => Ok("<<=".into()),
+            TokenKind::ShrAssign => Ok(">>=".into()),
             TokenKind::DotAssign => Ok(".=".into()),
             other => Err(ParseError {
                 message: format!("Expected assignment operator, got {:?}", other),
@@ -706,10 +746,37 @@ impl Parser {
     }
 
     fn parse_and(&mut self) -> Result<Expr, ParseError> {
-        let mut left = self.parse_equality()?;
+        let mut left = self.parse_bit_or()?;
         while self.match_kind(&TokenKind::And) {
-            let right = self.parse_equality()?;
+            let right = self.parse_bit_or()?;
             left = Expr::Binary { op: "&&".into(), left: Box::new(left), right: Box::new(right) };
+        }
+        Ok(left)
+    }
+
+    fn parse_bit_or(&mut self) -> Result<Expr, ParseError> {
+        let mut left = self.parse_bit_xor()?;
+        while self.match_kind(&TokenKind::BitOr) {
+            let right = self.parse_bit_xor()?;
+            left = Expr::Binary { op: "|".into(), left: Box::new(left), right: Box::new(right) };
+        }
+        Ok(left)
+    }
+
+    fn parse_bit_xor(&mut self) -> Result<Expr, ParseError> {
+        let mut left = self.parse_bit_and()?;
+        while self.match_kind(&TokenKind::BitXor) {
+            let right = self.parse_bit_and()?;
+            left = Expr::Binary { op: "^".into(), left: Box::new(left), right: Box::new(right) };
+        }
+        Ok(left)
+    }
+
+    fn parse_bit_and(&mut self) -> Result<Expr, ParseError> {
+        let mut left = self.parse_equality()?;
+        while self.match_kind(&TokenKind::BitAnd) {
+            let right = self.parse_equality()?;
+            left = Expr::Binary { op: "&".into(), left: Box::new(left), right: Box::new(right) };
         }
         Ok(left)
     }
@@ -732,13 +799,28 @@ impl Parser {
     }
 
     fn parse_comparison(&mut self) -> Result<Expr, ParseError> {
-        let mut left = self.parse_additive()?;
+        let mut left = self.parse_shift()?;
         loop {
             let op = match self.peek().kind {
                 TokenKind::Lt => "<",
                 TokenKind::Le => "<=",
                 TokenKind::Gt => ">",
                 TokenKind::Ge => ">=",
+                _ => break,
+            };
+            self.advance();
+            let right = self.parse_shift()?;
+            left = Expr::Binary { op: op.into(), left: Box::new(left), right: Box::new(right) };
+        }
+        Ok(left)
+    }
+
+    fn parse_shift(&mut self) -> Result<Expr, ParseError> {
+        let mut left = self.parse_additive()?;
+        loop {
+            let op = match self.peek().kind {
+                TokenKind::Shl => "<<",
+                TokenKind::Shr => ">>",
                 _ => break,
             };
             self.advance();
@@ -789,6 +871,10 @@ impl Parser {
             TokenKind::Bang => {
                 self.advance();
                 Ok(Expr::Unary { op: "!".into(), operand: Box::new(self.parse_unary()?) })
+            }
+            TokenKind::BitNot => {
+                self.advance();
+                Ok(Expr::Unary { op: "~".into(), operand: Box::new(self.parse_unary()?) })
             }
             _ => self.parse_postfix(),
         }

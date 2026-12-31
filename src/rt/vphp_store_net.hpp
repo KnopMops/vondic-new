@@ -788,6 +788,15 @@ inline std::string http_post_json(const std::string& url, const std::string& jso
     return res;
 }
 
+// Non-blocking async HTTP calls (returns Future ID; await via wait($id) or fire-and-forget!)
+inline int64_t http_get_async(const std::string& url) {
+    return fork_task([url]() { return http_get(url); });
+}
+
+inline int64_t http_post_json_async(const std::string& url, const std::string& json_body) {
+    return fork_task([url, json_body]() { return http_post_json(url, json_body); });
+}
+
 inline std::string extract_html_meta(const std::string& html, const std::string& key) {
     std::string low = strtolower(html);
     std::string klow = strtolower(key);

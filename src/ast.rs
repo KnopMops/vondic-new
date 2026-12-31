@@ -23,6 +23,7 @@ pub struct TraitDecl {
 #[derive(Debug, Clone)]
 pub struct ClassDecl {
     pub name: String,
+    pub module: String,
     pub parent: Option<String>,
     pub implements: Vec<String>,
     pub traits: Vec<String>,
@@ -49,6 +50,7 @@ pub struct Param {
 #[derive(Debug, Clone)]
 pub struct FuncDecl {
     pub name: String,
+    pub module: String,
     pub is_static: bool,
     pub params: Vec<Param>,
     pub return_type: String,

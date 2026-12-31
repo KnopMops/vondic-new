@@ -93,4 +93,30 @@ if (false) {
     function kv_search(string $prefix, string $query): array { return []; }
     function kv_save(string $filepath): bool { return true; }
     function kv_load(string $filepath): bool { return true; }
+
+    // --- VPHP v1.2.0 KPHP-Grade Core, Async Futures, Request Arena & Binary Crypto ---
+    function ord(string $char): int { return 0; }
+    function chr(int $code): string { return ""; }
+    function bin2hex(string $bin): string { return ""; }
+    function hex2bin(string $hex): string { return ""; }
+    function base64_encode(string $data): string { return ""; }
+    function base64_decode(string $data): string { return ""; }
+    function sha1_hex(string $data): string { return ""; }
+    function hmac_sha1_hex(string $data, string $key): string { return ""; }
+    function json_parse(string $json): mixed { return null; }
+    function json_stringify(mixed $val): string { return ""; }
+    function val_get(mixed $val, string $key): mixed { return null; }
+    function val_str(mixed $val): string { return ""; }
+    function val_int(mixed $val): int { return 0; }
+    function fork(callable $fn): int { return 0; }
+    function wait(int $futureId): string { return ""; }
+    function wait_all(array $futureIds): array { return []; }
+    function http_get_async(string $url): int { return 0; }
+    function http_post_json_async(string $url, string $jsonBody): int { return 0; }
+    function arena_reset(): void {}
+    function arena_used_bytes(): int { return 0; }
+    function arena_peak_bytes(): int { return 0; }
+    function arena_alloc_str(string $s): string { return ""; }
+    function php_backtrace(): string { return ""; }
+    function shutdown_requested(): bool { return false; }
 }

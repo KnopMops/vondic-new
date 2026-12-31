@@ -1,16 +1,19 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <condition_variable>
 #include <csignal>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <iomanip>
 #include <iostream>
 #include <memory>
@@ -21,6 +24,7 @@
 #include <thread>
 #include <unordered_map>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #ifdef _WIN32
@@ -49,6 +53,7 @@ inline Utf8ConsoleInit _vphp_utf8_console_init;
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <netinet/in.h>
+#include <sys/select.h>
 #include <sys/socket.h>
 #include <unistd.h>
 namespace vphp {
@@ -560,6 +565,570 @@ inline std::string safe_url(const std::string& raw) {
         return u;
     }
     return "";
+}
+
+// =============================================================================
+// VPHP v1.2.0 KPHP-Grade Core Extensions:
+// 1. Nested Array to_string & Recursive Value (`mixed`) + JSON parser/serializer
+// 2. Binary & Byte Helpers (ord, chr, bin2hex, hex2bin, base64, SHA-1, HMAC-SHA1/256)
+// 3. Thread-Local Request Memory Arena (O(1) reset per HTTP request)
+// 4. Async Coroutine Futures (fork / wait / wait_all)
+// 5. PHP Call Stack Traces, Crash Handler & Graceful Shutdown
+// =============================================================================
+
+inline std::string to_string(const Array& a) {
+    return json_encode(a);
+}
+
+// Recursive dynamic Value (maps to PHP `mixed`)
+struct Value {
+    using Map = std::vector<std::pair<std::string, Value>>;
+    std::variant<std::monostate, bool, int64_t, double, std::string, Map> data;
+    bool is_list = false;
+
+    Value() : data(std::monostate{}) {}
+    Value(std::nullptr_t) : data(std::monostate{}) {}
+    Value(bool b) : data(b) {}
+    Value(int64_t v) : data(v) {}
+    Value(int v) : data(static_cast<int64_t>(v)) {}
+    Value(double d) : data(d) {}
+    Value(const std::string& s) : data(s) {}
+    Value(const char* s) : data(std::string(s)) {}
+    Value(const Array& a) : data(Map{}), is_list(a.is_list) {
+        auto& m = std::get<Map>(data);
+        m.reserve(a.entries.size());
+        for (const auto& [k, v] : a.entries) {
+            m.emplace_back(k, Value(v));
+        }
+    }
+
+    bool is_null() const { return std::holds_alternative<std::monostate>(data); }
+    bool is_array() const { return std::holds_alternative<Map>(data); }
+
+    std::string as_string() const {
+        if (std::holds_alternative<std::monostate>(data)) return "";
+        if (std::holds_alternative<bool>(data)) return std::get<bool>(data) ? "1" : "";
+        if (std::holds_alternative<int64_t>(data)) return std::to_string(std::get<int64_t>(data));
+        if (std::holds_alternative<double>(data)) return to_string(std::get<double>(data));
+        if (std::holds_alternative<std::string>(data)) return std::get<std::string>(data);
+        return to_json();
+    }
+
+    int64_t as_int() const {
+        if (std::holds_alternative<int64_t>(data)) return std::get<int64_t>(data);
+        if (std::holds_alternative<double>(data)) return static_cast<int64_t>(std::get<double>(data));
+        if (std::holds_alternative<bool>(data)) return std::get<bool>(data) ? 1 : 0;
+        if (std::holds_alternative<std::string>(data)) return to_int(std::get<std::string>(data));
+        return 0;
+    }
+
+    void set(const std::string& key, const Value& val) {
+        if (!std::holds_alternative<Map>(data)) {
+            data = Map{};
+            is_list = false;
+        }
+        auto& m = std::get<Map>(data);
+        is_list = false;
+        for (auto& [k, v] : m) {
+            if (k == key) { v = val; return; }
+        }
+        m.emplace_back(key, val);
+    }
+
+    void push(const Value& val) {
+        if (!std::holds_alternative<Map>(data)) {
+            data = Map{};
+            is_list = true;
+        }
+        auto& m = std::get<Map>(data);
+        m.emplace_back(std::to_string(m.size()), val);
+    }
+
+    Value get(const std::string& key) const {
+        if (!std::holds_alternative<Map>(data)) return Value();
+        const auto& m = std::get<Map>(data);
+        for (const auto& [k, v] : m) {
+            if (k == key) return v;
+        }
+        return Value();
+    }
+
+    int64_t count() const {
+        if (!std::holds_alternative<Map>(data)) return 0;
+        return static_cast<int64_t>(std::get<Map>(data).size());
+    }
+
+    std::string to_json() const {
+        if (std::holds_alternative<std::monostate>(data)) return "null";
+        if (std::holds_alternative<bool>(data)) return std::get<bool>(data) ? "true" : "false";
+        if (std::holds_alternative<int64_t>(data)) return std::to_string(std::get<int64_t>(data));
+        if (std::holds_alternative<double>(data)) return to_string(std::get<double>(data));
+        if (std::holds_alternative<std::string>(data)) return "\"" + json_escape(std::get<std::string>(data)) + "\"";
+        const auto& m = std::get<Map>(data);
+        if (is_list) {
+            std::string out = "[";
+            for (size_t i = 0; i < m.size(); ++i) {
+                if (i > 0) out += ",";
+                out += m[i].second.to_json();
+            }
+            out += "]";
+            return out;
+        }
+        std::string out = "{";
+        for (size_t i = 0; i < m.size(); ++i) {
+            if (i > 0) out += ",";
+            out += "\"" + json_escape(m[i].first) + "\":" + m[i].second.to_json();
+        }
+        out += "}";
+        return out;
+    }
+};
+
+inline std::string to_string(const Value& v) { return v.as_string(); }
+inline bool is_empty(const Value& v) { return v.is_null() || v.as_string().empty(); }
+inline std::string json_stringify(const Value& v) { return v.to_json(); }
+
+inline Value json_parse(const std::string& s) {
+    size_t i = 0, n = s.size();
+    auto skip_ws = [&]() { while (i < n && std::isspace(static_cast<unsigned char>(s[i]))) i++; };
+    auto read_str = [&]() -> std::string {
+        std::string out;
+        if (i < n && s[i] == '"') {
+            i++;
+            while (i < n && s[i] != '"') {
+                if (s[i] == '\\' && i + 1 < n) {
+                    i++;
+                    char esc = s[i++];
+                    if (esc == 'n') out.push_back('\n');
+                    else if (esc == 'r') out.push_back('\r');
+                    else if (esc == 't') out.push_back('\t');
+                    else out.push_back(esc);
+                } else {
+                    out.push_back(s[i++]);
+                }
+            }
+            if (i < n) i++;
+        }
+        return out;
+    };
+    std::function<Value()> parse_val = [&]() -> Value {
+        skip_ws();
+        if (i >= n) return Value();
+        char c = s[i];
+        if (c == '"') return Value(read_str());
+        if (c == '{') {
+            i++;
+            Value obj;
+            obj.data = Value::Map{};
+            obj.is_list = false;
+            skip_ws();
+            while (i < n && s[i] != '}') {
+                std::string k = read_str();
+                skip_ws();
+                if (i < n && s[i] == ':') i++;
+                obj.set(k, parse_val());
+                skip_ws();
+                if (i < n && s[i] == ',') { i++; skip_ws(); }
+            }
+            if (i < n && s[i] == '}') i++;
+            return obj;
+        }
+        if (c == '[') {
+            i++;
+            Value arr;
+            arr.data = Value::Map{};
+            arr.is_list = true;
+            skip_ws();
+            while (i < n && s[i] != ']') {
+                arr.push(parse_val());
+                skip_ws();
+                if (i < n && s[i] == ',') { i++; skip_ws(); }
+            }
+            if (i < n && s[i] == ']') i++;
+            return arr;
+        }
+        if (s.compare(i, 4, "true") == 0) { i += 4; return Value(true); }
+        if (s.compare(i, 5, "false") == 0) { i += 5; return Value(false); }
+        if (s.compare(i, 4, "null") == 0) { i += 4; return Value(); }
+        size_t start = i;
+        bool is_flt = false;
+        if (s[i] == '-') i++;
+        while (i < n && (std::isdigit(static_cast<unsigned char>(s[i])) || s[i] == '.')) {
+            if (s[i] == '.') is_flt = true;
+            i++;
+        }
+        std::string num = s.substr(start, i - start);
+        if (num.empty()) return Value();
+        try {
+            return is_flt ? Value(std::stod(num)) : Value(static_cast<int64_t>(std::stoll(num)));
+        } catch (...) {
+            return Value(num);
+        }
+    };
+    return parse_val();
+}
+
+inline Value val_get(const Value& v, const std::string& key) { return v.get(key); }
+inline std::string val_str(const Value& v) { return v.as_string(); }
+inline int64_t val_int(const Value& v) { return v.as_int(); }
+
+// ---- Byte & Binary Helpers (ord, chr, hex, base64, SHA-1, HMAC-SHA1/SHA256) ----
+inline int64_t ord(const std::string& s) {
+    return s.empty() ? 0 : static_cast<int64_t>(static_cast<unsigned char>(s[0]));
+}
+
+inline std::string chr(int64_t code) {
+    return std::string(1, static_cast<char>(code & 0xFF));
+}
+
+inline std::string bin2hex(const std::string& bin) {
+    static const char hex[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(bin.size() * 2);
+    for (unsigned char c : bin) {
+        out.push_back(hex[(c >> 4) & 0xF]);
+        out.push_back(hex[c & 0xF]);
+    }
+    return out;
+}
+
+inline std::string hex2bin(const std::string& hex) {
+    auto hv = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    };
+    std::string out;
+    out.reserve(hex.size() / 2);
+    for (size_t i = 0; i + 1 < hex.size(); i += 2) {
+        int hi = hv(hex[i]), lo = hv(hex[i + 1]);
+        if (hi < 0 || lo < 0) break;
+        out.push_back(static_cast<char>((hi << 4) | lo));
+    }
+    return out;
+}
+
+inline std::string base64_encode(const std::string& in) {
+    static const char* b64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve(((in.size() + 2) / 3) * 4);
+    int val = 0, valb = -6;
+    for (unsigned char c : in) {
+        val = (val << 8) + c;
+        valb += 8;
+        while (valb >= 0) {
+            out.push_back(b64[(val >> valb) & 0x3F]);
+            valb -= 6;
+        }
+    }
+    if (valb > -6) out.push_back(b64[((val << 8) >> (valb + 8)) & 0x3F]);
+    while (out.size() % 4) out.push_back('=');
+    return out;
+}
+
+inline std::string base64_decode(const std::string& in) {
+    std::vector<int> T(256, -1);
+    const char* b64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    for (int i = 0; i < 64; i++) T[static_cast<unsigned char>(b64[i])] = i;
+    std::string out;
+    int val = 0, valb = -8;
+    for (unsigned char c : in) {
+        if (T[c] == -1) break;
+        val = (val << 6) + T[c];
+        valb += 6;
+        if (valb >= 0) {
+            out.push_back(static_cast<char>((val >> valb) & 0xFF));
+            valb -= 8;
+        }
+    }
+    return out;
+}
+
+inline std::string base64url_encode(const std::string& in) {
+    std::string s = base64_encode(in);
+    for (char& c : s) {
+        if (c == '+') c = '-';
+        else if (c == '/') c = '_';
+    }
+    while (!s.empty() && s.back() == '=') s.pop_back();
+    return s;
+}
+
+inline std::string base64url_decode(std::string in) {
+    for (char& c : in) {
+        if (c == '-') c = '+';
+        else if (c == '_') c = '/';
+    }
+    while (in.size() % 4) in.push_back('=');
+    return base64_decode(in);
+}
+
+inline std::string sha1_raw(const std::string& data) {
+    uint32_t h0 = 0x67452301, h1 = 0xEFCDAB89, h2 = 0x98BADCFE, h3 = 0x10325476, h4 = 0xC3D2E1F0;
+    std::vector<uint8_t> msg(data.begin(), data.end());
+    uint64_t bit_len = static_cast<uint64_t>(msg.size()) * 8ULL;
+    msg.push_back(0x80);
+    while ((msg.size() % 64) != 56) msg.push_back(0x00);
+    for (int i = 7; i >= 0; --i) msg.push_back(static_cast<uint8_t>((bit_len >> (i * 8)) & 0xFF));
+    auto rotl = [](uint32_t x, uint32_t n) { return (x << n) | (x >> (32 - n)); };
+    for (size_t off = 0; off < msg.size(); off += 64) {
+        uint32_t w[80];
+        for (int i = 0; i < 16; ++i) {
+            w[i] = (static_cast<uint32_t>(msg[off + i * 4]) << 24) |
+                   (static_cast<uint32_t>(msg[off + i * 4 + 1]) << 16) |
+                   (static_cast<uint32_t>(msg[off + i * 4 + 2]) << 8) |
+                   static_cast<uint32_t>(msg[off + i * 4 + 3]);
+        }
+        for (int i = 16; i < 80; ++i) w[i] = rotl(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+        uint32_t a = h0, b = h1, c = h2, d = h3, e = h4;
+        for (int i = 0; i < 80; ++i) {
+            uint32_t f, k;
+            if (i < 20) { f = (b & c) | ((~b) & d); k = 0x5A827999; }
+            else if (i < 40) { f = b ^ c ^ d; k = 0x6ED9EBA1; }
+            else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDC; }
+            else { f = b ^ c ^ d; k = 0xCA62C1D6; }
+            uint32_t tmp = rotl(a, 5) + f + e + k + w[i];
+            e = d; d = c; c = rotl(b, 30); b = a; a = tmp;
+        }
+        h0 += a; h1 += b; h2 += c; h3 += d; h4 += e;
+    }
+    std::string out(20, '\0');
+    uint32_t hs[5] = {h0, h1, h2, h3, h4};
+    for (int i = 0; i < 5; ++i) {
+        out[i * 4] = static_cast<char>((hs[i] >> 24) & 0xFF);
+        out[i * 4 + 1] = static_cast<char>((hs[i] >> 16) & 0xFF);
+        out[i * 4 + 2] = static_cast<char>((hs[i] >> 8) & 0xFF);
+        out[i * 4 + 3] = static_cast<char>(hs[i] & 0xFF);
+    }
+    return out;
+}
+
+inline std::string sha1_hex(const std::string& data) { return bin2hex(sha1_raw(data)); }
+
+inline std::string hmac_sha1_hex(const std::string& data, std::string key) {
+    if (key.size() > 64) key = sha1_raw(key);
+    key.resize(64, '\0');
+    std::string o_pad(64, '\0'), i_pad(64, '\0');
+    for (int i = 0; i < 64; ++i) {
+        o_pad[i] = static_cast<char>(static_cast<unsigned char>(key[i]) ^ 0x5c);
+        i_pad[i] = static_cast<char>(static_cast<unsigned char>(key[i]) ^ 0x36);
+    }
+    return bin2hex(sha1_raw(o_pad + sha1_raw(i_pad + data)));
+}
+
+// ---- Thread-Local Request Memory Arena (KPHP dl::Allocator pattern, O(1) reset) ----
+class RequestArena {
+    static constexpr size_t SLAB_SIZE = 4 * 1024 * 1024;  // 4 MB fast thread-local slab
+    std::vector<uint8_t> slab_;
+    std::vector<std::vector<uint8_t>> overflow_;
+    size_t offset_ = 0;
+    size_t peak_ = 0;
+
+public:
+    RequestArena() : slab_(SLAB_SIZE) {}
+
+    void* alloc(size_t bytes, size_t align = 8) {
+        size_t aligned = (offset_ + (align - 1)) & ~(align - 1);
+        if (aligned + bytes <= slab_.size()) {
+            void* p = slab_.data() + aligned;
+            offset_ = aligned + bytes;
+            if (offset_ > peak_) peak_ = offset_;
+            return p;
+        }
+        overflow_.emplace_back(bytes);
+        size_t total = offset_ + bytes;
+        if (total > peak_) peak_ = total;
+        return overflow_.back().data();
+    }
+
+    // O(1) reset at the end of every HTTP request — eliminates fragmentation & per-request leaks
+    void reset() {
+        offset_ = 0;
+        if (!overflow_.empty()) overflow_.clear();
+    }
+
+    size_t used() const {
+        size_t u = offset_;
+        for (const auto& b : overflow_) u += b.size();
+        return u;
+    }
+
+    size_t peak() const { return peak_; }
+};
+
+inline RequestArena& tls_arena() {
+    thread_local RequestArena arena;
+    return arena;
+}
+
+struct RequestArenaScope {
+    RequestArenaScope() { tls_arena().reset(); }
+    ~RequestArenaScope() { tls_arena().reset(); }
+};
+
+inline void arena_reset() { tls_arena().reset(); }
+inline int64_t arena_used_bytes() { return static_cast<int64_t>(tls_arena().used()); }
+inline int64_t arena_peak_bytes() { return static_cast<int64_t>(tls_arena().peak()); }
+inline std::string arena_alloc_str(const std::string& s) {
+    char* p = static_cast<char*>(tls_arena().alloc(s.size() + 1, 1));
+    std::memcpy(p, s.data(), s.size());
+    p[s.size()] = '\0';
+    return std::string(p, s.size());
+}
+
+// ---- KPHP-Style Async Futures (`fork` / `wait` / `wait_all`) ----
+class FutureRuntime {
+    std::mutex mtx_;
+    std::condition_variable cv_;
+    std::queue<std::function<void()>> queue_;
+    std::vector<std::thread> workers_;
+    std::unordered_map<int64_t, std::shared_future<std::string>> futures_;
+    int64_t next_id_ = 1;
+    bool stopping_ = false;
+
+public:
+    FutureRuntime() {
+        size_t n = std::max<size_t>(4, std::min<size_t>(16, std::thread::hardware_concurrency()));
+        for (size_t i = 0; i < n; ++i) {
+            workers_.emplace_back([this]() {
+                while (true) {
+                    std::function<void()> task;
+                    {
+                        std::unique_lock<std::mutex> lk(mtx_);
+                        cv_.wait(lk, [this]() { return stopping_ || !queue_.empty(); });
+                        if (stopping_ && queue_.empty()) return;
+                        task = std::move(queue_.front());
+                        queue_.pop();
+                    }
+                    try { task(); } catch (...) {}
+                }
+            });
+        }
+    }
+
+    ~FutureRuntime() {
+        {
+            std::lock_guard<std::mutex> lk(mtx_);
+            stopping_ = true;
+        }
+        cv_.notify_all();
+        for (auto& t : workers_) {
+            if (t.joinable()) t.join();
+        }
+    }
+
+    int64_t spawn(std::function<std::string()> fn) {
+        auto prom = std::make_shared<std::promise<std::string>>();
+        std::shared_future<std::string> fut = prom->get_future().share();
+        int64_t id = 0;
+        {
+            std::lock_guard<std::mutex> lk(mtx_);
+            id = next_id_++;
+            futures_[id] = fut;
+            queue_.push([prom, f = std::move(fn)]() {
+                RequestArenaScope _scope;
+                try {
+                    prom->set_value(f());
+                } catch (const PhpException& e) {
+                    prom->set_value(std::string("{\"error\":\"async_exception\",\"message\":\"") + json_escape(e.message) + "\"}");
+                } catch (const std::exception& e) {
+                    prom->set_value(std::string("{\"error\":\"async_exception\",\"message\":\"") + json_escape(e.what()) + "\"}");
+                } catch (...) {
+                    prom->set_value("{\"error\":\"async_exception\",\"message\":\"unknown\"}");
+                }
+            });
+        }
+        cv_.notify_one();
+        return id;
+    }
+
+    std::string await(int64_t id) {
+        std::shared_future<std::string> fut;
+        {
+            std::lock_guard<std::mutex> lk(mtx_);
+            auto it = futures_.find(id);
+            if (it == futures_.end()) return "";
+            fut = it->second;
+            futures_.erase(it);
+        }
+        return fut.get();
+    }
+};
+
+inline FutureRuntime& future_runtime() {
+    static FutureRuntime rt;
+    return rt;
+}
+
+template <typename Fn>
+inline int64_t fork_task(Fn&& fn) {
+    return future_runtime().spawn([f = std::forward<Fn>(fn)]() -> std::string {
+        return to_string(f());
+    });
+}
+
+inline std::string wait(int64_t future_id) {
+    return future_runtime().await(future_id);
+}
+
+inline Array wait_all(const Array& future_ids) {
+    Array out;
+    for (const auto& [k, v] : future_ids.entries) {
+        out.set(k, future_runtime().await(to_int(v)));
+    }
+    return out;
+}
+
+// ---- PHP Call Stack Tracing, Crash Diagnostics & Graceful Shutdown ----
+inline std::vector<const char*>& tls_call_stack() {
+    thread_local std::vector<const char*> stack;
+    return stack;
+}
+
+struct TraceFrame {
+    explicit TraceFrame(const char* name) { tls_call_stack().push_back(name); }
+    ~TraceFrame() {
+        auto& s = tls_call_stack();
+        if (!s.empty()) s.pop_back();
+    }
+};
+
+inline std::string php_backtrace() {
+    const auto& s = tls_call_stack();
+    std::string out;
+    for (size_t i = s.size(); i > 0; --i) {
+        if (!out.empty()) out += " <- ";
+        out += s[i - 1];
+    }
+    return out.empty() ? "<main>" : out;
+}
+
+inline std::atomic<bool>& shutdown_flag() {
+    static std::atomic<bool> flag{false};
+    return flag;
+}
+
+inline bool shutdown_requested() {
+    return shutdown_flag().load(std::memory_order_relaxed);
+}
+
+inline void handle_graceful_signal(int sig) {
+    shutdown_flag().store(true, std::memory_order_relaxed);
+    std::cerr << "\n[vphp] Получен сигнал " << sig << " — выполняется graceful shutdown...\n" << std::flush;
+}
+
+inline void handle_fatal_signal(int sig) {
+    std::cerr << "\n[vphp][CRASH] Фатальный сигнал " << sig << " | PHP стек: " << php_backtrace() << "\n" << std::flush;
+    std::_Exit(128 + sig);
+}
+
+inline void install_runtime_guards() {
+    std::signal(SIGINT, handle_graceful_signal);
+    std::signal(SIGTERM, handle_graceful_signal);
+    std::signal(SIGSEGV, handle_fatal_signal);
+    std::signal(SIGABRT, handle_fatal_signal);
+    std::signal(SIGFPE, handle_fatal_signal);
 }
 
 }  // namespace vphp

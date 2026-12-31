@@ -268,6 +268,8 @@ pub fn analyze_features(program: &Program) -> RuntimeFeatures {
             || n.starts_with("kafka_")
             || n == "http_get"
             || n == "http_post_json"
+            || n == "http_get_async"
+            || n == "http_post_json_async"
             || n == "link_preview_fetch"
             || n.starts_with("kv_")
             || n.starts_with("req_")
@@ -276,8 +278,7 @@ pub fn analyze_features(program: &Program) -> RuntimeFeatures {
         {
             feat.store_net = true;
         }
-        if n.starts_with("base64url_")
-            || n == "sha256_hex"
+        if n == "sha256_hex"
             || n.starts_with("jwt_")
             || n.starts_with("argon2_")
             || n.starts_with("vproto_")

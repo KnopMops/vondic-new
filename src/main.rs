@@ -3,8 +3,9 @@ mod codegen;
 mod lexer;
 mod parser;
 mod runtime_gen;
+mod typecheck;
 
-const VPHP_VERSION: &str = "1.1.0";
+const VPHP_VERSION: &str = "1.2.0";
 const VPHP_IDE_STUBS: &str = include_str!("rt/vphp_stubs.php");
 
 fn ensure_ide_stubs(target_dir: &Path) {
@@ -150,20 +151,55 @@ fn format_source_loc(line_map: &[(String, usize)], merged_line: usize, col: usiz
     format!("line {}:{}: {}", merged_line, col, msg)
 }
 
+fn sanitize_module_name(path: &Path) -> String {
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "main".into());
+    let mut out = String::new();
+    for ch in stem.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+        } else {
+            out.push('_');
+        }
+    }
+    if out.is_empty() { "main".into() } else { out }
+}
+
+fn fnv1a_hex(data: &str) -> String {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for b in data.as_bytes() {
+        hash ^= *b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{:016x}", hash)
+}
+
+fn parse_program_from_entry(php_path: &Path) -> Result<ast::Program, String> {
+    let mut visited = HashSet::new();
+    let mut line_map = Vec::new();
+    let body = load_php_with_requires(php_path, &mut visited, &mut line_map)?;
+    let line_modules: Vec<String> = line_map
+        .iter()
+        .map(|(file, _)| sanitize_module_name(Path::new(file)))
+        .collect();
+    let merged = format!("<?php\n{}", body);
+    let tokens = lexer::tokenize(&merged)
+        .map_err(|e| format_source_loc(&line_map, e.line, e.col, &format!("Lexer error: {}", e.message)))?;
+    let program = parser::Parser::with_line_modules(tokens, line_modules)
+        .parse()
+        .map_err(|e| format_source_loc(&line_map, e.line, e.col, &format!("Parse error: {}", e.message)))?;
+    typecheck::check_program(&program)?;
+    Ok(program)
+}
+
 fn compile_to_cpp(
     php_path: &Path,
     embedded_cfg: &[(String, String)],
     mounted_env: &[(String, String)],
 ) -> Result<(String, Vec<&'static str>), String> {
-    let mut visited = HashSet::new();
-    let mut line_map = Vec::new();
-    let body = load_php_with_requires(php_path, &mut visited, &mut line_map)?;
-    let merged = format!("<?php\n{}", body);
-    let tokens = lexer::tokenize(&merged)
-        .map_err(|e| format_source_loc(&line_map, e.line, e.col, &format!("Lexer error: {}", e.message)))?;
-    let program = parser::Parser::new(tokens)
-        .parse()
-        .map_err(|e| format_source_loc(&line_map, e.line, e.col, &format!("Parse error: {}", e.message)))?;
+    let program = parse_program_from_entry(php_path)?;
     Ok(codegen::generate_cpp(&program, embedded_cfg, mounted_env))
 }
 
@@ -176,17 +212,17 @@ fn build_binary(
     target_os: &str,
     embedded_cfg: &[(String, String)],
     mounted_env: &[(String, String)],
-) -> Result<Vec<&'static str>, String> {
+    no_cache: bool,
+) -> Result<(Vec<&'static str>, usize, usize), String> {
     if let Some(dir) = php_path.parent() {
         let target_dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
         ensure_ide_stubs(target_dir);
     }
-    let (cpp_code, rt_modules) = compile_to_cpp(php_path, embedded_cfg, mounted_env)?;
+    let program = parse_program_from_entry(php_path)?;
+    let split = codegen::generate_split_cpp(&program, embedded_cfg, mounted_env);
     if let Some(parent) = out_path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    let cpp_path = out_path.with_extension("cpp");
-    fs::write(&cpp_path, cpp_code).map_err(|e| e.to_string())?;
 
     let default_cxx = if target_os == "linux" && cfg!(windows) {
         "x86_64-linux-gnu-g++".to_string()
@@ -194,50 +230,148 @@ fn build_binary(
         "g++".to_string()
     };
     let cxx = env::var("VPHP_CXX").unwrap_or(default_cxx);
+    let eff_opt = if prod_mode { "-O3" } else { opt_flag };
 
-    let mut cmd = Command::new(&cxx);
-    cmd.arg(if prod_mode { "-O3" } else { opt_flag })
-        .arg("-std=c++20")
-        .arg(&cpp_path)
-        .arg("-o")
-        .arg(out_path);
+    // KPHP-style Multi-TU Incremental Build Cache
+    let bin_stem = out_path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "app".into());
+    let cache_dir = out_path
+        .parent()
+        .unwrap_or_else(|| Path::new("build"))
+        .join(".vphp_cache")
+        .join(format!("{}_{}_{}", bin_stem, target_os, if prod_mode { "prod" } else { "dev" }));
+    fs::create_dir_all(&cache_dir).map_err(|e| e.to_string())?;
 
-    if prod_mode {
-        cmd.arg("-DNDEBUG").arg("-s");
+    let common_hash = fnv1a_hex(&split.common_hpp);
+    let common_path = cache_dir.join("vphp_common.hpp");
+    let common_hash_path = cache_dir.join("vphp_common.hash");
+    let common_unchanged = !no_cache
+        && common_path.exists()
+        && fs::read_to_string(&common_hash_path).ok().as_deref() == Some(common_hash.as_str());
+    if !common_unchanged {
+        fs::write(&common_path, &split.common_hpp).map_err(|e| e.to_string())?;
+        fs::write(&common_hash_path, &common_hash).map_err(|e| e.to_string())?;
     }
 
+    let mut obj_paths: Vec<PathBuf> = Vec::with_capacity(split.units.len());
+    let mut dirty_jobs: Vec<(PathBuf, PathBuf, PathBuf, String)> = Vec::new();
+    let total_units = split.units.len();
+
+    for (unit_name, unit_cpp) in &split.units {
+        let cpp_file = cache_dir.join(format!("{}.cpp", unit_name));
+        let obj_file = cache_dir.join(format!("{}.o", unit_name));
+        let hash_file = cache_dir.join(format!("{}.hash", unit_name));
+        let unit_hash = fnv1a_hex(&format!("{}|{}|{}|{}", common_hash, eff_opt, prod_mode, unit_cpp));
+        obj_paths.push(obj_file.clone());
+
+        let up_to_date = !no_cache
+            && obj_file.exists()
+            && fs::read_to_string(&hash_file).ok().as_deref() == Some(unit_hash.as_str());
+        if !up_to_date {
+            fs::write(&cpp_file, unit_cpp).map_err(|e| e.to_string())?;
+            dirty_jobs.push((cpp_file, obj_file, hash_file, unit_hash));
+        }
+    }
+
+    let compiled_count = dirty_jobs.len();
+
+    // Compile dirty translation units IN PARALLEL across CPU cores!
+    if !dirty_jobs.is_empty() {
+        let max_threads = thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .min(dirty_jobs.len());
+        let job_idx = std::sync::atomic::AtomicUsize::new(0);
+        let first_err: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+        thread::scope(|s| {
+            for _ in 0..max_threads {
+                s.spawn(|| {
+                    loop {
+                        if first_err.lock().unwrap().is_some() {
+                            return;
+                        }
+                        let idx = job_idx.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if idx >= dirty_jobs.len() {
+                            return;
+                        }
+                        let (ref cpp_f, ref obj_f, ref hash_f, ref hash_val) = dirty_jobs[idx];
+                        let mut c = Command::new(&cxx);
+                        c.arg(eff_opt)
+                            .arg("-std=c++20")
+                            .arg("-I")
+                            .arg(&cache_dir)
+                            .arg("-c")
+                            .arg(cpp_f)
+                            .arg("-o")
+                            .arg(obj_f);
+                        if prod_mode {
+                            c.arg("-DNDEBUG");
+                        }
+                        match c.output() {
+                            Ok(out) if out.status.success() => {
+                                let _ = fs::write(hash_f, hash_val);
+                            }
+                            Ok(out) => {
+                                let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+                                let mut g = first_err.lock().unwrap();
+                                if g.is_none() {
+                                    *g = Some(format!("C++ compilation failed in {}:\n{}", cpp_f.display(), stderr));
+                                }
+                            }
+                            Err(e) => {
+                                let mut g = first_err.lock().unwrap();
+                                if g.is_none() {
+                                    *g = Some(format!("Failed to invoke {}: {}", cxx, e));
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+        });
+
+        if let Some(err) = first_err.into_inner().unwrap() {
+            return Err(err);
+        }
+    }
+
+    // Link all object files into final standalone native binary
+    let mut link_cmd = Command::new(&cxx);
+    link_cmd.arg(eff_opt);
+    for obj in &obj_paths {
+        link_cmd.arg(obj);
+    }
+    link_cmd.arg("-o").arg(out_path);
+    if prod_mode {
+        link_cmd.arg("-s");
+    }
     if target_os == "windows" {
-        cmd.arg("-static").arg("-lws2_32");
-        if rt_modules.contains(&"store_net") {
-            cmd.arg("-lsecur32");
+        link_cmd.arg("-static").arg("-lws2_32");
+        if split.rt_modules.contains(&"store_net") {
+            link_cmd.arg("-lsecur32");
         }
     } else {
-        // Linux / Rocky Linux production binary (dynamic glibc + pthread + OpenSSL when TLS SMTP used)
-        cmd.arg("-pthread");
-        if rt_modules.contains(&"store_net") {
-            cmd.arg("-lssl").arg("-lcrypto");
+        link_cmd.arg("-pthread");
+        if split.rt_modules.contains(&"store_net") {
+            link_cmd.arg("-lssl").arg("-lcrypto");
         }
     }
 
-    let output = cmd.output().map_err(|e| {
-        if target_os == "linux" && cfg!(windows) {
-            format!(
-                "Cross-compiler '{}' not found on Windows ({}). Build natively on Rocky Linux via ./deploy/build-rocky.sh or Docker (deploy/Dockerfile.rocky).",
-                cxx, e
-            )
-        } else {
-            format!("Failed to invoke {}: {}", cxx, e)
-        }
-    })?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("C++ compilation failed:\n{}", stderr));
+    let link_out = link_cmd.output().map_err(|e| format!("Failed to invoke linker {}: {}", cxx, e))?;
+    if !link_out.status.success() {
+        let stderr = String::from_utf8_lossy(&link_out.stderr);
+        return Err(format!("C++ linking failed:\n{}", stderr));
     }
 
-    if !keep_cpp {
-        let _ = fs::remove_file(&cpp_path);
+    if keep_cpp {
+        let (mono_cpp, _) = codegen::generate_cpp(&program, embedded_cfg, mounted_env);
+        let _ = fs::write(out_path.with_extension("cpp"), mono_cpp);
     }
-    Ok(rt_modules)
+
+    Ok((split.rt_modules, compiled_count, total_units))
 }
 
 fn init_project(dir: &Path) -> Result<(), String> {
@@ -351,6 +485,7 @@ fn main() -> ExitCode {
     let mut cfg_arg: Option<PathBuf> = None;
     let mut keep_cpp_flag = false;
     let mut prod_flag = false;
+    let mut no_cache_flag = false;
     let mut target_arg: Option<String> = None;
 
     let mut i = 2;
@@ -374,6 +509,10 @@ fn main() -> ExitCode {
             }
             "--keep-cpp" => {
                 keep_cpp_flag = true;
+                i += 1;
+            }
+            "--no-cache" => {
+                no_cache_flag = true;
                 i += 1;
             }
             val if !val.starts_with('-') && php_arg.is_none() => {
@@ -473,35 +612,46 @@ fn main() -> ExitCode {
             }
         }
         }
-        "build" => match build_binary(&php_path, &final_out, keep_cpp, &opt_flag, prod_flag, &target_os, &cfg.app_settings, &mounted_env) {
-            Ok(rt_modules) => {
-                if !mounted_env.is_empty() {
+        "build" => {
+            let t0 = Instant::now();
+            match build_binary(&php_path, &final_out, keep_cpp, &opt_flag, prod_flag, &target_os, &cfg.app_settings, &mounted_env, no_cache_flag) {
+                Ok((rt_modules, compiled_cnt, total_cnt)) => {
+                    if !mounted_env.is_empty() {
+                        println!(
+                            "[vphpc v{}] Mounted {} keys from {} into binary",
+                            VPHP_VERSION,
+                            mounted_env.len(),
+                            cfg.env_file.as_deref().unwrap_or(".env")
+                        );
+                    }
                     println!(
-                        "[vphpc v{}] Mounted {} keys from {} into binary",
+                        "[vphpc v{}] Incremental Multi-TU: {}/{} modules compiled ({} cached) in {:.2}s",
                         VPHP_VERSION,
-                        mounted_env.len(),
-                        cfg.env_file.as_deref().unwrap_or(".env")
+                        compiled_cnt,
+                        total_cnt,
+                        total_cnt.saturating_sub(compiled_cnt),
+                        t0.elapsed().as_secs_f64()
                     );
+                    println!(
+                        "[vphpc v{}] Auto-generated runtime: {}",
+                        VPHP_VERSION,
+                        rt_modules.join(", ")
+                    );
+                    println!(
+                        "[vphpc v{}] Built native {} binary{}: {}",
+                        VPHP_VERSION,
+                        target_os,
+                        if prod_flag { " (production)" } else { "" },
+                        final_out.display()
+                    );
+                    ExitCode::SUCCESS
                 }
-                println!(
-                    "[vphpc v{}] Auto-generated runtime: {}",
-                    VPHP_VERSION,
-                    rt_modules.join(", ")
-                );
-                println!(
-                    "[vphpc v{}] Built native {} binary{}: {}",
-                    VPHP_VERSION,
-                    target_os,
-                    if prod_flag { " (production)" } else { "" },
-                    final_out.display()
-                );
-                ExitCode::SUCCESS
+                Err(e) => {
+                    eprintln!("[vphpc] {}", e);
+                    ExitCode::from(1)
+                }
             }
-            Err(e) => {
-                eprintln!("[vphpc] {}", e);
-                ExitCode::from(1)
-            }
-        },
+        }
         "watch" => {
             println!("[vphpc v{}] Watching {} for changes (Ctrl+C to stop)...", VPHP_VERSION, php_path.display());
             let mut extra: Vec<PathBuf> = Vec::new();
@@ -514,12 +664,14 @@ fn main() -> ExitCode {
                 if cur_snap != prev_snap {
                     let t0 = Instant::now();
                     let fresh_env = cfg.env_file.as_ref().map(|ef| load_env_file(Path::new(ef))).unwrap_or_default();
-                    match build_binary(&php_path, &final_out, keep_cpp, &opt_flag, prod_flag, &target_os, &cfg.app_settings, &fresh_env) {
-                        Ok(rt_mods) => println!(
-                            "[vphpc v{}] Rebuilt {} in {:.2}s (watching {} files, runtime: {})",
+                    match build_binary(&php_path, &final_out, keep_cpp, &opt_flag, prod_flag, &target_os, &cfg.app_settings, &fresh_env, false) {
+                        Ok((rt_mods, comp, tot)) => println!(
+                            "[vphpc v{}] Rebuilt {} in {:.2}s ({}/{} modules compiled, watching {} files, runtime: {})",
                             VPHP_VERSION,
                             final_out.display(),
                             t0.elapsed().as_secs_f64(),
+                            comp,
+                            tot,
                             cur_snap.len(),
                             rt_mods.join(", ")
                         ),
@@ -531,7 +683,7 @@ fn main() -> ExitCode {
             }
         }
         "run" => {
-            if let Err(e) = build_binary(&php_path, &final_out, keep_cpp, &opt_flag, prod_flag, &target_os, &cfg.app_settings, &mounted_env) {
+            if let Err(e) = build_binary(&php_path, &final_out, keep_cpp, &opt_flag, prod_flag, &target_os, &cfg.app_settings, &mounted_env, no_cache_flag) {
                 eprintln!("[vphpc] {}", e);
                 return ExitCode::from(1);
             }

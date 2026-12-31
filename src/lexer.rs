@@ -46,6 +46,7 @@ pub enum TokenKind {
     TypeBool,
     TypeVoid,
     TypeArray,
+    TypeMixed,
 
     // Literals & Identifiers
     Ident(String),
@@ -64,6 +65,14 @@ pub enum TokenKind {
     Assign,
     PlusAssign,
     MinusAssign,
+    StarAssign,
+    SlashAssign,
+    PercentAssign,
+    BitAndAssign,
+    BitOrAssign,
+    BitXorAssign,
+    ShlAssign,
+    ShrAssign,
     DotAssign,
     PlusPlus,
     MinusMinus,
@@ -77,6 +86,12 @@ pub enum TokenKind {
     Ge,
     And,
     Or,
+    BitAnd,
+    BitOr,
+    BitXor,
+    BitNot,
+    Shl,
+    Shr,
     Bang,
     Arrow,       // ->
     FatArrow,    // =>
@@ -265,9 +280,35 @@ pub fn tokenize(source: &str) -> Result<Vec<Token>, LexError> {
             continue;
         }
 
-        // Number
+        // Number (supports decimal, float, 0xHEX, and 0bBINARY)
         if ch.is_ascii_digit() {
             let start = i;
+            if ch == '0' && i + 1 < n && (chars[i + 1] == 'x' || chars[i + 1] == 'X') {
+                i += 2;
+                col += 2;
+                let hex_start = i;
+                while i < n && chars[i].is_ascii_hexdigit() {
+                    i += 1;
+                    col += 1;
+                }
+                let hex_str: String = chars[hex_start..i].iter().collect();
+                let val = i64::from_str_radix(&hex_str, 16).unwrap_or(0);
+                tokens.push(Token { kind: TokenKind::IntLit(val), line: start_line, col: start_col });
+                continue;
+            }
+            if ch == '0' && i + 1 < n && (chars[i + 1] == 'b' || chars[i + 1] == 'B') {
+                i += 2;
+                col += 2;
+                let bin_start = i;
+                while i < n && (chars[i] == '0' || chars[i] == '1') {
+                    i += 1;
+                    col += 1;
+                }
+                let bin_str: String = chars[bin_start..i].iter().collect();
+                let val = i64::from_str_radix(&bin_str, 2).unwrap_or(0);
+                tokens.push(Token { kind: TokenKind::IntLit(val), line: start_line, col: start_col });
+                continue;
+            }
             let mut is_float = false;
             while i < n && chars[i].is_ascii_digit() {
                 i += 1;
@@ -342,6 +383,7 @@ pub fn tokenize(source: &str) -> Result<Vec<Token>, LexError> {
                 "bool" => TokenKind::TypeBool,
                 "void" => TokenKind::TypeVoid,
                 "array" => TokenKind::TypeArray,
+                "mixed" => TokenKind::TypeMixed,
                 _ => TokenKind::Ident(word),
             };
             tokens.push(Token { kind, line: start_line, col: start_col });
@@ -354,6 +396,8 @@ pub fn tokenize(source: &str) -> Result<Vec<Token>, LexError> {
             let k3 = match s3.as_str() {
                 "===" => Some(TokenKind::StrictEq),
                 "!==" => Some(TokenKind::StrictNeq),
+                "<<=" => Some(TokenKind::ShlAssign),
+                ">>=" => Some(TokenKind::ShrAssign),
                 _ => None,
             };
             if let Some(kind) = k3 {
@@ -378,7 +422,15 @@ pub fn tokenize(source: &str) -> Result<Vec<Token>, LexError> {
                 "--" => Some(TokenKind::MinusMinus),
                 "+=" => Some(TokenKind::PlusAssign),
                 "-=" => Some(TokenKind::MinusAssign),
+                "*=" => Some(TokenKind::StarAssign),
+                "/=" => Some(TokenKind::SlashAssign),
+                "%=" => Some(TokenKind::PercentAssign),
+                "&=" => Some(TokenKind::BitAndAssign),
+                "|=" => Some(TokenKind::BitOrAssign),
+                "^=" => Some(TokenKind::BitXorAssign),
                 ".=" => Some(TokenKind::DotAssign),
+                "<<" => Some(TokenKind::Shl),
+                ">>" => Some(TokenKind::Shr),
                 "->" => Some(TokenKind::Arrow),
                 "=>" => Some(TokenKind::FatArrow),
                 "::" => Some(TokenKind::DoubleColon),
@@ -404,6 +456,10 @@ pub fn tokenize(source: &str) -> Result<Vec<Token>, LexError> {
             '=' => TokenKind::Assign,
             '<' => TokenKind::Lt,
             '>' => TokenKind::Gt,
+            '&' => TokenKind::BitAnd,
+            '|' => TokenKind::BitOr,
+            '^' => TokenKind::BitXor,
+            '~' => TokenKind::BitNot,
             '!' => TokenKind::Bang,
             '(' => TokenKind::LParen,
             ')' => TokenKind::RParen,

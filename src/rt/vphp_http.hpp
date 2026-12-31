@@ -260,7 +260,16 @@ inline void http_serve(int64_t port, HttpHandler handler) {
     bool strict_site_api = (strict_cfg != "false" && strict_cfg != "0");
     log_info(std::string("Защита внутреннего API (только сайт Vondic): ") + (strict_site_api ? "ВКЛЮЧЕНА" : "выключена"));
 
-    while (true) {
+    while (!shutdown_requested()) {
+        fd_set rfds;
+        FD_ZERO(&rfds);
+        FD_SET(server_fd, &rfds);
+        timeval accept_tv{};
+        accept_tv.tv_sec = 1;
+        accept_tv.tv_usec = 0;
+        int ready = select(static_cast<int>(server_fd) + 1, &rfds, nullptr, nullptr, &accept_tv);
+        if (ready <= 0) continue;
+
         sockaddr_in client_addr{};
 #ifdef _WIN32
         int client_len = sizeof(client_addr);
@@ -284,7 +293,8 @@ inline void http_serve(int64_t port, HttpHandler handler) {
         bool queued = worker_pool.submit([client_fd, client_ip, static_dir, strict_site_api, handler]() {
             char buf[16384];
             std::string leftover;
-            for (int ka_req = 0; ka_req < 64; ++ka_req) {
+            for (int ka_req = 0; ka_req < 64 && !shutdown_requested(); ++ka_req) {
+                RequestArenaScope _vphp_arena_scope;
                 int64_t req_start_ms = steady_ms();
                 std::string raw = std::move(leftover);
                 leftover.clear();
@@ -567,17 +577,34 @@ inline void http_serve(int64_t port, HttpHandler handler) {
                         }
                     }
                 } else {
-                    std::string resp_body = handler(method, path, body);
+                    std::string resp_body;
+                    int status_code = 200;
+                    try {
+                        resp_body = handler(method, path, body);
+                    } catch (const PhpException& ex) {
+                        status_code = 500;
+                        log_error("Unhandled PhpException on " + method + " " + clean_p + ": " + ex.message + " | trace: " + php_backtrace());
+                        resp_body = "{\"error\":\"internal_error\",\"message\":\"" + json_escape(ex.message) + "\"}";
+                    } catch (const std::exception& ex) {
+                        status_code = 500;
+                        log_error("Unhandled std::exception on " + method + " " + clean_p + ": " + std::string(ex.what()) + " | trace: " + php_backtrace());
+                        resp_body = "{\"error\":\"internal_error\",\"message\":\"Internal server error\"}";
+                    } catch (...) {
+                        status_code = 500;
+                        log_error("Unhandled unknown exception on " + method + " " + clean_p + " | trace: " + php_backtrace());
+                        resp_body = "{\"error\":\"internal_error\",\"message\":\"Internal server error\"}";
+                    }
                     std::string ctype = (!resp_body.empty() && resp_body[0] == '<')
                         ? "text/html; charset=utf-8"
                         : "application/json; charset=utf-8";
+                    std::string status_line = (status_code == 200) ? "HTTP/1.1 200 OK\r\n" : "HTTP/1.1 500 Internal Server Error\r\n";
                     std::string resp =
-                        "HTTP/1.1 200 OK\r\n"
+                        status_line +
                         "Content-Type: " + ctype + "\r\n" +
                         sec_headers + conn_resp_hdr +
                         "Content-Length: " + std::to_string(resp_body.size()) + "\r\n\r\n" + resp_body;
                     send_all(client_fd, resp.data(), resp.size());
-                    log_http(method, clean_p, 200, steady_ms() - req_start_ms, real_ip);
+                    log_http(method, clean_p, status_code, steady_ms() - req_start_ms, real_ip);
                 }
 
                 if (!keep_alive) break;
@@ -596,6 +623,12 @@ inline void http_serve(int64_t port, HttpHandler handler) {
 #endif
         }
     }
+    log_info("HTTP-сервер остановил приём новых соединений, завершаем текущие запросы (graceful shutdown)...");
+#ifdef _WIN32
+    closesocket(server_fd);
+#else
+    close(server_fd);
+#endif
 }
 
 }  // namespace vphp

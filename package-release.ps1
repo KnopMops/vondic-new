@@ -1,4 +1,4 @@
-# Builds VPHP v1.0.0 Starter Release archive (zero external runtime вЂ” single self-contained vphpc.exe)
+# Builds VPHP v1.0.0 Starter Release archive (zero external runtime — single self-contained vphpc.exe)
 $ErrorActionPreference = "Stop"
 
 $Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
@@ -19,8 +19,8 @@ New-Item -ItemType Directory -Force -Path $Stage | Out-Null
 $BuiltExe = Join-Path $PSScriptRoot "target\release\vphpc.exe"
 Copy-Item -Force $BuiltExe (Join-Path $Stage "vphpc.exe")
 Copy-Item -Force $BuiltExe $StandaloneExe
-Copy-Item -Force (Join-Path $PSScriptRoot "SETUP_GUIDE.md") (Join-Path $Stage "SETUP_GUIDE.md")
-Copy-Item -Force (Join-Path $PSScriptRoot "src\rt\vphp_stubs.php") (Join-Path $Stage ".vphp_stubs.php")
+Copy-Item -Force (Join-Path $Root "docs\VPHP_SETUP_GUIDE.md") (Join-Path $Stage "SETUP_GUIDE.md")
+Copy-Item -Force (Join-Path $Root "backend\.vphp_stubs.php") (Join-Path $Stage ".vphp_stubs.php")
 
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
