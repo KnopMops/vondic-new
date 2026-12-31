@@ -10,6 +10,42 @@
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#17212B" />
 
+    <!-- Primary SEO Meta Tags -->
+    <title>Vondic — Быстрый защищённый мессенджер с каналами, HD-звонками и E2EE</title>
+    <meta
+      name="description"
+      content="Vondic — современный быстрый мессенджер с личными и групповыми чатами, каналами, HD-звонками WebRTC, сквозным шифрованием E2EE, историями, ботами и приложением для Windows и PWA."
+    />
+    <meta
+      name="keywords"
+      content="Vondic, мессенджер, быстрый мессенджер, защищённый мессенджер, каналы, видеозвонки, WebRTC, E2EE, чат, веб-мессенджер, российский мессенджер"
+    />
+    <meta name="author" content="Vondic" />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
+    <link rel="canonical" href="https://vondic.ru/" />
+
+    <!-- Open Graph / Social Preview (Telegram, VK, WhatsApp, Discord) -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Vondic" />
+    <meta property="og:locale" content="ru_RU" />
+    <meta property="og:url" content="https://vondic.ru/" />
+    <meta property="og:title" content="Vondic — Быстрый защищённый мессенджер с каналами и HD-звонками" />
+    <meta
+      property="og:description"
+      content="Личные и групповые чаты, каналы, HD-звонки WebRTC, сквозное шифрование E2EE, 24-часовые истории, боты и нативное приложение. Работает прямо в браузере и на ПК."
+    />
+    <meta property="og:image" content="https://vondic.ru/logo.png" />
+    <meta property="og:image:alt" content="Vondic Messenger" />
+
+    <!-- Twitter / X Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Vondic — Быстрый защищённый мессенджер с каналами и HD-звонками" />
+    <meta
+      name="twitter:description"
+      content="Современный мессенджер с каналами, HD-звонками WebRTC, E2EE-шифрованием, историями и ботами."
+    />
+    <meta name="twitter:image" content="https://vondic.ru/logo.png" />
+
     <!-- iPhone / iOS PWA standalone experience -->
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -21,16 +57,54 @@
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3" />
     <link rel="manifest" href="/manifest.webmanifest" />
 
-    <title>Vondic — Быстрый мессенджер с каналами и HD-звонками</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
+
+    <!-- Structured Data (Schema.org JSON-LD for Google & Yandex) -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "WebApplication",
+            "name": "Vondic",
+            "url": "https://vondic.ru/",
+            "applicationCategory": "CommunicationApplication",
+            "operatingSystem": "Web, Windows, iOS, Android",
+            "inLanguage": "ru",
+            "description": "Быстрый защищённый мессенджер с личными и групповыми чатами, каналами, HD-звонками WebRTC, сквозным шифрованием E2EE, историями и ботами.",
+            "image": "https://vondic.ru/logo.png",
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "RUB"
+            }
+          },
+          {
+            "@type": "Organization",
+            "name": "Vondic",
+            "url": "https://vondic.ru/",
+            "logo": "https://vondic.ru/logo.png"
+          }
+        ]
+      }
+    </script>
   </head>
   <body class="bg-[#141414] text-[#F2F3F5] antialiased selection:bg-[#2D81E0]/30">
     <div id="root"></div>
+    <noscript>
+      <main style="max-width: 720px; margin: 48px auto; padding: 24px; font-family: sans-serif;">
+        <h1>Vondic — Быстрый защищённый мессенджер</h1>
+        <p>
+          Общайтесь в личных и групповых чатах, ведите каналы, совершайте HD-звонки WebRTC и используйте
+          сквозное шифрование E2EE. Для работы веб-приложения Vondic включите JavaScript в браузере.
+        </p>
+      </main>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -1,0 +1,12 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /media/
+Disallow: /oauth/
+Disallow: /bot/
+Disallow: /graphql
+Disallow: /setup
+Disallow: /admin
+
+Host: https://vondic.ru
+Sitemap: https://vondic.ru/sitemap.xml
