@@ -5,7 +5,7 @@ mod parser;
 mod runtime_gen;
 mod typecheck;
 
-const VPHP_VERSION: &str = "1.2.0";
+const VPHP_VERSION: &str = "1.3.0";
 const VPHP_IDE_STUBS: &str = include_str!("rt/vphp_stubs.php");
 
 fn ensure_ide_stubs(target_dir: &Path) {
@@ -102,6 +102,59 @@ fn parse_cfg(path: &Path) -> Result<VphpConfig, String> {
     Ok(cfg)
 }
 
+fn load_psr4_map(start_dir: &Path) -> Vec<(String, PathBuf)> {
+    let mut cur = Some(start_dir);
+    let mut composer_path = None;
+    while let Some(dir) = cur {
+        let candidate = dir.join("composer.json");
+        if candidate.exists() {
+            composer_path = Some(candidate);
+            break;
+        }
+        cur = dir.parent();
+    }
+    let Some(cpath) = composer_path else {
+        return Vec::new();
+    };
+    let Ok(raw) = fs::read_to_string(&cpath) else {
+        return Vec::new();
+    };
+    let base_dir = cpath.parent().unwrap_or_else(|| Path::new("."));
+    let mut out = Vec::new();
+    if let Some(pos) = raw.find("\"psr-4\"") {
+        let after = &raw[pos..];
+        if let Some(open) = after.find('{') {
+            if let Some(close) = after[open + 1..].find('}') {
+                let block = &after[open + 1..open + 1 + close];
+                for entry in block.split(',') {
+                    if let Some((k, v)) = entry.split_once(':') {
+                        let ns = k.trim().trim_matches('"').replace("\\\\", "\\");
+                        let rel = v.trim().trim_matches('"');
+                        if !ns.is_empty() && !rel.is_empty() {
+                            out.push((ns, base_dir.join(rel)));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn resolve_psr4_use(fqcn: &str, psr4: &[(String, PathBuf)]) -> Option<PathBuf> {
+    let clean = fqcn.trim().trim_start_matches('\\');
+    for (prefix, dir) in psr4 {
+        if let Some(rest) = clean.strip_prefix(prefix.as_str()) {
+            let rel_path = rest.replace('\\', "/") + ".php";
+            let full = dir.join(rel_path);
+            if full.exists() {
+                return Some(full);
+            }
+        }
+    }
+    None
+}
+
 fn load_php_with_requires(
     php_path: &Path,
     visited: &mut HashSet<PathBuf>,
@@ -116,6 +169,7 @@ fn load_php_with_requires(
         .map_err(|e| format!("Failed to read {}: {}", canon.display(), e))?;
     let raw = raw.trim_start_matches('\u{FEFF}');
     let base_dir = canon.parent().unwrap_or_else(|| Path::new("."));
+    let psr4 = load_psr4_map(base_dir);
     let display_name = php_path.display().to_string();
 
     let mut out = String::new();
@@ -128,6 +182,21 @@ fn load_php_with_requires(
             let inc_path = base_dir.join(unquoted);
             let inc_code = load_php_with_requires(&inc_path, visited, line_map)?;
             out.push_str(&inc_code);
+            out.push('\n');
+            line_map.push((display_name.clone(), src_line));
+        } else if !psr4.is_empty() && trimmed.starts_with("use ") && trimmed.ends_with(';') {
+            // Auto-load PSR-4 classes from composer.json
+            let inner = trimmed[4..trimmed.len() - 1].trim();
+            for item in inner.split(',') {
+                let fqcn = item.split_whitespace().next().unwrap_or("");
+                if let Some(inc_path) = resolve_psr4_use(fqcn, &psr4) {
+                    let inc_code = load_php_with_requires(&inc_path, visited, line_map)?;
+                    out.push_str(&inc_code);
+                    out.push('\n');
+                    line_map.push((display_name.clone(), src_line));
+                }
+            }
+            out.push_str(line);
             out.push('\n');
             line_map.push((display_name.clone(), src_line));
         } else if trimmed == "<?php" || trimmed == "?>" {
@@ -145,7 +214,15 @@ fn format_source_loc(line_map: &[(String, usize)], merged_line: usize, col: usiz
     // merged_line is 1-based, line 1 is synthetic "<?php"
     if merged_line >= 2 {
         if let Some((file, src_line)) = line_map.get(merged_line - 2) {
-            return format!("{}:{}:{}: {}", file, src_line, col, msg);
+            let mut out = format!("{}:{}:{}: {}", file, src_line, col, msg);
+            if let Ok(src) = fs::read_to_string(file) {
+                if let Some(line_txt) = src.lines().nth(src_line.saturating_sub(1)) {
+                    let gutter = format!("{:>4} | ", src_line);
+                    let caret_pad = " ".repeat(col.saturating_sub(1));
+                    out.push_str(&format!("\n{}{}\n     | {}^", gutter, line_txt, caret_pad));
+                }
+            }
+            return out;
         }
     }
     format!("line {}:{}: {}", merged_line, col, msg)
@@ -439,11 +516,124 @@ fn snapshot_mtimes(php_path: &Path, extra_files: &[&Path]) -> HashMap<PathBuf, S
     map
 }
 
+fn format_php_file(path: &Path) -> Result<usize, String> {
+    let raw = fs::read_to_string(path).map_err(|e| format!("Failed to read {}: {}", path.display(), e))?;
+    let raw = raw.trim_start_matches('\u{FEFF}');
+    let mut out_lines: Vec<String> = Vec::new();
+    let mut indent: usize = 0;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            if out_lines.last().map(|l| !l.is_empty()).unwrap_or(false) {
+                out_lines.push(String::new());
+            }
+            continue;
+        }
+        if trimmed.starts_with('}') || trimmed.starts_with("} else") || trimmed.starts_with("} catch") || trimmed.starts_with("} finally") {
+            indent = indent.saturating_sub(1);
+        }
+        out_lines.push(format!("{}{}", "    ".repeat(indent), trimmed));
+        let opens = trimmed.chars().filter(|&c| c == '{').count();
+        let closes = trimmed.chars().filter(|&c| c == '}').count();
+        if opens > closes {
+            indent += opens - closes;
+        } else if closes > opens && !trimmed.starts_with('}') {
+            indent = indent.saturating_sub(closes - opens);
+        }
+    }
+    let formatted = out_lines.join("\n") + "\n";
+    fs::write(path, formatted).map_err(|e| format!("Failed to write {}: {}", path.display(), e))?;
+    Ok(out_lines.len())
+}
+
+fn collect_test_files(target: &Path, out: &mut Vec<PathBuf>) {
+    if target.is_file() {
+        out.push(target.to_path_buf());
+        return;
+    }
+    if let Ok(entries) = fs::read_dir(target) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                let name = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                if name != "build" && name != "target" && name != "node_modules" && !name.starts_with('.') {
+                    collect_test_files(&p, out);
+                }
+            } else if let Some(fname) = p.file_name().map(|s| s.to_string_lossy().to_string()) {
+                if fname.ends_with(".php") && (fname.starts_with("test_") || fname.ends_with("_test.php")) {
+                    out.push(p);
+                }
+            }
+        }
+    }
+}
+
+fn run_test_suite(target: &Path, out_dir: &str) -> Result<(usize, usize), String> {
+    let mut files = Vec::new();
+    collect_test_files(target, &mut files);
+    files.sort();
+    if files.is_empty() {
+        return Err(format!("No test files (test_*.php / *_test.php) found in {}", target.display()));
+    }
+    let mut passed_files = 0usize;
+    let mut failed_files = 0usize;
+    let tmp_dir = PathBuf::from(out_dir).join(".vphp_tests");
+    fs::create_dir_all(&tmp_dir).map_err(|e| e.to_string())?;
+
+    for f in &files {
+        let prog = parse_program_from_entry(f)?;
+        let test_fns: Vec<String> = prog
+            .functions
+            .iter()
+            .filter(|fd| fd.name.starts_with("test_"))
+            .map(|fd| fd.name.clone())
+            .collect();
+        if test_fns.is_empty() {
+            continue;
+        }
+        let canon = fs::canonicalize(f).map_err(|e| e.to_string())?;
+        let runner_php = tmp_dir.join(format!("runner_{}.php", sanitize_module_name(f)));
+        let runner_bin = tmp_dir.join(format!(
+            "runner_{}{}",
+            sanitize_module_name(f),
+            if cfg!(windows) { ".exe" } else { "" }
+        ));
+        let mut src = format!("<?php\nrequire_once \"{}\";\n", canon.to_string_lossy().replace('\\', "/"));
+        src.push_str("$_vphp_pass = 0;\n$_vphp_fail = 0;\n");
+        for tf in &test_fns {
+            src.push_str(&format!(
+                "try {{ {}(); echo \"  [PASS] {}\\n\"; $_vphp_pass += 1; }} catch (Exception $_e) {{ echo \"  [FAIL] {}: \" . $_e . \"\\n\"; $_vphp_fail += 1; }}\n",
+                tf, tf, tf
+            ));
+        }
+        src.push_str("echo \"Summary: \" . to_string($_vphp_pass) . \" passed, \" . to_string($_vphp_fail) . \" failed\\n\";\n");
+        src.push_str("if ($_vphp_fail > 0) { throw new Exception(\"Tests failed\"); }\n");
+        fs::write(&runner_php, src).map_err(|e| e.to_string())?;
+
+        println!("[vphpc test] Running {} ({} test(s))...", f.display(), test_fns.len());
+        let target_os = if cfg!(windows) { "windows" } else { "linux" };
+        build_binary(&runner_php, &runner_bin, false, "-O1", false, target_os, &[], &[], false)?;
+        let status = Command::new(&runner_bin).status().map_err(|e| e.to_string())?;
+        let _ = fs::remove_file(&runner_php);
+        let _ = fs::remove_file(&runner_bin);
+        if status.success() {
+            passed_files += 1;
+        } else {
+            failed_files += 1;
+        }
+    }
+    let _ = fs::remove_dir_all(&tmp_dir);
+    Ok((passed_files, failed_files))
+}
+
 fn print_usage() {
-    eprintln!("VPHP Compiler v{} (Self-Contained Rust -> C++20 Native PHP 8 + Watch + Native TLS/SMTP)", VPHP_VERSION);
+    eprintln!("VPHP Compiler v{} (Self-Contained Rust -> C++20 Native PHP 8.x + PSR-4 + Test/Check/Fmt CLI)", VPHP_VERSION);
     eprintln!("Usage:");
     eprintln!("  vphpc init  [dir]                                                      Create a starter VPHP project");
-    eprintln!("  vphpc build [file.php] [-o <out>] [--config <file.cfg>] [--prod] [--target linux|windows] [--keep-cpp]");
+    eprintln!("  vphpc check [file.php] [--config <file.cfg>]                           Instant syntax & type check (no g++)");
+    eprintln!("  vphpc test  [file.php|dir]                                             Run test_*() unit tests natively");
+    eprintln!("  vphpc fmt   <file.php>                                                 Format PHP source file");
+    eprintln!("  vphpc build [file.php] [-o <out>] [--config <file.cfg>] [--prod] [--no-cache] [--target linux|windows] [--keep-cpp]");
     eprintln!("  vphpc watch [file.php] [-o <out>] [--config <file.cfg>] [--prod]       Auto-rebuild on .php file changes");
     eprintln!("  vphpc run   [file.php] [--config <file.cfg>]");
     eprintln!("  vphpc emit  [file.php] [-o <out.cpp>] [--config <file.cfg>]");
@@ -580,6 +770,53 @@ fn main() -> ExitCode {
     };
 
     match cmd {
+        "check" => {
+            let t0 = Instant::now();
+            match parse_program_from_entry(&php_path) {
+                Ok(prog) => {
+                    println!(
+                        "[vphpc v{}] OK — {} ({} classes, {} enums, {} interfaces, {} functions) in {:.2}ms",
+                        VPHP_VERSION,
+                        php_path.display(),
+                        prog.classes.len(),
+                        prog.enums.len(),
+                        prog.interfaces.len(),
+                        prog.functions.len(),
+                        t0.elapsed().as_secs_f64() * 1000.0
+                    );
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("[vphpc] {}", e);
+                    ExitCode::from(1)
+                }
+            }
+        }
+        "test" => {
+            let target = php_path.clone();
+            match run_test_suite(&target, &out_dir) {
+                Ok((passed, failed)) => {
+                    println!("[vphpc test] Suites: {} passed, {} failed", passed, failed);
+                    if failed > 0 { ExitCode::from(1) } else { ExitCode::SUCCESS }
+                }
+                Err(e) => {
+                    eprintln!("[vphpc test] {}", e);
+                    ExitCode::from(1)
+                }
+            }
+        }
+        "fmt" => {
+            match format_php_file(&php_path) {
+                Ok(lines) => {
+                    println!("[vphpc fmt] Formatted {} ({} lines)", php_path.display(), lines);
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("[vphpc fmt] {}", e);
+                    ExitCode::from(1)
+                }
+            }
+        }
         "emit" => {
             if let Some(dir) = php_path.parent() {
                 let target_dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };

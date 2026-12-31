@@ -56,13 +56,13 @@ fn collect_expr_calls(expr: &Expr, calls: &mut HashSet<String>) {
                 collect_expr_calls(a, calls);
             }
         }
-        Expr::MethodCall { target, args, .. } => {
+        Expr::MethodCall { target, args, .. } | Expr::NullSafeCall { target, args, .. } => {
             collect_expr_calls(target, calls);
             for a in args {
                 collect_expr_calls(a, calls);
             }
         }
-        Expr::PropAccess { target, .. } => collect_expr_calls(target, calls),
+        Expr::PropAccess { target, .. } | Expr::NullSafeProp { target, .. } => collect_expr_calls(target, calls),
         Expr::ArrayLit { entries } => {
             for (k, v) in entries {
                 if let Some(ke) = k {
@@ -77,6 +77,11 @@ fn collect_expr_calls(expr: &Expr, calls: &mut HashSet<String>) {
         }
         Expr::ArrowFn { body, .. } => {
             collect_expr_calls(body, calls);
+        }
+        Expr::Closure { body, .. } => {
+            for s in body {
+                collect_stmt_calls(s, calls);
+            }
         }
         Expr::MatchExpr { subject, arms, default_arm } => {
             collect_expr_calls(subject, calls);
@@ -158,12 +163,16 @@ fn collect_stmt_calls(stmt: &Stmt, calls: &mut HashSet<String>) {
         Stmt::TryCatch {
             try_body,
             catch_body,
+            finally_body,
             ..
         } => {
             for s in try_body {
                 collect_stmt_calls(s, calls);
             }
             for s in catch_body {
+                collect_stmt_calls(s, calls);
+            }
+            for s in finally_body {
                 collect_stmt_calls(s, calls);
             }
         }

@@ -19,6 +19,7 @@
 #include <memory>
 #include <mutex>
 #include <queue>
+#include <regex>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -1121,6 +1122,97 @@ inline void handle_graceful_signal(int sig) {
 inline void handle_fatal_signal(int sig) {
     std::cerr << "\n[vphp][CRASH] Фатальный сигнал " << sig << " | PHP стек: " << php_backtrace() << "\n" << std::flush;
     std::_Exit(128 + sig);
+}
+
+// ---- VPHP v1.3.0: ScopeGuard (finally), EnumCase, Closures/HOF & Regex Stdlib ----
+template <typename F>
+struct ScopeGuard {
+    F fn;
+    explicit ScopeGuard(F&& f) : fn(std::forward<F>(f)) {}
+    ~ScopeGuard() { fn(); }
+};
+
+template <typename F>
+inline ScopeGuard<F> make_scope_guard(F&& f) {
+    return ScopeGuard<F>(std::forward<F>(f));
+}
+
+template <typename T>
+struct EnumCase {
+    std::string prop_name;
+    T prop_value;
+    const EnumCase* operator->() const { return this; }
+    bool operator==(const EnumCase& o) const { return prop_name == o.prop_name && prop_value == o.prop_value; }
+    bool operator!=(const EnumCase& o) const { return !(*this == o); }
+    bool operator==(const T& v) const { return prop_value == v; }
+    bool operator!=(const T& v) const { return prop_value != v; }
+};
+
+template <typename T>
+inline std::string to_string(const EnumCase<T>& e) {
+    return to_string(e.prop_value);
+}
+
+template <typename Fn, typename T>
+inline auto array_reduce(const Array& arr, Fn&& fn, T initial) {
+    auto acc = initial;
+    for (const auto& [_, v] : arr.entries) {
+        acc = fn(acc, v);
+    }
+    return acc;
+}
+
+inline bool array_key_exists(const std::string& key, const Array& arr) {
+    for (const auto& [k, _] : arr.entries) {
+        if (k == key) return true;
+    }
+    return false;
+}
+
+inline std::regex compile_php_regex(const std::string& php_pat) {
+    if (php_pat.size() >= 2) {
+        char delim = php_pat[0];
+        auto last = php_pat.rfind(delim);
+        if (last != std::string::npos && last > 0) {
+            std::string body = php_pat.substr(1, last - 1);
+            std::string flags = php_pat.substr(last + 1);
+            auto syntax = std::regex::ECMAScript;
+            if (flags.find('i') != std::string::npos) syntax |= std::regex::icase;
+            return std::regex(body, syntax);
+        }
+    }
+    return std::regex(php_pat, std::regex::ECMAScript);
+}
+
+inline int64_t preg_match(const std::string& pattern, const std::string& subject) {
+    try {
+        return std::regex_search(subject, compile_php_regex(pattern)) ? 1 : 0;
+    } catch (...) {
+        return 0;
+    }
+}
+
+inline std::string preg_replace(const std::string& pattern, const std::string& replacement, const std::string& subject) {
+    try {
+        return std::regex_replace(subject, compile_php_regex(pattern), replacement);
+    } catch (...) {
+        return subject;
+    }
+}
+
+template <typename A, typename B>
+inline void assert_eq(const A& actual, const B& expected, const std::string& msg = "") {
+    std::string sa = to_string(actual);
+    std::string se = to_string(expected);
+    if (sa != se) {
+        throw PhpException((msg.empty() ? "Assertion failed" : msg) + ": expected '" + se + "', got '" + sa + "'");
+    }
+}
+
+inline void assert_true(bool cond, const std::string& msg = "") {
+    if (!cond) {
+        throw PhpException(msg.empty() ? "Assertion failed: expected true" : msg);
+    }
 }
 
 inline void install_runtime_guards() {

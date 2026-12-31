@@ -3,6 +3,10 @@ use std::fmt;
 #[derive(Debug, Clone, PartialEq)]
 pub enum TokenKind {
     // Keywords
+    Declare,
+    Namespace,
+    Enum,
+    Readonly,
     Function,
     Class,
     Interface,
@@ -34,6 +38,7 @@ pub enum TokenKind {
     Default,
     Try,
     Catch,
+    Finally,
     Throw,
     True,
     False,
@@ -93,11 +98,13 @@ pub enum TokenKind {
     Shl,
     Shr,
     Bang,
-    Arrow,       // ->
-    FatArrow,    // =>
-    DoubleColon, // ::
-    Question,    // ?
-    NullCoalesce,// ??
+    Arrow,        // ->
+    NullSafeArrow,// ?->
+    FatArrow,     // =>
+    DoubleColon,  // ::
+    Question,     // ?
+    NullCoalesce, // ??
+    Backslash,    // \
 
     // Delimiters
     LParen,
@@ -134,6 +141,7 @@ impl fmt::Display for LexError {
 }
 
 pub fn tokenize(source: &str) -> Result<Vec<Token>, LexError> {
+    let source = source.trim_start_matches('\u{FEFF}');
     let chars: Vec<char> = source.chars().collect();
     let n = chars.len();
     let mut i = 0;
@@ -347,6 +355,10 @@ pub fn tokenize(source: &str) -> Result<Vec<Token>, LexError> {
                 "interface" => TokenKind::Interface,
                 "implements" => TokenKind::Implements,
                 "trait" => TokenKind::Trait,
+                "declare" => TokenKind::Declare,
+                "namespace" => TokenKind::Namespace,
+                "enum" => TokenKind::Enum,
+                "readonly" => TokenKind::Readonly,
                 "use" => TokenKind::Use,
                 "fn" => TokenKind::Fn,
                 "match" => TokenKind::Match,
@@ -373,6 +385,7 @@ pub fn tokenize(source: &str) -> Result<Vec<Token>, LexError> {
                 "default" => TokenKind::Default,
                 "try" => TokenKind::Try,
                 "catch" => TokenKind::Catch,
+                "finally" => TokenKind::Finally,
                 "throw" => TokenKind::Throw,
                 "true" => TokenKind::True,
                 "false" => TokenKind::False,
@@ -398,6 +411,7 @@ pub fn tokenize(source: &str) -> Result<Vec<Token>, LexError> {
                 "!==" => Some(TokenKind::StrictNeq),
                 "<<=" => Some(TokenKind::ShlAssign),
                 ">>=" => Some(TokenKind::ShrAssign),
+                "?->" => Some(TokenKind::NullSafeArrow),
                 _ => None,
             };
             if let Some(kind) = k3 {
@@ -471,6 +485,7 @@ pub fn tokenize(source: &str) -> Result<Vec<Token>, LexError> {
             ',' => TokenKind::Comma,
             ':' => TokenKind::Colon,
             '?' => TokenKind::Question,
+            '\\' => TokenKind::Backslash,
             _ => {
                 return Err(LexError {
                     message: format!("Unexpected character '{}'", ch),

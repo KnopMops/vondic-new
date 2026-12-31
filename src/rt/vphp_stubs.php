@@ -119,4 +119,14 @@ if (false) {
     function arena_alloc_str(string $s): string { return ""; }
     function php_backtrace(): string { return ""; }
     function shutdown_requested(): bool { return false; }
+
+    // --- VPHP v1.3.0: Higher-Order Array, Regex & Test Assertion Stdlib ---
+    function array_map(callable $fn, array $arr): array { return []; }
+    function array_filter(array $arr, callable $fn): array { return []; }
+    function array_reduce(array $arr, callable $fn, mixed $initial): mixed { return $initial; }
+    function array_key_exists(string $key, array $arr): bool { return false; }
+    function preg_match(string $pattern, string $subject): int { return 0; }
+    function preg_replace(string $pattern, string $replacement, string $subject): string { return ""; }
+    function assert_eq(mixed $actual, mixed $expected, string $msg = ""): void {}
+    function assert_true(bool $cond, string $msg = ""): void {}
 }

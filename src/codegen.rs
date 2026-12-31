@@ -31,6 +31,7 @@ pub struct CppCodeGen<'a> {
     scopes: Vec<HashSet<String>>,
     interface_names: HashSet<String>,
     class_names: HashSet<String>,
+    enum_types: BTreeMap<String, String>,
     func_names: HashSet<String>,
     in_method: bool,
 }
@@ -39,6 +40,17 @@ impl<'a> CppCodeGen<'a> {
     pub fn new(program: &'a Program) -> Self {
         let interface_names = program.interfaces.iter().map(|i| i.name.clone()).collect();
         let class_names = program.classes.iter().map(|c| c.name.clone()).collect();
+        let enum_types = program
+            .enums
+            .iter()
+            .map(|e| {
+                let bt = match e.backing_type.as_deref() {
+                    Some("int") => "int64_t".to_string(),
+                    _ => "std::string".to_string(),
+                };
+                (e.name.clone(), bt)
+            })
+            .collect();
         let func_names = program.functions.iter().map(|f| f.name.clone()).collect();
         Self {
             program,
@@ -47,6 +59,7 @@ impl<'a> CppCodeGen<'a> {
             scopes: Vec::new(),
             interface_names,
             class_names,
+            enum_types,
             func_names,
             in_method: false,
         }
@@ -90,6 +103,7 @@ impl<'a> CppCodeGen<'a> {
             "auto" => "auto".into(),
             other if self.class_names.contains(other) => format!("std::shared_ptr<Cls_{}>", other),
             other if self.interface_names.contains(other) => format!("std::shared_ptr<Iface_{}>", other),
+            other if self.enum_types.contains_key(other) => format!("vphp::EnumCase<{}>", self.enum_types[other]),
             other => other.into(),
         }
     }
@@ -195,6 +209,41 @@ impl<'a> CppCodeGen<'a> {
             for m in &iface.methods {
                 self.emit(&format!("virtual {} = 0;", self.func_sig(m, true, true)));
             }
+            self.indent -= 1;
+            self.emit("};");
+            self.emit("");
+        }
+
+        // Emit enums (PHP 8.1 pure & backed enums)
+        for en in &self.program.enums {
+            let bt = match en.backing_type.as_deref() {
+                Some("int") => "int64_t",
+                _ => "std::string",
+            };
+            self.emit(&format!("struct Cls_{} {{", en.name));
+            self.indent += 1;
+            for (cname, val_opt) in &en.cases {
+                let val_cpp = match val_opt {
+                    Some(v) => self.gen_expr(v),
+                    None => format!("std::string(\"{}\")", escape_cpp_str(cname)),
+                };
+                self.emit(&format!(
+                    "static inline const vphp::EnumCase<{}> CONST_{}{{\"{}\", {}}};",
+                    bt,
+                    cname,
+                    escape_cpp_str(cname),
+                    val_cpp
+                ));
+            }
+            let case_vals: Vec<String> = en
+                .cases
+                .iter()
+                .map(|(cname, _)| format!("vphp::to_string(CONST_{})", cname))
+                .collect();
+            self.emit(&format!(
+                "static vphp::Array m_cases() {{ return vphp::Array::from_list({{{}}}); }}",
+                case_vals.join(", ")
+            ));
             self.indent -= 1;
             self.emit("};");
             self.emit("");
@@ -469,7 +518,20 @@ impl<'a> CppCodeGen<'a> {
                 self.indent -= 1;
                 self.emit("}");
             }
-            Stmt::TryCatch { try_body, catch_var, catch_body } => {
+            Stmt::TryCatch { try_body, catch_var, catch_body, finally_body } => {
+                if !finally_body.is_empty() {
+                    self.emit("{");
+                    self.indent += 1;
+                    self.emit("auto _vphp_fin = vphp::make_scope_guard([&]() {");
+                    self.indent += 1;
+                    self.push_scope([]);
+                    for s in finally_body {
+                        self.gen_stmt(s);
+                    }
+                    self.pop_scope();
+                    self.indent -= 1;
+                    self.emit("});");
+                }
                 self.emit("try {");
                 self.indent += 1;
                 self.push_scope([]);
@@ -478,16 +540,24 @@ impl<'a> CppCodeGen<'a> {
                 }
                 self.pop_scope();
                 self.indent -= 1;
-                self.emit("} catch (const vphp::PhpException& _vphp_ex) {");
-                self.indent += 1;
-                self.push_scope([catch_var.clone()]);
-                self.emit(&format!("std::string v_{} = _vphp_ex.message;", catch_var));
-                for s in catch_body {
-                    self.gen_stmt(s);
+                if !catch_body.is_empty() {
+                    self.emit("} catch (const vphp::PhpException& _vphp_ex) {");
+                    self.indent += 1;
+                    self.push_scope([catch_var.clone()]);
+                    self.emit(&format!("std::string v_{} = _vphp_ex.message;", catch_var));
+                    for s in catch_body {
+                        self.gen_stmt(s);
+                    }
+                    self.pop_scope();
+                    self.indent -= 1;
+                    self.emit("}");
+                } else {
+                    self.emit("} catch (...) { throw; }");
                 }
-                self.pop_scope();
-                self.indent -= 1;
-                self.emit("}");
+                if !finally_body.is_empty() {
+                    self.indent -= 1;
+                    self.emit("}");
+                }
             }
             Stmt::Throw(expr) => {
                 let expr_s = self.gen_expr(expr);
@@ -619,6 +689,25 @@ impl<'a> CppCodeGen<'a> {
                 let args_s: Vec<String> = args.iter().map(|a| self.gen_expr(a)).collect();
                 format!("{}->m_{}({})", self.gen_target_ptr(target), method, args_s.join(", "))
             }
+            Expr::NullSafeProp { target, prop } => {
+                format!(
+                    "([&]() {{ auto _ns = {}; return _ns ? _ns->prop_{} : decltype(_ns->prop_{}){{}}; }}())",
+                    self.gen_target_ptr(target),
+                    prop,
+                    prop
+                )
+            }
+            Expr::NullSafeCall { target, method, args } => {
+                let args_s: Vec<String> = args.iter().map(|a| self.gen_expr(a)).collect();
+                format!(
+                    "([&]() {{ auto _ns = {}; return _ns ? _ns->m_{}({}) : decltype(_ns->m_{}({})){{}}; }}())",
+                    self.gen_target_ptr(target),
+                    method,
+                    args_s.join(", "),
+                    method,
+                    args_s.join(", ")
+                )
+            }
             Expr::NewObj { class_name, args } => {
                 let args_s: Vec<String> = args.iter().map(|a| self.gen_expr(a)).collect();
                 if class_name == "Exception" {
@@ -659,6 +748,20 @@ impl<'a> CppCodeGen<'a> {
             Expr::ArrowFn { params, body } => {
                 let ps: Vec<String> = params.iter().map(|p| self.map_param(p, true)).collect();
                 format!("[&]({}) {{ return {}; }}", ps.join(", "), self.gen_expr(body))
+            }
+            Expr::Closure { params, uses, body } => {
+                let ps: Vec<String> = params.iter().map(|p| self.map_param(p, true)).collect();
+                let mut sub = CppCodeGen::new(self.program);
+                sub.in_method = self.in_method;
+                let mut initial_vars: Vec<String> = params.iter().map(|p| p.name.clone()).collect();
+                initial_vars.extend(uses.iter().cloned());
+                sub.push_scope(initial_vars);
+                for s in body {
+                    sub.gen_stmt(s);
+                }
+                sub.pop_scope();
+                let body_s = sub.lines.join(" ");
+                format!("[=]({}) mutable {{ {} }}", ps.join(", "), body_s)
             }
             Expr::MatchExpr { subject, arms, default_arm } => {
                 let mut code = format!("[&]() {{ auto __mv = {}; ", self.gen_expr(subject));

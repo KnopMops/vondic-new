@@ -1,8 +1,8 @@
 [package]
 name = "vphpc"
-version = "1.2.0"
+version = "1.3.0"
 edition = "2021"
-description = "VPHP v1.2.0 — KPHP-inspired PHP 8 to native C++20 compiler (Value/mixed, bitwise ops, type checker, Request Arena, fork/wait async, crash traces, incremental parallel builds)"
+description = "VPHP v1.3.0 — PHP 8.x to native C++20 compiler (PSR-4, Enums, Closures, Promotion, Match, Finally, Null-safe, Multi-TU, RequestArena, Futures, Test/Check/Fmt CLI)"
 
 [profile.release]
 opt-level = 3

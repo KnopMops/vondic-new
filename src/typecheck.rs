@@ -28,6 +28,13 @@ pub fn check_program(program: &Program) -> Result<(), String> {
         }
     }
 
+    let mut enum_names: HashSet<&str> = HashSet::new();
+    for en in &program.enums {
+        if !enum_names.insert(en.name.as_str()) {
+            errors.push(format!("Duplicate enum declaration '{}'", en.name));
+        }
+    }
+
     // Function signature table: name -> (min_args, max_args)
     let mut fn_arities: HashMap<&str, (usize, usize)> = HashMap::new();
     for f in &program.functions {
@@ -97,14 +104,14 @@ pub fn check_program(program: &Program) -> Result<(), String> {
         }
 
         for m in &cls.methods {
-            check_stmts(&m.body, 0, &class_map, &fn_arities, &mut errors);
+            check_stmts(&m.body, 0, &class_map, &enum_names, &fn_arities, &mut errors);
         }
     }
 
     for f in &program.functions {
-        check_stmts(&f.body, 0, &class_map, &fn_arities, &mut errors);
+        check_stmts(&f.body, 0, &class_map, &enum_names, &fn_arities, &mut errors);
     }
-    check_stmts(&program.statements, 0, &class_map, &fn_arities, &mut errors);
+    check_stmts(&program.statements, 0, &class_map, &enum_names, &fn_arities, &mut errors);
 
     if errors.is_empty() {
         Ok(())
@@ -117,6 +124,7 @@ fn check_stmts(
     stmts: &[Stmt],
     loop_depth: usize,
     classes: &HashMap<&str, &ClassDecl>,
+    enums: &HashSet<&str>,
     fn_arities: &HashMap<&str, (usize, usize)>,
     errors: &mut Vec<String>,
 ) {
@@ -124,65 +132,66 @@ fn check_stmts(
         match stmt {
             Stmt::Break if loop_depth == 0 => errors.push("'break' used outside of loop/switch".into()),
             Stmt::Continue if loop_depth == 0 => errors.push("'continue' used outside of loop".into()),
-            Stmt::VarAssign { value, .. } => check_expr(value, classes, fn_arities, errors),
+            Stmt::VarAssign { value, .. } => check_expr(value, classes, enums, fn_arities, errors),
             Stmt::PropAssign { target, value, .. } => {
-                check_expr(target, classes, fn_arities, errors);
-                check_expr(value, classes, fn_arities, errors);
+                check_expr(target, classes, enums, fn_arities, errors);
+                check_expr(value, classes, enums, fn_arities, errors);
             }
             Stmt::IndexAssign { target, index, value } => {
-                check_expr(target, classes, fn_arities, errors);
+                check_expr(target, classes, enums, fn_arities, errors);
                 if let Some(i) = index {
-                    check_expr(i, classes, fn_arities, errors);
+                    check_expr(i, classes, enums, fn_arities, errors);
                 }
-                check_expr(value, classes, fn_arities, errors);
+                check_expr(value, classes, enums, fn_arities, errors);
             }
             Stmt::Echo(vals) => {
                 for v in vals {
-                    check_expr(v, classes, fn_arities, errors);
+                    check_expr(v, classes, enums, fn_arities, errors);
                 }
             }
             Stmt::Return(Some(e)) | Stmt::Throw(e) | Stmt::ExprStmt(e) => {
-                check_expr(e, classes, fn_arities, errors);
+                check_expr(e, classes, enums, fn_arities, errors);
             }
             Stmt::If { branches, else_body } => {
                 for (cond, body) in branches {
-                    check_expr(cond, classes, fn_arities, errors);
-                    check_stmts(body, loop_depth, classes, fn_arities, errors);
+                    check_expr(cond, classes, enums, fn_arities, errors);
+                    check_stmts(body, loop_depth, classes, enums, fn_arities, errors);
                 }
-                check_stmts(else_body, loop_depth, classes, fn_arities, errors);
+                check_stmts(else_body, loop_depth, classes, enums, fn_arities, errors);
             }
             Stmt::Switch { expr, cases } => {
-                check_expr(expr, classes, fn_arities, errors);
+                check_expr(expr, classes, enums, fn_arities, errors);
                 for (pat, body) in cases {
                     if let Some(p) = pat {
-                        check_expr(p, classes, fn_arities, errors);
+                        check_expr(p, classes, enums, fn_arities, errors);
                     }
-                    check_stmts(body, loop_depth + 1, classes, fn_arities, errors);
+                    check_stmts(body, loop_depth + 1, classes, enums, fn_arities, errors);
                 }
             }
-            Stmt::TryCatch { try_body, catch_body, .. } => {
-                check_stmts(try_body, loop_depth, classes, fn_arities, errors);
-                check_stmts(catch_body, loop_depth, classes, fn_arities, errors);
+            Stmt::TryCatch { try_body, catch_body, finally_body, .. } => {
+                check_stmts(try_body, loop_depth, classes, enums, fn_arities, errors);
+                check_stmts(catch_body, loop_depth, classes, enums, fn_arities, errors);
+                check_stmts(finally_body, loop_depth, classes, enums, fn_arities, errors);
             }
             Stmt::While { cond, body } => {
-                check_expr(cond, classes, fn_arities, errors);
-                check_stmts(body, loop_depth + 1, classes, fn_arities, errors);
+                check_expr(cond, classes, enums, fn_arities, errors);
+                check_stmts(body, loop_depth + 1, classes, enums, fn_arities, errors);
             }
             Stmt::For { init, cond, step, body } => {
                 if let Some(i) = init {
-                    check_stmts(&[i.as_ref().clone()], loop_depth + 1, classes, fn_arities, errors);
+                    check_stmts(&[i.as_ref().clone()], loop_depth + 1, classes, enums, fn_arities, errors);
                 }
                 if let Some(c) = cond {
-                    check_expr(c, classes, fn_arities, errors);
+                    check_expr(c, classes, enums, fn_arities, errors);
                 }
                 if let Some(s) = step {
-                    check_stmts(&[s.as_ref().clone()], loop_depth + 1, classes, fn_arities, errors);
+                    check_stmts(&[s.as_ref().clone()], loop_depth + 1, classes, enums, fn_arities, errors);
                 }
-                check_stmts(body, loop_depth + 1, classes, fn_arities, errors);
+                check_stmts(body, loop_depth + 1, classes, enums, fn_arities, errors);
             }
             Stmt::Foreach { iterable, body, .. } => {
-                check_expr(iterable, classes, fn_arities, errors);
-                check_stmts(body, loop_depth + 1, classes, fn_arities, errors);
+                check_expr(iterable, classes, enums, fn_arities, errors);
+                check_stmts(body, loop_depth + 1, classes, enums, fn_arities, errors);
             }
             _ => {}
         }
@@ -192,26 +201,27 @@ fn check_stmts(
 fn check_expr(
     expr: &Expr,
     classes: &HashMap<&str, &ClassDecl>,
+    enums: &HashSet<&str>,
     fn_arities: &HashMap<&str, (usize, usize)>,
     errors: &mut Vec<String>,
 ) {
     match expr {
-        Expr::Unary { operand, .. } => check_expr(operand, classes, fn_arities, errors),
+        Expr::Unary { operand, .. } => check_expr(operand, classes, enums, fn_arities, errors),
         Expr::Binary { left, right, .. } | Expr::NullCoalesce { left, right } => {
-            check_expr(left, classes, fn_arities, errors);
-            check_expr(right, classes, fn_arities, errors);
+            check_expr(left, classes, enums, fn_arities, errors);
+            check_expr(right, classes, enums, fn_arities, errors);
         }
         Expr::Ternary { cond, then_expr, else_expr } => {
-            check_expr(cond, classes, fn_arities, errors);
-            check_expr(then_expr, classes, fn_arities, errors);
-            check_expr(else_expr, classes, fn_arities, errors);
+            check_expr(cond, classes, enums, fn_arities, errors);
+            check_expr(then_expr, classes, enums, fn_arities, errors);
+            check_expr(else_expr, classes, enums, fn_arities, errors);
         }
         Expr::NewObj { class_name, args } => {
             if class_name != "Exception" && !classes.contains_key(class_name.as_str()) {
                 errors.push(format!("Instantiation of unknown class '{}'", class_name));
             }
             for a in args {
-                check_expr(a, classes, fn_arities, errors);
+                check_expr(a, classes, enums, fn_arities, errors);
             }
         }
         Expr::Call { name, args } => {
@@ -224,53 +234,56 @@ fn check_expr(
                 }
             }
             for a in args {
-                check_expr(a, classes, fn_arities, errors);
+                check_expr(a, classes, enums, fn_arities, errors);
             }
         }
         Expr::StaticCall { class_name, args, .. } => {
-            if !classes.contains_key(class_name.as_str()) {
-                errors.push(format!("Static call on unknown class '{}'", class_name));
+            if !classes.contains_key(class_name.as_str()) && !enums.contains(class_name.as_str()) {
+                errors.push(format!("Static call on unknown class/enum '{}'", class_name));
             }
             for a in args {
-                check_expr(a, classes, fn_arities, errors);
+                check_expr(a, classes, enums, fn_arities, errors);
             }
         }
-        Expr::MethodCall { target, args, .. } => {
-            check_expr(target, classes, fn_arities, errors);
+        Expr::MethodCall { target, args, .. } | Expr::NullSafeCall { target, args, .. } => {
+            check_expr(target, classes, enums, fn_arities, errors);
             for a in args {
-                check_expr(a, classes, fn_arities, errors);
+                check_expr(a, classes, enums, fn_arities, errors);
             }
         }
-        Expr::PropAccess { target, .. } => check_expr(target, classes, fn_arities, errors),
+        Expr::PropAccess { target, .. } | Expr::NullSafeProp { target, .. } => {
+            check_expr(target, classes, enums, fn_arities, errors);
+        }
         Expr::ArrayLit { entries } => {
             for (k, v) in entries {
                 if let Some(ke) = k {
-                    check_expr(ke, classes, fn_arities, errors);
+                    check_expr(ke, classes, enums, fn_arities, errors);
                 }
-                check_expr(v, classes, fn_arities, errors);
+                check_expr(v, classes, enums, fn_arities, errors);
             }
         }
         Expr::Index { target, index } => {
-            check_expr(target, classes, fn_arities, errors);
-            check_expr(index, classes, fn_arities, errors);
+            check_expr(target, classes, enums, fn_arities, errors);
+            check_expr(index, classes, enums, fn_arities, errors);
         }
-        Expr::ArrowFn { body, .. } => check_expr(body, classes, fn_arities, errors),
+        Expr::ArrowFn { body, .. } => check_expr(body, classes, enums, fn_arities, errors),
+        Expr::Closure { body, .. } => check_stmts(body, 0, classes, enums, fn_arities, errors),
         Expr::MatchExpr { subject, arms, default_arm } => {
-            check_expr(subject, classes, fn_arities, errors);
+            check_expr(subject, classes, enums, fn_arities, errors);
             for (conds, res) in arms {
                 for c in conds {
-                    check_expr(c, classes, fn_arities, errors);
+                    check_expr(c, classes, enums, fn_arities, errors);
                 }
-                check_expr(res, classes, fn_arities, errors);
+                check_expr(res, classes, enums, fn_arities, errors);
             }
             if let Some(d) = default_arm {
-                check_expr(d, classes, fn_arities, errors);
+                check_expr(d, classes, enums, fn_arities, errors);
             }
         }
         Expr::ClosureCall { callee, args } => {
-            check_expr(callee, classes, fn_arities, errors);
+            check_expr(callee, classes, enums, fn_arities, errors);
             for a in args {
-                check_expr(a, classes, fn_arities, errors);
+                check_expr(a, classes, enums, fn_arities, errors);
             }
         }
         _ => {}

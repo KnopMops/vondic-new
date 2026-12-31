@@ -2,9 +2,17 @@
 pub struct Program {
     pub interfaces: Vec<InterfaceDecl>,
     pub traits: Vec<TraitDecl>,
+    pub enums: Vec<EnumDecl>,
     pub classes: Vec<ClassDecl>,
     pub functions: Vec<FuncDecl>,
     pub statements: Vec<Stmt>,
+}
+
+#[derive(Debug, Clone)]
+pub struct EnumDecl {
+    pub name: String,
+    pub backing_type: Option<String>,
+    pub cases: Vec<(String, Option<Expr>)>,
 }
 
 #[derive(Debug, Clone)]
@@ -23,6 +31,7 @@ pub struct TraitDecl {
 #[derive(Debug, Clone)]
 pub struct ClassDecl {
     pub name: String,
+    #[allow(dead_code)]
     pub module: String,
     pub parent: Option<String>,
     pub implements: Vec<String>,
@@ -37,6 +46,8 @@ pub struct PropDecl {
     pub name: String,
     pub type_name: String,
     pub is_static: bool,
+    #[allow(dead_code)]
+    pub is_readonly: bool,
     pub default: Option<Expr>,
 }
 
@@ -78,6 +89,7 @@ pub enum Stmt {
         try_body: Vec<Stmt>,
         catch_var: String,
         catch_body: Vec<Stmt>,
+        finally_body: Vec<Stmt>,
     },
     Throw(Expr),
     While {
@@ -116,10 +128,13 @@ pub enum Expr {
     StaticConst { class_name: String, name: String },
     MethodCall { target: Box<Expr>, method: String, args: Vec<Expr> },
     PropAccess { target: Box<Expr>, prop: String },
+    NullSafeCall { target: Box<Expr>, method: String, args: Vec<Expr> },
+    NullSafeProp { target: Box<Expr>, prop: String },
     NewObj { class_name: String, args: Vec<Expr> },
     ArrayLit { entries: Vec<(Option<Expr>, Expr)> },
     Index { target: Box<Expr>, index: Box<Expr> },
     ArrowFn { params: Vec<Param>, body: Box<Expr> },
+    Closure { params: Vec<Param>, uses: Vec<String>, body: Vec<Stmt> },
     MatchExpr { subject: Box<Expr>, arms: Vec<(Vec<Expr>, Expr)>, default_arm: Option<Box<Expr>> },
     ClosureCall { callee: Box<Expr>, args: Vec<Expr> },
 }

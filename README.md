@@ -1,6 +1,14 @@
-# VPHP Compiler (`vphpc` v1.2.0)
+# VPHP Compiler (`vphpc` v1.3.0)
 
-Нативный компилятор PHP -> C++20 -> одиночный исполняемый бинарник (Windows x64 / Linux x64) с автогенерируемым встроенным рантаймом (HTTP + WebSocket + PostgreSQL + Apache Kafka + Native TLS SMTP + Argon2/JWT/AEAD) и нулевыми внешними зависимостями.
+Нативный компилятор PHP 8.x -> C++20 -> одиночный исполняемый бинарник (Windows x64 / Linux x64) с автогенерируемым встроенным рантаймом (HTTP + WebSocket + PostgreSQL + Apache Kafka + Native TLS SMTP + Argon2/JWT/AEAD) и нулевыми внешними зависимостями.
+
+### Новое в v1.3.0 (PHP 8.x совместимость + DX CLI)
+- **Совместимость с PHP 8.1–8.4:** `declare(strict_types=1)`, `namespace` / `use` (с автозагрузкой **PSR-4** из `composer.json`), чистые и backed **`enum`** (`Role::Admin->value`, `Role::cases()`), `match`, constructor property promotion + `readonly`, полноценные замыкания `function(...) use (...) { ... }`, `try / catch / finally`, null-safe `?->`, nullable `?T` и union-типы `T1|T2|null`
+- **Стандартная библиотека:** `array_map`, `array_filter`, `array_reduce`, `array_key_exists`, `preg_match`, `preg_replace`, `assert_eq`, `assert_true`
+- **DX CLI в одном бинарнике:**
+  - `vphpc check [file.php]` — мгновенная проверка синтаксиса и типов без запуска `g++` (с rustc-подобной подсветкой строки ошибки)
+  - `vphpc test [file.php|dir]` — встроенный нативный тест-раннер для функций `test_*()`
+  - `vphpc fmt <file.php>` — автоформаттер PHP-кода
 
 ### Новое в v1.2.0 (по мотивам KPHP)
 - **Pre-C++ статический type/semantic checker** (`src/typecheck.rs`) — проверка деклараций, иерархии классов, трейтов, интерфейсов, арности вызовов и циклов до запуска `g++`
