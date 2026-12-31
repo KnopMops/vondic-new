@@ -97,6 +97,8 @@ export function SupportPage({ onNavigate }: { onNavigate: (path: string) => void
   const dark = theme === 'dark';
 
   const [role, setRole] = useState<'admin' | 'user'>('user');
+  const [adminMode, setAdminMode] = useState<'admin' | 'user'>('admin');
+  const isAdminView = role === 'admin' && adminMode === 'admin';
   const [myIp, setMyIp] = useState('');
   const [myLocation, setMyLocation] = useState('');
   const [vpnWarning, setVpnWarning] = useState(false);
@@ -488,7 +490,16 @@ export function SupportPage({ onNavigate }: { onNavigate: (path: string) => void
     }
   }
 
-  const filteredTickets = tickets.filter((t) => {
+  const baseTickets = isAdminView
+    ? tickets
+    : tickets.filter(
+        (t) =>
+          (active?.username && t.username.toLowerCase() === active.username.toLowerCase()) ||
+          (guestKey && t.guest_key === guestKey)
+      );
+
+  const filteredTickets = baseTickets.filter((t) => {
+    if (!isAdminView) return true;
     if (filter === 'open') return t.status === 'open';
     if (filter === 'closed') return t.status === 'closed' || t.status === 'resolved';
     if (filter === 'custom') return t.category === 'custom';
@@ -496,7 +507,7 @@ export function SupportPage({ onNavigate }: { onNavigate: (path: string) => void
     return true;
   });
 
-  const openCount = tickets.filter((t) => t.status === 'open').length;
+  const openCount = baseTickets.filter((t) => t.status === 'open').length;
 
   const bgMain = dark ? 'bg-[#0E1621] text-[#F5F7FA]' : 'bg-[#F4F6F9] text-[#222222]';
   const surface = dark ? 'bg-[#17212B] border-[#232E3C]' : 'bg-white border-[#EAECEF]';
@@ -542,6 +553,35 @@ export function SupportPage({ onNavigate }: { onNavigate: (path: string) => void
 
         <div className="flex items-center gap-1.5">
           {role === 'admin' && (
+            <div className={`inline-flex items-center rounded-full border p-0.5 text-[11px] font-semibold ${dark ? 'border-white/10 bg-[#0E1621]' : 'border-[#D8DDE3] bg-[#F0F2F5]'}`}>
+              <button
+                type="button"
+                onClick={() => {
+                  setAdminMode('user');
+                  setSelectedTicket(null);
+                  setShowCustomForm(false);
+                }}
+                className={`rounded-full px-2.5 py-1 transition-colors ${
+                  !isAdminView ? 'bg-[#0088CC] text-white' : muted
+                }`}
+              >
+                Обычный
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAdminMode('admin');
+                  setSelectedTicket(null);
+                }}
+                className={`rounded-full px-2.5 py-1 transition-colors ${
+                  isAdminView ? 'bg-[#22A06B] text-white' : muted
+                }`}
+              >
+                Администрирование
+              </button>
+            </div>
+          )}
+          {isAdminView && (
             <button
               type="button"
               onClick={() => {
@@ -596,10 +636,10 @@ export function SupportPage({ onNavigate }: { onNavigate: (path: string) => void
             <div className="flex items-center gap-2">
               <LifeBuoy className={`h-4 w-4 ${brand}`} />
               <span className="text-sm font-bold">
-                {role === 'admin' ? `Все заявки (${openCount} откр.)` : `Мои обращения (${tickets.length})`}
+                {isAdminView ? `Все заявки (${openCount} откр.)` : `Мои обращения (${baseTickets.length})`}
               </span>
             </div>
-            {role !== 'admin' && (
+            {!isAdminView && (
               <button
                 type="button"
                 onClick={() => {
@@ -614,7 +654,7 @@ export function SupportPage({ onNavigate }: { onNavigate: (path: string) => void
             )}
           </div>
 
-          {role === 'admin' && (
+          {isAdminView && (
             <div className="scrollbar-none flex items-center gap-1 overflow-x-auto border-b border-white/[0.06] px-3 pb-2.5">
               {(
                 [
@@ -644,7 +684,7 @@ export function SupportPage({ onNavigate }: { onNavigate: (path: string) => void
           <div className="scroll-contain min-h-0 flex-1 overflow-y-auto p-2.5 space-y-1.5">
             {filteredTickets.length === 0 ? (
               <div className={`px-4 py-10 text-center text-xs ${muted}`}>
-                {role === 'admin' ? 'Заявок в этой категории пока нет' : 'У вас пока нет обращений — выберите причину справа'}
+                {isAdminView ? 'Заявок в этой категории пока нет' : 'У вас пока нет обращений — выберите причину справа'}
               </div>
             ) : (
               filteredTickets.map((t) => {
@@ -697,9 +737,9 @@ export function SupportPage({ onNavigate }: { onNavigate: (path: string) => void
         </aside>
 
         {/* Right Area: Either User Template Picker OR Selected Ticket Chat + Admin Tools */}
-        <main className={`${selectedTicket || role !== 'admin' ? 'flex' : 'hidden md:flex'} min-h-0 min-w-0 flex-1 flex-col`}>
+        <main className={`${selectedTicket || !isAdminView ? 'flex' : 'hidden md:flex'} min-h-0 min-w-0 flex-1 flex-col`}>
           {!selectedTicket ? (
-            role === 'admin' ? (
+            isAdminView ? (
               <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
                 <div className={`rounded-3xl border p-8 max-w-md ${surface}`}>
                   <LifeBuoy className={`mx-auto mb-3 h-10 w-10 ${brand}`} />
@@ -867,7 +907,7 @@ export function SupportPage({ onNavigate }: { onNavigate: (path: string) => void
                   </div>
                 </div>
 
-                {role === 'admin' && (
+                {isAdminView && (
                   <button
                     type="button"
                     onClick={() => setAdminActionsOpen((v) => !v)}
@@ -883,7 +923,7 @@ export function SupportPage({ onNavigate }: { onNavigate: (path: string) => void
               </div>
 
               {/* Admin Action Bar (same actions as Bot + Admin controls!) */}
-              {role === 'admin' && adminActionsOpen && (
+              {isAdminView && adminActionsOpen && (
                 <div className={`shrink-0 border-b px-4 py-3 text-xs space-y-2.5 ${dark ? 'border-[#232E3C] bg-[#131C26]' : 'border-[#EAECEF] bg-[#F8FAFC]'}`}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -1097,8 +1137,8 @@ export function SupportPage({ onNavigate }: { onNavigate: (path: string) => void
                       );
                     }
                     const isMine =
-                      (role === 'admin' && m.sender_role === 'admin') ||
-                      (role !== 'admin' && m.sender_role === 'user');
+                      (isAdminView && m.sender_role === 'admin') ||
+                      (!isAdminView && m.sender_role === 'user');
                     return (
                       <div key={m.id} className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}>
                         <div
@@ -1140,7 +1180,7 @@ export function SupportPage({ onNavigate }: { onNavigate: (path: string) => void
               </div>
 
               {/* Interactive Recovery Forms (shown in Bot template OR whenever Admin triggers an interactive step!) */}
-              {role !== 'admin' &&
+              {!isAdminView &&
                 (selectedTicket.category === 'recovery_vpn_ip' ||
                   selectedTicket.bot_step === 'await_identity' ||
                   selectedTicket.bot_step === 'await_code' ||
@@ -1277,7 +1317,7 @@ export function SupportPage({ onNavigate }: { onNavigate: (path: string) => void
               )}
 
               {/* Direct Chat Input (for Admin OR User in "custom" live-admin ticket) */}
-              {(role === 'admin' || selectedTicket.category === 'custom') && (
+              {(isAdminView || selectedTicket.category === 'custom') && (
                 <form
                   onSubmit={handleSendReply}
                   className={`safe-bottom-pad flex shrink-0 items-center gap-2 border-t px-3 pt-2.5 sm:px-4 ${surface}`}
@@ -1288,7 +1328,7 @@ export function SupportPage({ onNavigate }: { onNavigate: (path: string) => void
                     value={replyText}
                     onChange={(e) => setReplyText(e.target.value)}
                     placeholder={
-                      role === 'admin' ? 'Ответить пользователю…' : 'Написать администратору…'
+                      isAdminView ? 'Ответить пользователю…' : 'Написать администратору…'
                     }
                     className={`min-w-0 flex-1 rounded-full border px-4 py-2.5 text-sm focus:outline-none ${inputCls}`}
                   />
@@ -1307,7 +1347,7 @@ export function SupportPage({ onNavigate }: { onNavigate: (path: string) => void
       </div>
 
       {/* Admin Search & Ban Modal (Users, Bots, Groups -> Удаленный аккаунт) */}
-      {role === 'admin' && banModalOpen && (
+      {isAdminView && banModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
           onClick={() => setBanModalOpen(false)}

@@ -19,6 +19,8 @@ import {
   Bell,
   Ban,
   LifeBuoy,
+  Lock,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
 import { playNotificationSound } from '../lib/notifications';
@@ -37,7 +39,7 @@ import {
 } from '../lib/accounts';
 import { trpc } from '../lib/apiClient';
 import { API_BASE } from '../lib/config';
-import { SecurityV2Panel } from '../components/SecurityV2Panel';
+import { SecurityV2Panel, EmojiStatusCard, PrivacyAdvancedCard } from '../components/SecurityV2Panel';
 import {
   GLOBAL_WALLPAPERS,
   loadAppearancePrefs,
@@ -77,7 +79,7 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
   const accounts = getAccounts();
   const active = getActiveAccount();
 
-  const [tab, setTab] = useState<'profile' | 'appearance' | 'security' | 'accounts' | 'oauth'>('profile');
+  const [tab, setTab] = useState<'profile' | 'appearance' | 'privacy' | 'security' | 'accounts' | 'oauth'>('profile');
   const [displayName, setDisplayName] = useState(active?.username || '');
   const [bio, setBio] = useState('');
   const [avatarUrl, setAvatarUrl] = useState('');
@@ -261,19 +263,6 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
     }
   }
 
-  async function handleDisable2fa() {
-    const res = await fetch(`${API_BASE}/api/auth/2fa/disable`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token: active!.token }),
-    });
-    const data = await res.json();
-    if (data.error) toast.error(data.message);
-    else {
-      setTwoFaEnabled(false);
-      toast.info('2FA отключена');
-    }
-  }
 
   const isLight = theme === 'light';
   const pageBg =
@@ -338,7 +327,8 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
             [
               ['profile', User, 'Профиль'],
               ['appearance', Palette, 'Тема'],
-              ['security', ShieldCheck, '2FA и Push'],
+              ['privacy', Lock, 'Приватность'],
+              ['security', SlidersHorizontal, 'Системные'],
               ['accounts', Users, `Аккаунты (${accounts.length})`],
               ['oauth', KeyRound, 'API'],
             ] as const
@@ -369,7 +359,8 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
               [
                 ['profile', User, 'Профиль'],
                 ['appearance', Palette, 'Оформление'],
-                ['security', ShieldCheck, 'Приватность и 2FA'],
+                ['privacy', Lock, 'Приватность'],
+                ['security', SlidersHorizontal, 'Системные'],
                 ['accounts', Users, `Аккаунты (${accounts.length}/${MAX_ACCOUNTS})`],
                 ['oauth', KeyRound, 'OAuth и Public API'],
               ] as const
@@ -435,6 +426,10 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
                   {saving && <Loader2 className="h-4 w-4 animate-spin" />}
                   Сохранить профиль
                 </button>
+
+                <div className="pt-2">
+                  <EmojiStatusCard token={active.token} isLight={isLight} />
+                </div>
               </div>
             )}
 
@@ -604,181 +599,11 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
               </div>
             )}
 
-            {tab === 'security' && (
-              <div className="space-y-4">
-                <h2 className="text-lg font-semibold">Приватность и 2FA</h2>
-                {twoFaEnabled && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#10B981]/35 bg-[#10B981]/12 px-4 py-3">
-                    <div className="text-xs">
-                      <div className="font-semibold text-[#34D399]">Двухфакторная защита (2FA) активна</div>
-                      <div className="mt-0.5 text-[11px] text-[#A3ACBC]">
-                        При каждом входе на {email || 'почту'} отправляется одноразовый 6-значный код.
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleDisable2fa}
-                      className="rounded-lg bg-red-500/15 px-3 py-1.5 text-[11px] font-medium text-red-400 hover:bg-red-500/25"
-                    >
-                      Отключить 2FA
-                    </button>
-                  </div>
-                )}
-                <div className="flex gap-2">
-                  <input
-                    type="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="Почта для 2FA (mail.ru / yandex.ru)"
-                    className="flex-1 rounded-xl border border-white/10 bg-[#0D1017] px-3.5 py-2.5 text-sm text-white"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleSend2fa}
-                    className="btn-tactile inline-flex items-center gap-1.5 rounded-xl bg-[#0077FF] px-4 py-2.5 text-xs font-medium text-white"
-                  >
-                    <Mail className="h-4 w-4" />
-                    Отправить код
-                  </button>
-                </div>
-                {codeSent && (
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={code}
-                      onChange={(e) => setCode(e.target.value)}
-                      placeholder="6-значный код"
-                      className="flex-1 rounded-xl border border-white/10 bg-[#0D1017] px-3.5 py-2.5 text-sm text-white"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleVerify2fa}
-                      className="btn-tactile rounded-xl bg-[#10B981] px-4 py-2.5 text-xs font-semibold text-white"
-                    >
-                      Подтвердить
-                    </button>
-                  </div>
-                )}
+            {tab === 'privacy' && (
+              <div className="space-y-5">
+                <h2 className="text-lg font-semibold">Приватность</h2>
 
-                {/* Cloud Password (anti-hijack, changeable only via Account Recovery) */}
-                <div className="pt-4 border-t border-white/[0.07] space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-sm font-semibold">Облачный пароль</h3>
-                    {hasCloudPassword && (
-                      <span className="rounded-full bg-[#10B981]/15 px-2.5 py-0.5 text-[11px] font-semibold text-[#34D399]">
-                        Установлен
-                      </span>
-                    )}
-                  </div>
-                  {hasCloudPassword ? (
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-[#0D1017] px-3.5 py-3">
-                      <span className="text-xs text-[#A3ACBC]">
-                        Запрашивается при подозрительном входе. Смена доступна только через восстановление аккаунта.
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => onNavigate('/recovery')}
-                        className="btn-tactile rounded-lg bg-[#0077FF]/15 px-3 py-1.5 text-xs font-medium text-[#4F9EFF] hover:bg-[#0077FF]/25"
-                      >
-                        Восстановление аккаунта
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="space-y-2">
-                      <div className="grid gap-2 sm:grid-cols-2">
-                        <input
-                          type="password"
-                          value={cloudPassInput}
-                          onChange={(e) => setCloudPassInput(e.target.value)}
-                          placeholder="Облачный пароль (мин. 6 символов)"
-                          className="rounded-xl border border-white/10 bg-[#0D1017] px-3.5 py-2.5 text-xs text-white focus:border-[#0077FF] focus:outline-none"
-                        />
-                        <input
-                          type="password"
-                          value={cloudPassConfirm}
-                          onChange={(e) => setCloudPassConfirm(e.target.value)}
-                          placeholder="Повторите облачный пароль"
-                          className="rounded-xl border border-white/10 bg-[#0D1017] px-3.5 py-2.5 text-xs text-white focus:border-[#0077FF] focus:outline-none"
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        disabled={savingCloudPass}
-                        onClick={async () => {
-                          if (cloudPassInput.trim().length < 6) {
-                            toast.error('Облачный пароль должен быть не короче 6 символов');
-                            return;
-                          }
-                          if (cloudPassInput !== cloudPassConfirm) {
-                            toast.error('Пароли не совпадают');
-                            return;
-                          }
-                          setSavingCloudPass(true);
-                          try {
-                            const res = await fetch(`${API_BASE}/api/auth/cloud-password/set`, {
-                              method: 'POST',
-                              headers: { 'Content-Type': 'application/json' },
-                              body: JSON.stringify({
-                                token: active.token,
-                                cloud_password: cloudPassInput.trim(),
-                              }),
-                            });
-                            const d = await res.json();
-                            if (d.error) {
-                              toast.error(d.message || 'Не удалось установить облачный пароль');
-                            } else {
-                              setHasCloudPassword(true);
-                              setCloudPassInput('');
-                              setCloudPassConfirm('');
-                              toast.success('Облачный пароль установлен');
-                            }
-                          } finally {
-                            setSavingCloudPass(false);
-                          }
-                        }}
-                        className="btn-tactile inline-flex items-center gap-1.5 rounded-xl bg-[#0077FF] px-4 py-2 text-xs font-semibold text-white disabled:opacity-50"
-                      >
-                        <KeyRound className="h-3.5 w-3.5" />
-                        <span>Установить облачный пароль</span>
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                {/* Mobile gRPC-Web Traffic Saver */}
-                <div className="pt-4 border-t border-white/[0.07] space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-sm font-semibold">gRPC-Web экономия трафика</h3>
-                    <div className="flex items-center gap-1.5">
-                      {(
-                        [
-                          ['auto', 'Авто (мобильные)'],
-                          ['on', 'Всегда вкл'],
-                          ['off', 'Выкл'],
-                        ] as const
-                      ).map(([val, lbl]) => (
-                        <button
-                          key={val}
-                          type="button"
-                          onClick={() => {
-                            setGrpcPref(val);
-                            localStorage.setItem('vondic_grpc_mobile', val);
-                            toast.success(`gRPC-Web: ${lbl}`);
-                          }}
-                          className={`btn-tactile rounded-lg border px-2.5 py-1 text-[11px] font-medium ${
-                            grpcPref === val
-                              ? 'border-[#0077FF] bg-[#0077FF]/20 text-[#4F9EFF]'
-                              : 'border-white/10 bg-[#0D1017] text-[#8A94A6]'
-                          }`}
-                        >
-                          {lbl}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="pt-4 border-t border-white/[0.07] space-y-3">
+                <div className="space-y-3">
                   <h3 className="text-sm font-semibold">Приватность и уведомления</h3>
                   <div className="grid gap-2.5 sm:grid-cols-2">
                     {[
@@ -961,6 +786,186 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
                       </button>
                     </div>
                   ))}
+                </div>
+
+                <div className="pt-4 border-t border-white/[0.07]">
+                  <PrivacyAdvancedCard token={active.token} isLight={isLight} />
+                </div>
+              </div>
+            )}
+
+            {tab === 'security' && (
+              <div className="space-y-4">
+                <h2 className="text-lg font-semibold">Системные</h2>
+
+                {/* Traffic Saver */}
+                <div className="rounded-xl border border-white/[0.07] bg-[#0D1017] p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold">Экономия трафика</h3>
+                    <div className="flex items-center gap-1.5">
+                      {(
+                        [
+                          ['auto', 'Авто (мобильные)'],
+                          ['on', 'Всегда вкл'],
+                          ['off', 'Выкл'],
+                        ] as const
+                      ).map(([val, lbl]) => (
+                        <button
+                          key={val}
+                          type="button"
+                          onClick={() => {
+                            setGrpcPref(val);
+                            localStorage.setItem('vondic_grpc_mobile', val);
+                            toast.success(`Экономия трафика: ${lbl}`);
+                          }}
+                          className={`btn-tactile rounded-lg border px-2.5 py-1 text-[11px] font-medium ${
+                            grpcPref === val
+                              ? 'border-[#0077FF] bg-[#0077FF]/20 text-[#4F9EFF]'
+                              : 'border-white/10 bg-[#151821] text-[#8A94A6]'
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="pt-2 space-y-3">
+                  <h3 className="text-sm font-semibold">Двухфакторная защита (2FA)</h3>
+                  {twoFaEnabled && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#10B981]/35 bg-[#10B981]/12 px-4 py-3">
+                      <div className="text-xs">
+                        <div className="font-semibold text-[#34D399]">Двухфакторная защита (2FA) активна</div>
+                        <div className="mt-0.5 text-[11px] text-[#A3ACBC]">
+                          Обязательная защита: при каждом входе на {email || 'почту'} отправляется одноразовый 6-значный код.
+                        </div>
+                      </div>
+                      <span className="rounded-full bg-[#10B981]/20 px-2.5 py-1 text-[10px] font-semibold text-[#34D399]">
+                        Обязательная
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex gap-2">
+                    <input
+                      type="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="Почта для 2FA (mail.ru / yandex.ru)"
+                      className="flex-1 rounded-xl border border-white/10 bg-[#0D1017] px-3.5 py-2.5 text-sm text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleSend2fa}
+                      className="btn-tactile inline-flex items-center gap-1.5 rounded-xl bg-[#0077FF] px-4 py-2.5 text-xs font-medium text-white"
+                    >
+                      <Mail className="h-4 w-4" />
+                      Отправить код
+                    </button>
+                  </div>
+                  {codeSent && (
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={code}
+                        onChange={(e) => setCode(e.target.value)}
+                        placeholder="6-значный код"
+                        className="flex-1 rounded-xl border border-white/10 bg-[#0D1017] px-3.5 py-2.5 text-sm text-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleVerify2fa}
+                        className="btn-tactile rounded-xl bg-[#10B981] px-4 py-2.5 text-xs font-semibold text-white"
+                      >
+                        Подтвердить
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Cloud Password (anti-hijack, changeable only via Account Recovery) */}
+                <div className="pt-4 border-t border-white/[0.07] space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold">Облачный пароль</h3>
+                    {hasCloudPassword && (
+                      <span className="rounded-full bg-[#10B981]/15 px-2.5 py-0.5 text-[11px] font-semibold text-[#34D399]">
+                        Установлен
+                      </span>
+                    )}
+                  </div>
+                  {hasCloudPassword ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-[#0D1017] px-3.5 py-3">
+                      <span className="text-xs text-[#A3ACBC]">
+                        Запрашивается при подозрительном входе. Смена доступна только через восстановление аккаунта.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onNavigate('/recovery')}
+                        className="btn-tactile rounded-lg bg-[#0077FF]/15 px-3 py-1.5 text-xs font-medium text-[#4F9EFF] hover:bg-[#0077FF]/25"
+                      >
+                        Восстановление аккаунта
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        <input
+                          type="password"
+                          value={cloudPassInput}
+                          onChange={(e) => setCloudPassInput(e.target.value)}
+                          placeholder="Облачный пароль (мин. 6 символов)"
+                          className="rounded-xl border border-white/10 bg-[#0D1017] px-3.5 py-2.5 text-xs text-white focus:border-[#0077FF] focus:outline-none"
+                        />
+                        <input
+                          type="password"
+                          value={cloudPassConfirm}
+                          onChange={(e) => setCloudPassConfirm(e.target.value)}
+                          placeholder="Повторите облачный пароль"
+                          className="rounded-xl border border-white/10 bg-[#0D1017] px-3.5 py-2.5 text-xs text-white focus:border-[#0077FF] focus:outline-none"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        disabled={savingCloudPass}
+                        onClick={async () => {
+                          if (cloudPassInput.trim().length < 6) {
+                            toast.error('Облачный пароль должен быть не короче 6 символов');
+                            return;
+                          }
+                          if (cloudPassInput !== cloudPassConfirm) {
+                            toast.error('Пароли не совпадают');
+                            return;
+                          }
+                          setSavingCloudPass(true);
+                          try {
+                            const res = await fetch(`${API_BASE}/api/auth/cloud-password/set`, {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({
+                                token: active.token,
+                                cloud_password: cloudPassInput.trim(),
+                              }),
+                            });
+                            const d = await res.json();
+                            if (d.error) {
+                              toast.error(d.message || 'Не удалось установить облачный пароль');
+                            } else {
+                              setHasCloudPassword(true);
+                              setCloudPassInput('');
+                              setCloudPassConfirm('');
+                              toast.success('Облачный пароль установлен');
+                            }
+                          } finally {
+                            setSavingCloudPass(false);
+                          }
+                        }}
+                        className="btn-tactile inline-flex items-center gap-1.5 rounded-xl bg-[#0077FF] px-4 py-2 text-xs font-semibold text-white disabled:opacity-50"
+                      >
+                        <KeyRound className="h-3.5 w-3.5" />
+                        <span>Установить облачный пароль</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 <div className="pt-4 border-t border-white/[0.07] space-y-2.5">

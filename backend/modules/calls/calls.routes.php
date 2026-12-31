@@ -36,5 +36,8 @@ function calls_routes(Request $req): string {
     if (route_is($req, "POST", "/api/calls/record/stop")) {
         return calls_controller_record_stop($req);
     }
+    if (route_is($req, "POST", "/api/calls/record/save")) {
+        return calls_controller_record_save($req);
+    }
     return "";
 }

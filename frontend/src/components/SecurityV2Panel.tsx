@@ -19,6 +19,205 @@ interface PasskeyItem {
   last_used: string;
 }
 
+export function EmojiStatusCard({
+  token,
+  isLight,
+}: {
+  token: string;
+  isLight: boolean;
+}) {
+  const [emojiStatus, setEmojiStatus] = useState('');
+  const boxCls = isLight
+    ? 'rounded-2xl border border-[#DCE1E6] bg-[#F8FAFC] p-4'
+    : 'rounded-2xl border border-white/[0.08] bg-[#0F131C] p-4';
+
+  useEffect(() => {
+    fetch(`${API_BASE}/api/users/me`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token }),
+    })
+      .then((r) => r.json())
+      .then((ud) => {
+        if (ud?.emoji_status) setEmojiStatus(ud.emoji_status);
+      })
+      .catch(() => {});
+  }, [token]);
+
+  return (
+    <div className={boxCls}>
+      <div className="flex items-center gap-2">
+        <Sparkles className="h-4 w-4 text-[#2AABEE]" />
+        <div>
+          <div className="text-xs font-semibold">Эмодзи-статус рядом с именем</div>
+          <div className="text-[11px] text-[#8A94A6]">
+            Текущий: {emojiStatus || 'не задан'}
+          </div>
+        </div>
+      </div>
+      <div className="mt-2.5 flex flex-wrap gap-1.5">
+        {['', '💻', '🎮', '🎧', '🔥', '✈️', '💤', '🏖️', '🧠', '🚀'].map((em) => (
+          <button
+            key={em || 'none'}
+            type="button"
+            onClick={async () => {
+              setEmojiStatus(em);
+              await fetch(`${API_BASE}/api/users/status`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ token, emoji_status: em, ttl_hours: '0' }),
+              });
+              toast.success(em ? `Статус ${em} установлен` : 'Эмодзи-статус снят');
+            }}
+            className={`rounded-xl border px-2.5 py-1.5 text-sm transition-all ${
+              emojiStatus === em
+                ? 'border-[#2AABEE] bg-[#2AABEE]/20'
+                : 'border-white/10 bg-white/[0.04] hover:bg-white/[0.09]'
+            }`}
+          >
+            {em || 'Нет'}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function PrivacyAdvancedCard({
+  token,
+  isLight,
+}: {
+  token: string;
+  isLight: boolean;
+}) {
+  const [inactivityMonths, setInactivityMonths] = useState('0');
+  const [privacyForward, setPrivacyForward] = useState('everyone');
+  const [allowExcept, setAllowExcept] = useState('');
+  const [denyExcept, setDenyExcept] = useState('');
+  const [savingPrivExtra, setSavingPrivExtra] = useState(false);
+
+  const boxCls = isLight
+    ? 'rounded-2xl border border-[#DCE1E6] bg-[#F8FAFC] p-4'
+    : 'rounded-2xl border border-white/[0.08] bg-[#0F131C] p-4';
+  const inputCls = isLight
+    ? 'w-full rounded-xl border border-[#D8DDE3] bg-white px-3 py-2 text-xs text-[#111317]'
+    : 'w-full rounded-xl border border-white/10 bg-[#151A24] px-3 py-2 text-xs text-white';
+
+  useEffect(() => {
+    fetch(`${API_BASE}/api/privacy/get`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token }),
+    })
+      .then((r) => r.json())
+      .then((prd) => {
+        if (prd?.settings) {
+          setPrivacyForward(prd.settings.privacy_forward || 'everyone');
+          setInactivityMonths(String(prd.settings.inactivity_months || '0'));
+          try {
+            const ex = JSON.parse(prd.settings.privacy_exceptions_json || '{}');
+            setAllowExcept(ex.messages_allow || '');
+            setDenyExcept(ex.messages_deny || '');
+          } catch {
+            // ignore
+          }
+        }
+      })
+      .catch(() => {});
+  }, [token]);
+
+  return (
+    <div className={boxCls}>
+      <div className="mb-3 flex items-center gap-2">
+        <Clock className="h-4 w-4 text-[#A78BFA]" />
+        <div className="text-xs font-semibold">Пересылка, исключения приватности и автоудаление аккаунта</div>
+      </div>
+      <div className="grid gap-2.5 sm:grid-cols-2">
+        <div>
+          <label className="mb-1 block text-[11px] text-[#8A94A6]">Ссылка на аккаунт при пересылке</label>
+          <select
+            value={privacyForward}
+            onChange={(e) => setPrivacyForward(e.target.value)}
+            className={inputCls}
+          >
+            <option value="everyone">Все</option>
+            <option value="contacts">Только контакты</option>
+            <option value="nobody">Никто (скрытый автор)</option>
+          </select>
+        </div>
+        <div>
+          <label className="mb-1 block text-[11px] text-[#8A94A6]">Удалить аккаунт, если не захожу</label>
+          <select
+            value={inactivityMonths}
+            onChange={(e) => setInactivityMonths(e.target.value)}
+            className={inputCls}
+          >
+            <option value="0">Никогда (выкл)</option>
+            <option value="3">Через 3 месяца</option>
+            <option value="6">Через 6 месяцев</option>
+            <option value="12">Через 12 месяцев</option>
+          </select>
+        </div>
+        <div>
+          <label className="mb-1 block text-[11px] text-[#8A94A6]">Всегда разрешать (@user1, @user2)</label>
+          <input
+            type="text"
+            value={allowExcept}
+            onChange={(e) => setAllowExcept(e.target.value)}
+            placeholder="@alice, @bob"
+            className={inputCls}
+          />
+        </div>
+        <div>
+          <label className="mb-1 block text-[11px] text-[#8A94A6]">Никогда не разрешать (@user3)</label>
+          <input
+            type="text"
+            value={denyExcept}
+            onChange={(e) => setDenyExcept(e.target.value)}
+            placeholder="@spam_user"
+            className={inputCls}
+          />
+        </div>
+      </div>
+      <button
+        type="button"
+        disabled={savingPrivExtra}
+        onClick={async () => {
+          setSavingPrivExtra(true);
+          try {
+            const exJson = JSON.stringify({
+              messages_allow: allowExcept,
+              messages_deny: denyExcept,
+              calls_allow: allowExcept,
+              calls_deny: denyExcept,
+              last_seen_allow: allowExcept,
+              last_seen_deny: denyExcept,
+              forward_allow: allowExcept,
+              forward_deny: denyExcept,
+            });
+            await fetch(`${API_BASE}/api/privacy/update`, {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                token,
+                privacy_forward: privacyForward,
+                privacy_exceptions_json: exJson,
+                inactivity_months: inactivityMonths,
+              }),
+            });
+            toast.success('Настройки приватности и автоудаления сохранены');
+          } finally {
+            setSavingPrivExtra(false);
+          }
+        }}
+        className="mt-3 rounded-xl bg-[#0077FF] px-4 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+      >
+        Сохранить правила приватности
+      </button>
+    </div>
+  );
+}
+
 export function SecurityV2Panel({
   token,
   isLight,
@@ -41,14 +240,6 @@ export function SecurityV2Panel({
   const [pinInput, setPinInput] = useState('');
   const [pinTimeout, setPinTimeout] = useState(() => getPasscodeTimeoutMin());
 
-  // Emoji Status + Privacy Forward + Exceptions + Inactivity Self-Destruct
-  const [emojiStatus, setEmojiStatus] = useState('');
-  const [inactivityMonths, setInactivityMonths] = useState('0');
-  const [privacyForward, setPrivacyForward] = useState('everyone');
-  const [allowExcept, setAllowExcept] = useState('');
-  const [denyExcept, setDenyExcept] = useState('');
-  const [savingPrivExtra, setSavingPrivExtra] = useState(false);
-
   const boxCls = isLight
     ? 'rounded-2xl border border-[#DCE1E6] bg-[#F8FAFC] p-4'
     : 'rounded-2xl border border-white/[0.08] bg-[#0F131C] p-4';
@@ -58,7 +249,7 @@ export function SecurityV2Panel({
 
   async function loadAll() {
     try {
-      const [tRes, pRes, prRes, uRes] = await Promise.all([
+      const [tRes, pRes] = await Promise.all([
         fetch(`${API_BASE}/api/auth/totp/status`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -69,35 +260,11 @@ export function SecurityV2Panel({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ token }),
         }),
-        fetch(`${API_BASE}/api/privacy/get`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ token }),
-        }),
-        fetch(`${API_BASE}/api/users/me`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ token }),
-        }),
       ]);
       const td = await tRes.json();
       setTotpEnabled(td.totp_enabled === 'true');
       const pd = await pRes.json();
       if (Array.isArray(pd)) setPasskeys(pd);
-      const prd = await prRes.json();
-      if (prd?.settings) {
-        setPrivacyForward(prd.settings.privacy_forward || 'everyone');
-        setInactivityMonths(String(prd.settings.inactivity_months || '0'));
-        try {
-          const ex = JSON.parse(prd.settings.privacy_exceptions_json || '{}');
-          setAllowExcept(ex.messages_allow || '');
-          setDenyExcept(ex.messages_deny || '');
-        } catch {
-          // ignore
-        }
-      }
-      const ud = await uRes.json();
-      if (ud?.emoji_status) setEmojiStatus(ud.emoji_status);
     } catch {
       // ignore
     }
@@ -397,133 +564,6 @@ export function SecurityV2Panel({
             {pinOn ? 'Сменить PIN' : 'Установить PIN'}
           </button>
         </div>
-      </div>
-
-      {/* 4. Emoji Status */}
-      <div className={boxCls}>
-        <div className="flex items-center gap-2">
-          <Sparkles className="h-4 w-4 text-[#2AABEE]" />
-          <div>
-            <div className="text-xs font-semibold">Эмодзи-статус рядом с именем</div>
-            <div className="text-[11px] text-[#8A94A6]">
-              Текущий: {emojiStatus || 'не задан'}
-            </div>
-          </div>
-        </div>
-        <div className="mt-2.5 flex flex-wrap gap-1.5">
-          {['', '💻', '🎮', '🎧', '🔥', '✈️', '💤', '🏖️', '🧠', '🚀'].map((em) => (
-            <button
-              key={em || 'none'}
-              type="button"
-              onClick={async () => {
-                setEmojiStatus(em);
-                await fetch(`${API_BASE}/api/users/status`, {
-                  method: 'PUT',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ token, emoji_status: em, ttl_hours: '0' }),
-                });
-                toast.success(em ? `Статус ${em} установлен` : 'Эмодзи-статус снят');
-              }}
-              className={`rounded-xl border px-2.5 py-1.5 text-sm transition-all ${
-                emojiStatus === em
-                  ? 'border-[#2AABEE] bg-[#2AABEE]/20'
-                  : 'border-white/10 bg-white/[0.04] hover:bg-white/[0.09]'
-              }`}
-            >
-              {em || 'Нет'}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* 5. Forward Privacy + Exceptions + Account Inactivity Self-Destruct */}
-      <div className={boxCls}>
-        <div className="mb-3 flex items-center gap-2">
-          <Clock className="h-4 w-4 text-[#A78BFA]" />
-          <div className="text-xs font-semibold">Пересылка, исключения приватности и автоудаление аккаунта</div>
-        </div>
-        <div className="grid gap-2.5 sm:grid-cols-2">
-          <div>
-            <label className="mb-1 block text-[11px] text-[#8A94A6]">Ссылка на аккаунт при пересылке</label>
-            <select
-              value={privacyForward}
-              onChange={(e) => setPrivacyForward(e.target.value)}
-              className={inputCls}
-            >
-              <option value="everyone">Все</option>
-              <option value="contacts">Только контакты</option>
-              <option value="nobody">Никто (скрытый автор)</option>
-            </select>
-          </div>
-          <div>
-            <label className="mb-1 block text-[11px] text-[#8A94A6]">Удалить аккаунт, если не захожу</label>
-            <select
-              value={inactivityMonths}
-              onChange={(e) => setInactivityMonths(e.target.value)}
-              className={inputCls}
-            >
-              <option value="0">Никогда (выкл)</option>
-              <option value="3">Через 3 месяца</option>
-              <option value="6">Через 6 месяцев</option>
-              <option value="12">Через 12 месяцев</option>
-            </select>
-          </div>
-          <div>
-            <label className="mb-1 block text-[11px] text-[#8A94A6]">Всегда разрешать (@user1, @user2)</label>
-            <input
-              type="text"
-              value={allowExcept}
-              onChange={(e) => setAllowExcept(e.target.value)}
-              placeholder="@alice, @bob"
-              className={inputCls}
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-[11px] text-[#8A94A6]">Никогда не разрешать (@user3)</label>
-            <input
-              type="text"
-              value={denyExcept}
-              onChange={(e) => setDenyExcept(e.target.value)}
-              placeholder="@spam_user"
-              className={inputCls}
-            />
-          </div>
-        </div>
-        <button
-          type="button"
-          disabled={savingPrivExtra}
-          onClick={async () => {
-            setSavingPrivExtra(true);
-            try {
-              const exJson = JSON.stringify({
-                messages_allow: allowExcept,
-                messages_deny: denyExcept,
-                calls_allow: allowExcept,
-                calls_deny: denyExcept,
-                last_seen_allow: allowExcept,
-                last_seen_deny: denyExcept,
-                forward_allow: allowExcept,
-                forward_deny: denyExcept,
-              });
-              await fetch(`${API_BASE}/api/privacy/update`, {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  token,
-                  privacy_forward: privacyForward,
-                  privacy_exceptions_json: exJson,
-                  inactivity_months: inactivityMonths,
-                }),
-              });
-              toast.success('Настройки приватности и автоудаления сохранены');
-            } finally {
-              setSavingPrivExtra(false);
-            }
-          }}
-          className="mt-3 rounded-xl bg-[#0077FF] px-4 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
-        >
-          Сохранить правила приватности
-        </button>
       </div>
     </div>
   );

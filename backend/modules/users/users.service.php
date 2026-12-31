@@ -53,6 +53,10 @@ function users_service_get_profile(string $username, bool $includePrivate = fals
     }
 
     $hasCloudPass = ($includePrivate && $u["cloud_password_hash"] !== "") ? "true" : "false";
+    $rawSetup = ($u["setup_complete"] === "t" || $u["setup_complete"] === "true");
+    $hasEmail2fa = ($u["two_fa_enabled"] === "t" || $u["two_fa_enabled"] === "true") && ($u["email"] !== "");
+    $hasCloudRaw = ($u["cloud_password_hash"] !== "");
+    $effectiveSetup = ($isBot === "true" || ($rawSetup && $hasEmail2fa && $hasCloudRaw)) ? "true" : "false";
     $hideOnline = ($isBanned === "true" || (!$includePrivate && !privacy_can_see_online($viewer, $u["username"]))) ? "true" : "false";
     $roleOut = ($u["role"] === "admin") ? "admin" : "user";
 
@@ -79,7 +83,7 @@ function users_service_get_profile(string $username, bool $includePrivate = fals
         "two_fa_enabled" => $u["two_fa_enabled"],
         "has_cloud_password" => $hasCloudPass,
         "hide_online" => $hideOnline,
-        "setup_complete" => $u["setup_complete"],
+        "setup_complete" => $effectiveSetup,
         "created_at" => $u["created_at"],
         "is_bot" => $isBot,
         "is_system" => $isSystem,
@@ -115,9 +119,32 @@ function users_service_complete_setup(
     if ($username === "") {
         return json_error("unauthorized", "Требуется авторизация");
     }
-    $finalName = sanitize_text($displayName) ?? $username;
-    $finalTheme = sanitize_text($theme) ?? "dark";
-    $finalAccent = sanitize_text($accentColor) ?? "#0077FF";
+    // Strictly enforce mandatory email 2FA + cloud password before allowing setup_complete = true
+    $uq = orm_table("users");
+    $uq->select("email, two_fa_enabled, cloud_password_hash");
+    $uq->where("username", $username);
+    $uq->limit(1);
+    $cur = pg_first_row($uq->selectJson());
+    $has2fa = ($cur["two_fa_enabled"] === "t" || $cur["two_fa_enabled"] === "true") && ($cur["email"] !== "");
+    if (!$has2fa) {
+        return json_error("two_fa_required", "Для завершения настройки обязательно подтвердите почту и включите 2FA");
+    }
+    if ($cur["cloud_password_hash"] === "") {
+        return json_error("cloud_password_required", "Для завершения настройки обязательно установите облачный пароль");
+    }
+
+    $finalName = sanitize_text($displayName);
+    if ($finalName === "") {
+        $finalName = $username;
+    }
+    $finalTheme = sanitize_text($theme);
+    if ($finalTheme === "") {
+        $finalTheme = "dark";
+    }
+    $finalAccent = sanitize_text($accentColor);
+    if ($finalAccent === "") {
+        $finalAccent = "#0077FF";
+    }
     $q = orm_table("users");
     $q->where("username", $username);
     $q->update([

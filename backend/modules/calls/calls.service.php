@@ -452,3 +452,81 @@ function calls_service_recording(string $token, string $roomId, bool $active): s
     ws_broadcast("{\"event\":\"call.recording\",\"data\":" . $out . "}");
     return $out;
 }
+
+function calls_service_save_recording(
+    string $token,
+    string $roomId,
+    string $mediaUrlRaw,
+    string $isVideoRaw,
+    int $durationSec
+): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $mediaUrl = trim($mediaUrlRaw);
+    if ($mediaUrl === "") {
+        return json_error("validation_error", "Укажите media_url");
+    }
+    $hostUser = $me;
+    $roomTitle = "Звонок";
+    if ($roomId !== "") {
+        $fq = orm_table("call_rooms");
+        $fq->where("id", $roomId);
+        $fq->limit(1);
+        $room = pg_first_row($fq->selectJson());
+        if ($room["id"] !== "") {
+            if ($room["host"] !== "") {
+                $hostUser = $room["host"];
+            }
+            if ($room["title"] !== "") {
+                $roomTitle = $room["title"];
+            }
+        }
+    }
+
+    $isVid = ($isVideoRaw === "true" || $isVideoRaw === "1");
+    $durStr = ($durationSec > 0) ? (" · " . to_string($durationSec) . " сек.") : "";
+    $caption = "Запись звонка «" . sanitize_text($roomTitle) . "»" . $durStr;
+    $msgText = $isVid
+        ? ("[video:" . $mediaUrl . "|" . $caption . "]")
+        : ("[audio:" . $mediaUrl . "]");
+
+    $savedChatId = "saved_" . $hostUser;
+    $mid = gen_id("msg");
+    $now = now_ms();
+    $ins = orm_table("messages");
+    $ins->insert([
+        "id" => $mid,
+        "chat_id" => $savedChatId,
+        "author" => $hostUser,
+        "text" => vproto_encrypt($msgText, vproto_key()),
+        "pinned" => "false",
+        "silent" => "false",
+        "read_by" => ",",
+        "is_e2ee" => "false",
+        "expires_at" => "0",
+        "scheduled_at" => "0",
+        "ts" => $now
+    ]);
+    cache_del("chat_msgs:" . $savedChatId);
+
+    $msgPayload = json_encode([
+        "id" => $mid,
+        "chat_id" => $savedChatId,
+        "author" => $hostUser,
+        "text" => $msgText,
+        "reactions" => "",
+        "pinned" => "false",
+        "read_by" => ",",
+        "ts" => $now
+    ]);
+    ws_broadcast("{\"event\":\"message.new\",\"data\":" . $msgPayload . "}");
+
+    return json_ok([
+        "saved" => "true",
+        "host" => $hostUser,
+        "chat_id" => $savedChatId,
+        "message_id" => $mid
+    ]);
+}

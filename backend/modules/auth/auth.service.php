@@ -217,10 +217,11 @@ function auth_service_login(string $username, string $password, string $twoFaCod
     auth_ensure_registration_ip($username, $effIp);
     $securityAlert = auth_check_session_anomaly($username, $info, "", true);
 
-    // Enforce 2FA (supports TOTP authenticator, email+bot 2FA, and system-only 2FA after lockdown)
+    // Enforce mandatory 2FA (TOTP, system 2FA, or mandatory email 2FA whenever email is bound)
     $hasTotp = ($user["totp_enabled"] === "t" || $user["totp_enabled"] === "true") && ($user["totp_secret"] !== "");
     $isSystem2fa = ($user["two_fa_mode"] === "system");
-    $has2fa = $hasTotp || (($user["two_fa_enabled"] === "t" || $user["two_fa_enabled"] === "true") && ($isSystem2fa || $user["email"] !== ""));
+    $hasEmail2fa = ($user["email"] !== "");
+    $has2fa = $hasTotp || $isSystem2fa || $hasEmail2fa;
     if ($has2fa) {
         $cleanCode = trim($twoFaCode);
         if ($cleanCode === "") {
@@ -338,7 +339,10 @@ function auth_service_login(string $username, string $password, string $twoFaCod
     vondic_bot_notify($username, $loginMsg, $pushTitle);
 
     log_info("Вход выполнен: @{$username} ip=" . $effIp . " (" . $info["device"] . " / " . $info["browser"] . ")");
-    $done = ($user["setup_complete"] === "t" || $user["setup_complete"] === "true") ? "true" : "false";
+    $setupFlag = ($user["setup_complete"] === "t" || $user["setup_complete"] === "true");
+    $has2faDone = ($user["two_fa_enabled"] === "t" || $user["two_fa_enabled"] === "true") && ($user["email"] !== "");
+    $hasCloudDone = ($user["cloud_password_hash"] !== "");
+    $done = ($setupFlag && $has2faDone && $hasCloudDone) ? "true" : "false";
     $vpnMsg = ($info["vpn_warning"] === "true") ? "Отключите VPN для корректной работы Vondic" : "";
     return json_ok([
         "id" => $user["id"],
@@ -655,11 +659,5 @@ function auth_service_2fa_disable(string $token): string {
     if ($me === "") {
         return json_error("unauthorized", "Требуется авторизация");
     }
-    $q = orm_table("users");
-    $q->where("username", $me);
-    $q->update([
-        "two_fa_enabled" => "false",
-        "two_fa_mode" => "email"
-    ]);
-    return json_ok(["two_fa_enabled" => "false"]);
+    return json_error("forbidden", "Двухфакторная защита (2FA) по почте обязательна и не может быть отключена");
 }

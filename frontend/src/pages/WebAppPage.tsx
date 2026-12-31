@@ -293,6 +293,7 @@ interface CallItem {
   id: string;
   title: string;
   codec: string;
+  host?: string;
   participants: string;
   status?: string;
   is_group?: string;
@@ -660,6 +661,8 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   const [callHistoryOpen, setCallHistoryOpen] = useState(false);
   const [callE2eeActive, setCallE2eeActive] = useState(false);
   const [callRecording, setCallRecording] = useState(false);
+  const [callInviteChatIds, setCallInviteChatIds] = useState<string[]>([]);
+  const [callInviteModalOpen, setCallInviteModalOpen] = useState(false);
   const [videoBgMode, setVideoBgMode] = useState<VideoBgMode>('none');
   const callRecorderRef = useRef<VondicCallRecorder | null>(null);
   const videoBgProcRef = useRef<ProcessedVideoTrack | null>(null);
@@ -3604,16 +3607,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       }
       setNewChannelPrivate(false);
     } else if (createModal === 'call') {
-      const res = await fetch(`${API_BASE}/api/calls/create`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: active.token, title: val, is_group: 'true' }),
-      });
-      const data = await res.json();
-      if (data.id) {
-        setCalls((prev) => (prev.some((c) => c.id === data.id) ? prev : [data, ...prev]));
-        handleJoinCall(data);
-      }
+      await handleCreateCallRoom(val, false);
     } else if (createModal === 'friend') {
       const res = await fetch(`${API_BASE}/api/friends/request`, {
         method: 'POST',
@@ -3629,6 +3623,69 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     }
 
     setModalValue('');
+    setCallInviteChatIds([]);
+    setCreateModal(null);
+  }
+
+  async function sendCallInviteToChats(roomId: string, roomTitle: string, targetChatIds: string[]) {
+    if (!active || targetChatIds.length === 0) return;
+    let sent = 0;
+    for (const cid of targetChatIds) {
+      const c = chats.find((x) => x.id === cid);
+      if (!c || isChatBanned(c)) continue;
+      await sendChatText(
+        `📞 Приглашение в созвон «${roomTitle}» — откройте вкладку «Звонки» чтобы присоединиться`,
+        { chatId: cid }
+      );
+      const peer = getDmPeer(c, active.username);
+      if (peer && c.is_group !== 't' && c.is_group !== 'true') {
+        await fetch(`${API_BASE}/api/calls/invite`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            token: active.token,
+            peer_username: peer,
+            room_id: roomId,
+            title: roomTitle,
+            with_video: 'false',
+          }),
+        }).catch(() => {});
+      }
+      sent += 1;
+    }
+    if (sent > 0) {
+      toast.success(`Приглашение в созвон отправлено в чаты (${sent})`);
+    }
+  }
+
+  async function handleCreateCallRoom(rawTitle: string, sendInvitesToChat: boolean) {
+    if (!active) return;
+    const val = rawTitle.trim() || 'Голосовая комната';
+    const res = await fetch(`${API_BASE}/api/calls/create`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: active.token, title: val, is_group: 'true' }),
+    });
+    const data = await res.json();
+    if (data.id) {
+      setCalls((prev) => (prev.some((c) => c.id === data.id) ? prev : [data, ...prev]));
+      if (sendInvitesToChat) {
+        const targets =
+          callInviteChatIds.length > 0
+            ? callInviteChatIds
+            : selectedChat && !selectedChat.id.startsWith('saved_') && !isChatBanned(selectedChat)
+              ? [selectedChat.id]
+              : [];
+        if (targets.length === 0) {
+          setCallInviteModalOpen(true);
+        } else {
+          await sendCallInviteToChats(data.id, data.title || val, targets);
+        }
+      }
+      handleJoinCall(data);
+    }
+    setModalValue('');
+    setCallInviteChatIds([]);
     setCreateModal(null);
   }
 
@@ -4231,14 +4288,17 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               </button>
             )}
             {userRole === 'admin' && (
-              <button
-                type="button"
-                title="Панель поддержки (Админ)"
-                onClick={() => onNavigate('/support')}
-                className={`btn-tactile relative flex h-9 w-9 items-center justify-center rounded-full md:hidden ${brandText} ${bgItem}`}
-              >
-                <LifeBuoy className="h-[19px] w-[19px]" />
-              </button>
+              <div className={`inline-flex items-center rounded-full border p-0.5 text-[10px] font-semibold ${dark ? 'border-white/10 bg-[#0E1621]' : 'border-[#D8DDE3] bg-[#F0F2F5]'}`}>
+                <span className="rounded-full bg-[#0088CC] px-2 py-0.5 text-white">Обычный</span>
+                <button
+                  type="button"
+                  title="Перейти в режим администрирования (поддержка)"
+                  onClick={() => onNavigate('/support')}
+                  className={`rounded-full px-2 py-0.5 transition-colors hover:text-[#2AABEE] ${muted}`}
+                >
+                  Админ
+                </button>
+              </div>
             )}
             <button
               type="button"
@@ -5398,6 +5458,15 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 </span>
                 <button
                   type="button"
+                  onClick={() => setCallInviteModalOpen(true)}
+                  title="Скинуть приглашение людям в чат"
+                  className="btn-tactile inline-flex items-center gap-1 rounded-lg bg-[#0077FF]/25 px-2.5 py-1 text-[11px] font-semibold text-[#4F9EFF] hover:bg-[#0077FF]/35"
+                >
+                  <UserPlus className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">В чат</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => setShowConnInfo((v) => !v)}
                   title="Информация о соединении"
                   className={`btn-tactile inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] ${
@@ -5713,12 +5782,19 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                       const fname = `vondic_call_${Date.now()}.${ext}`;
                       const up = await uploadSingleBlob(result.blob, ext, fname);
                       if (up?.url) {
-                        const targetId = selectedChat?.id || `saved_${active.username}`;
-                        await sendChatText(
-                          result.isVideo ? `[video:${up.url}]` : `[audio:${up.url}]`,
-                          { chatId: targetId }
-                        );
-                        toast.success(`Запись звонка (${result.durationSec} сек.) сохранена в чат!`);
+                        const saveRes = await fetch(`${API_BASE}/api/calls/record/save`, {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({
+                            token: active.token,
+                            room_id: activeCall.id,
+                            media_url: up.url,
+                            is_video: result.isVideo ? 'true' : 'false',
+                            duration_sec: String(result.durationSec),
+                          }),
+                        }).then((r) => r.json());
+                        const hostLabel = saveRes?.host || activeCall.host || active.username;
+                        toast.success(`Запись звонка (${result.durationSec} сек.) отправлена в «Избранное» @${hostLabel}!`);
                       } else {
                         const url = URL.createObjectURL(result.blob);
                         const a = document.createElement('a');
@@ -8728,10 +8804,61 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 </p>
               </div>
             )}
+            {createModal === 'call' && (
+              <div className="mt-3 space-y-2.5">
+                <div className="rounded-xl border border-[#2AABEE]/25 bg-[#2AABEE]/10 px-3 py-2 text-[11px] text-[#8ECAF8]">
+                  Запись звонка (● REC) автоматически сохраняется в «Избранное» того, кто начал звонок.
+                </div>
+                <div>
+                  <div className={`mb-1.5 text-[11px] font-medium ${muted}`}>
+                    Кому скинуть приглашение в чат (опционально):
+                  </div>
+                  <div className="max-h-36 space-y-1 overflow-y-auto rounded-xl border border-white/10 p-1.5">
+                    {chats
+                      .filter((c) => !c.id.startsWith('saved_') && !isChatBanned(c))
+                      .slice(0, 20)
+                      .map((c) => {
+                        const checked = callInviteChatIds.includes(c.id);
+                        const label = getChatDisplayTitle(c, active.username);
+                        return (
+                          <label
+                            key={c.id}
+                            className={`flex cursor-pointer items-center justify-between rounded-lg px-2 py-1.5 text-xs ${
+                              checked ? 'bg-[#0077FF]/20' : 'hover:bg-white/[0.05]'
+                            }`}
+                          >
+                            <span className="truncate">{label}</span>
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) => {
+                                setCallInviteChatIds((prev) =>
+                                  e.target.checked ? [...prev, c.id] : prev.filter((id) => id !== c.id)
+                                );
+                              }}
+                            />
+                          </label>
+                        );
+                      })}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleCreateCallRoom(modalValue, true)}
+                  className="btn-tactile flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#2AABEE]/40 bg-[#2AABEE]/15 py-2.5 text-xs font-semibold text-[#2AABEE] hover:bg-[#2AABEE]/25"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  <span>
+                    Создать и скинуть приглашение в чат
+                    {callInviteChatIds.length > 0 ? ` (${callInviteChatIds.length})` : ''}
+                  </span>
+                </button>
+              </div>
+            )}
             <button
               type="submit"
               style={{ backgroundColor: accentColor }}
-              className="btn-tactile mt-4 w-full rounded-xl py-2.5 text-sm font-medium text-white"
+              className="btn-tactile mt-3 w-full rounded-xl py-2.5 text-sm font-medium text-white"
             >
               Создать
             </button>
@@ -9017,6 +9144,56 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
         dark={dark}
         onClose={() => setRemindersOpen(false)}
       />
+
+      {/* Invite to Active Call Modal (Скинуть приглашение в чат) */}
+      {callInviteModalOpen && activeCall && (
+        <div
+          className="fixed inset-0 z-[95] flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
+          onClick={() => setCallInviteModalOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-sm rounded-2xl border p-5 shadow-2xl ${bgSurface}`}
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <UserPlus className="h-4 w-4 text-[#2AABEE]" />
+                <h3 className="text-sm font-semibold">Скинуть приглашение в чат</h3>
+              </div>
+              <button type="button" onClick={() => setCallInviteModalOpen(false)} className={muted}>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className={`mb-3 text-[11px] ${muted}`}>
+              Выберите чат или собеседника, чтобы отправить приглашение в созвон «{activeCall.title}».
+            </p>
+            <div className="max-h-64 space-y-1.5 overflow-y-auto">
+              {chats
+                .filter((c) => !c.id.startsWith('saved_') && !isChatBanned(c))
+                .map((c) => {
+                  const lbl = getChatDisplayTitle(c, active.username);
+                  return (
+                    <div
+                      key={c.id}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-white/[0.03] px-3 py-2 text-xs"
+                    >
+                      <span className="truncate font-medium">{lbl}</span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await sendCallInviteToChats(activeCall.id, activeCall.title, [c.id]);
+                        }}
+                        className="shrink-0 rounded-lg bg-[#0077FF] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#0066DD]"
+                      >
+                        Пригласить
+                      </button>
+                    </div>
+                  );
+                })}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Right-click / Three-dots Context Menu for Channel List (works on Deleted Channels too!) */}
       {channelListMenu && (() => {

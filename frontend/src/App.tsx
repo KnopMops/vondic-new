@@ -80,12 +80,25 @@ function JoinInviteRedirect({ code, onNavigate }: { code: string; onNavigate: (p
 
 export default function App() {
   const [pathname, setPathname] = useState(() => window.location.pathname);
+  const [setupCheckTick, setSetupCheckTick] = useState(0);
+  const [setupGate, setSetupGate] = useState<{ token: string; status: 'ok' | 'needs_setup' } | null>(null);
 
   useEffect(() => {
     applyGlobalAppearance();
     const onPop = () => setPathname(window.location.pathname);
+    const onSetupDone = () => {
+      const cur = getActiveAccount();
+      if (cur?.token) {
+        setSetupGate({ token: cur.token, status: 'ok' });
+      }
+      setSetupCheckTick((t) => t + 1);
+    };
     window.addEventListener('popstate', onPop);
-    return () => window.removeEventListener('popstate', onPop);
+    window.addEventListener('vondic:setup-completed', onSetupDone);
+    return () => {
+      window.removeEventListener('popstate', onPop);
+      window.removeEventListener('vondic:setup-completed', onSetupDone);
+    };
   }, []);
 
   function navigate(path: string) {
@@ -93,6 +106,72 @@ export default function App() {
     setPathname(path.split('?')[0]);
     window.scrollTo(0, 0);
   }
+
+  const activeAccount = getActiveAccount();
+  const isAuthOrPublicExempt =
+    pathname === '/' ||
+    pathname === '/login' ||
+    pathname === '/register' ||
+    pathname === '/recovery' ||
+    pathname === '/support' ||
+    pathname === '/setup';
+
+  // Enforce mandatory /setup whenever setup_complete = false (cannot be bypassed by closing/reopening/direct URL)
+  useEffect(() => {
+    if (!activeAccount?.token || isAuthOrPublicExempt) return;
+    if (setupGate && setupGate.token === activeAccount.token && setupGate.status === 'ok') return;
+
+    let cancelled = false;
+    fetch(`${API_BASE}/api/users/me`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: activeAccount.token }),
+    })
+      .then((r) => r.json())
+      .then((u) => {
+        if (cancelled || !u) return;
+        if (u.error) {
+          // Expired/revoked token: unblock gate so route handles login redirect
+          setSetupGate({ token: activeAccount.token, status: 'ok' });
+          return;
+        }
+        const setupOk =
+          (u.setup_complete === 't' || u.setup_complete === 'true' || u.setup_complete === true) &&
+          (u.two_fa_enabled === 't' || u.two_fa_enabled === 'true' || u.two_fa_enabled === true) &&
+          (u.has_cloud_password === 't' || u.has_cloud_password === 'true' || u.has_cloud_password === true);
+        if (setupOk) {
+          try {
+            localStorage.setItem(`vondic_setup_ok:${activeAccount.username}`, '1');
+          } catch {
+            // ignore
+          }
+          setSetupGate({ token: activeAccount.token, status: 'ok' });
+        } else {
+          try {
+            localStorage.removeItem(`vondic_setup_ok:${activeAccount.username}`);
+          } catch {
+            // ignore
+          }
+          setSetupGate({ token: activeAccount.token, status: 'needs_setup' });
+          window.history.replaceState({}, '', '/setup');
+          setPathname('/setup');
+        }
+      })
+      .catch(() => {
+        if (cancelled) return;
+        if (localStorage.getItem(`vondic_setup_ok:${activeAccount.username}`) === '1') {
+          setSetupGate({ token: activeAccount.token, status: 'ok' });
+        } else {
+          setSetupGate({ token: activeAccount.token, status: 'needs_setup' });
+          window.history.replaceState({}, '', '/setup');
+          setPathname('/setup');
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeAccount?.token, isAuthOrPublicExempt, pathname, setupCheckTick]);
 
   const isWebAppRoute =
     pathname !== '/' &&
@@ -111,8 +190,14 @@ export default function App() {
     void cleanupStalePushIfLoggedOut(getAccounts().map((a) => a.username));
   }, [isWebAppRoute, pathname]);
 
+  const waitingForSetupGuard =
+    Boolean(activeAccount?.token) &&
+    !isAuthOrPublicExempt &&
+    !(setupGate && setupGate.token === activeAccount?.token && setupGate.status === 'ok');
+
   let content: ReactNode;
-  if (pathname === '/') content = <LandingPage onNavigate={navigate} />;
+  if (waitingForSetupGuard) content = <PageFallback />;
+  else if (pathname === '/') content = <LandingPage onNavigate={navigate} />;
   else if (pathname.startsWith('/join/')) {
     content = <JoinInviteRedirect code={decodeURIComponent(pathname.slice(6))} onNavigate={navigate} />;
   } else if (pathname === '/login') content = <LoginPage onNavigate={navigate} />;
