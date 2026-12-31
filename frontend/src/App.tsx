@@ -14,6 +14,7 @@ const OAuthAuthorizePage = lazy(() => import('./pages/OAuthAuthorizePage').then(
 const SetupPage = lazy(() => import('./pages/SetupPage').then((m) => ({ default: m.SetupPage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 const SupportPage = lazy(() => import('./pages/SupportPage').then((m) => ({ default: m.SupportPage })));
+const DocumentsPage = lazy(() => import('./pages/DocumentsPage').then((m) => ({ default: m.DocumentsPage })));
 const WebAppPage = lazy(() => import('./pages/WebAppPage').then((m) => ({ default: m.WebAppPage })));
 
 function PageFallback() {
@@ -107,6 +108,12 @@ export default function App() {
     window.scrollTo(0, 0);
   }
 
+  const isDocumentsRoute =
+    pathname === '/documents' ||
+    pathname.startsWith('/documents/') ||
+    pathname === '/privacy' ||
+    pathname === '/terms';
+
   const activeAccount = getActiveAccount();
   const isAuthOrPublicExempt =
     pathname === '/' ||
@@ -114,7 +121,8 @@ export default function App() {
     pathname === '/register' ||
     pathname === '/recovery' ||
     pathname === '/support' ||
-    pathname === '/setup';
+    pathname === '/setup' ||
+    isDocumentsRoute;
 
   // Enforce mandatory /setup whenever setup_complete = false (cannot be bypassed by closing/reopening/direct URL)
   useEffect(() => {
@@ -182,7 +190,8 @@ export default function App() {
     pathname !== '/oauth/authorize' &&
     pathname !== '/setup' &&
     pathname !== '/settings' &&
-    pathname !== '/support';
+    pathname !== '/support' &&
+    !isDocumentsRoute;
 
   // Keep user "Online" on ANY Vondic page (/, /settings, /setup, etc.), not only on /web!
   useEffect(() => {
@@ -207,6 +216,7 @@ export default function App() {
   else if (pathname === '/setup') content = <SetupPage onNavigate={navigate} />;
   else if (pathname === '/settings') content = <SettingsPage onNavigate={navigate} />;
   else if (pathname === '/support') content = <SupportPage onNavigate={navigate} />;
+  else if (isDocumentsRoute) content = <DocumentsPage pathname={pathname} onNavigate={navigate} />;
   else content = <WebAppPage onNavigate={navigate} />;
 
   return <Suspense fallback={<PageFallback />}>{content}</Suspense>;

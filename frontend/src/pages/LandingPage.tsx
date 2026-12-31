@@ -139,6 +139,15 @@ export function LandingPage({ onNavigate }: { onNavigate: (path: string) => void
             >
               Web-версия
             </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('/documents')}
+              className={`transition-colors ${
+                dark ? 'text-[#8B9EB0] hover:text-[#2AABEE]' : 'text-[#555555] hover:text-[#0088CC]'
+              }`}
+            >
+              Документы
+            </button>
             <a
               href="https://github.com/KnopMops/vondic-new"
               target="_blank"
@@ -388,6 +397,13 @@ export function LandingPage({ onNavigate }: { onNavigate: (path: string) => void
             className={dark ? 'hover:text-[#2AABEE]' : 'hover:text-[#0088CC]'}
           >
             Регистрация
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('/documents')}
+            className={dark ? 'hover:text-[#2AABEE]' : 'hover:text-[#0088CC]'}
+          >
+            Документы
           </button>
           <a
             href="https://github.com/KnopMops/vondic-new/releases/tag/desktop_mobile"
