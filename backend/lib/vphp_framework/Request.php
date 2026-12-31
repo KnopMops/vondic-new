@@ -29,6 +29,44 @@ class Request {
         return $this->method === "DELETE";
     }
 
+    public function isPatch(): bool {
+        return $this->method === "PATCH";
+    }
+
+    public function input(string $key, string $defaultVal = ""): string {
+        $v = trim($this->param($key));
+        if ($v !== "") {
+            return $v;
+        }
+        $q = trim($this->query($key));
+        if ($q !== "") {
+            return $q;
+        }
+        return $defaultVal;
+    }
+
+    public function intInput(string $key, int $defaultVal = 0): int {
+        $v = $this->input($key);
+        return ($v !== "") ? to_int($v) : $defaultVal;
+    }
+
+    public function boolInput(string $key): bool {
+        $v = strtolower($this->input($key));
+        return $v === "true" || $v === "1" || $v === "yes";
+    }
+
+    public function has(string $key): bool {
+        return $this->input($key) !== "";
+    }
+
+    public function ip(): string {
+        return req_client_ip();
+    }
+
+    public function userAgent(): string {
+        return req_user_agent();
+    }
+
     public function json(): array {
         return json_decode($this->body);
     }
