@@ -367,7 +367,8 @@ function chats_service_send_message(
     string $replyPreview = "",
     string $forwardedFrom = "",
     string $isE2ee = "false",
-    int $scheduledAt = 0
+    int $scheduledAt = 0,
+    string $topicId = ""
 ): string {
     $me = auth_get_user($token);
     if ($me === "") {
@@ -417,6 +418,8 @@ function chats_service_send_message(
 
     $e2eeFlag = ($isE2ee === "true" || $isE2ee === "1") ? "true" : "false";
     $safeText = ($e2eeFlag === "true") ? $text : sanitize_text($text);
+    $safeTopicId = pg_ident(trim($topicId));
+    $mentionsCsv = ($e2eeFlag === "true") ? "" : chats_extract_mentions($safeText);
     $safeReplyId = sanitize_text($replyToId);
     $safeReplyAuthor = sanitize_text($replyAuthor);
     $safeReplyPreview = sanitize_text($replyPreview);
@@ -429,6 +432,8 @@ function chats_service_send_message(
     $ins->insert([
         "id" => $mid,
         "chat_id" => $chatId,
+        "topic_id" => $safeTopicId,
+        "mentions" => $mentionsCsv,
         "author" => $me,
         "text" => $storedText,
         "reply_to_id" => $safeReplyId,
@@ -446,6 +451,8 @@ function chats_service_send_message(
     $json = json_encode([
         "id" => $mid,
         "chat_id" => $chatId,
+        "topic_id" => $safeTopicId,
+        "mentions" => $mentionsCsv,
         "author" => $me,
         "text" => $safeText,
         "reactions" => "",
@@ -463,6 +470,24 @@ function chats_service_send_message(
     if ($scheduledAt <= now_ms()) {
         ws_broadcast("{\"event\":\"message.new\",\"data\":" . $json . "}");
         kafka_publish("vondic.messages", $chatId, $json);
+
+        // Mention alerts (@username)
+        if ($mentionsCsv !== "") {
+            $mList = explode(",", $mentionsCsv);
+            foreach ($mList as $mu) {
+                $muClean = trim($mu);
+                if ($muClean !== "" && $muClean !== $me) {
+                    ws_broadcast("{\"event\":\"chat.mention\",\"data\":" . json_ok([
+                        "chat_id" => $chatId,
+                        "message_id" => $mid,
+                        "from" => $me,
+                        "to" => $muClean,
+                        "preview" => substr($safeText, 0, 120)
+                    ]) . "}");
+                    push_notify_user($muClean, "@" . $me . " упомянул(а) вас", substr($safeText, 0, 120), "/web", "vondic-mention-" . $chatId);
+                }
+            }
+        }
 
         // Отправляем VAPID Web Push всем участникам чата, кроме отправителя
         if (!str_starts_with($chatId, "saved_")) {
@@ -514,13 +539,22 @@ function chats_service_send_message(
                     bots_enqueue_update($peer2, "message", $chatId, $me, $safeText);
                 }
             }
+        } elseif (!str_starts_with($chatId, "saved_")) {
+            $gq2 = orm_table("chats");
+            $gq2->select("members, is_group");
+            $gq2->where("id", $chatId);
+            $gq2->limit(1);
+            $gRow = pg_first_row($gq2->selectJson());
+            if ($gRow["is_group"] === "t" || $gRow["is_group"] === "true") {
+                bots_dispatch_group_message($chatId, $gRow["members"], $me, $safeText);
+            }
         }
     }
 
     return $json;
 }
 
-function chats_service_get_messages(string $token, string $chatId, int $beforeTs = 0, int $limitVal = 50): string {
+function chats_service_get_messages(string $token, string $chatId, int $beforeTs = 0, int $limitVal = 50, string $topicId = ""): string {
     $me = auth_get_user($token);
     if ($me === "") {
         return json_error("unauthorized", "Требуется авторизация");
@@ -543,6 +577,10 @@ function chats_service_get_messages(string $token, string $chatId, int $beforeTs
     $lim = ($limitVal > 0 && $limitVal <= 150) ? $limitVal : 50;
     $q = orm_table("messages");
     $q->where("chat_id", $chatId);
+    $safeTopic = pg_ident(trim($topicId));
+    if ($safeTopic !== "") {
+        $q->where("topic_id", $safeTopic);
+    }
     $q->whereLte("scheduled_at", $now);
     if ($beforeTs > 0) {
         $q->whereLt("ts", $beforeTs);
@@ -1234,5 +1272,164 @@ function chats_service_react_message(string $token, string $msgId, string $emoji
         "username" => $me
     ]);
     ws_broadcast("{\"event\":\"message.reacted\",\"data\":" . $out . "}");
+    return $out;
+}
+
+function chats_extract_mentions(string $text): string {
+    if (!str_contains($text, "@")) {
+        return "";
+    }
+    $found = ",";
+    $len = strlen($text);
+    for ($i = 0; $i < $len; $i++) {
+        if (substr($text, $i, 1) === "@") {
+            $name = "";
+            $j = $i + 1;
+            while ($j < $len && strlen($name) < 32) {
+                $ch = substr($text, $j, 1);
+                $isOk = ($ch >= "a" && $ch <= "z") || ($ch >= "A" && $ch <= "Z") || ($ch >= "0" && $ch <= "9") || $ch === "_";
+                if (!$isOk) {
+                    break;
+                }
+                $name .= $ch;
+                $j = $j + 1;
+            }
+            if (strlen($name) >= 2 && !str_contains($found, "," . $name . ",")) {
+                $found .= $name . ",";
+            }
+        }
+    }
+    return ($found === ",") ? "" : $found;
+}
+
+function chats_service_mention_counts(string $token): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $now = now_ms();
+    $res = pg_exec_params(
+        "SELECT chat_id, COUNT(*) AS count FROM messages "
+        . "WHERE mentions LIKE $1 AND read_by NOT LIKE $2 AND author <> $3 AND scheduled_at <= " . to_string($now) . " "
+        . "GROUP BY chat_id",
+        ["%," . $me . ",%", "%," . $me . ",%", $me]
+    );
+    return $res;
+}
+
+function chats_service_create_topic(string $token, string $chatId, string $titleRaw, string $iconRaw = "💬", string $colorRaw = "#2D81E0"): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    if ($chatId === "" || !chats_user_can_access($me, $chatId)) {
+        return json_error("forbidden", "Нет доступа к группе");
+    }
+    $title = sanitize_text($titleRaw);
+    if ($title === "") {
+        return json_error("validation_error", "Укажите название топика");
+    }
+    $tid = gen_id("top");
+    $icon = trim($iconRaw);
+    if ($icon === "") {
+        $icon = "💬";
+    }
+    $color = trim($colorRaw);
+    if ($color === "") {
+        $color = "#2D81E0";
+    }
+    $now = now_ms();
+    $ins = orm_table("chat_topics");
+    $ins->insert([
+        "id" => $tid,
+        "chat_id" => $chatId,
+        "title" => $title,
+        "icon" => $icon,
+        "color" => $color,
+        "created_by" => $me,
+        "is_closed" => "false",
+        "pinned" => "false",
+        "created_at" => $now
+    ]);
+    $out = json_created([
+        "id" => $tid,
+        "chat_id" => $chatId,
+        "title" => $title,
+        "icon" => $icon,
+        "color" => $color,
+        "created_by" => $me,
+        "is_closed" => "false",
+        "pinned" => "false",
+        "created_at" => $now
+    ]);
+    ws_broadcast("{\"event\":\"topic.created\",\"data\":" . $out . "}");
+    return $out;
+}
+
+function chats_service_list_topics(string $token, string $chatId): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    if ($chatId === "" || !chats_user_can_access($me, $chatId)) {
+        return json_error("forbidden", "Нет доступа к группе");
+    }
+    $q = orm_table("chat_topics");
+    $q->where("chat_id", $chatId);
+    $q->orderByRaw("pinned DESC, created_at ASC");
+    $q->limit(100);
+    return $q->selectJson();
+}
+
+function chats_service_update_topic(string $token, string $topicId, string $titleRaw, string $isClosedRaw, string $pinnedRaw): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $q = orm_table("chat_topics");
+    $q->where("id", $topicId);
+    $q->limit(1);
+    $row = pg_first_row($q->selectJson());
+    if ($row["id"] === "" || !chats_user_can_access($me, $row["chat_id"])) {
+        return json_error("forbidden", "Топик не найден");
+    }
+    $title = (trim($titleRaw) !== "") ? sanitize_text($titleRaw) : $row["title"];
+    $closed = ($isClosedRaw !== "") ? (($isClosedRaw === "true" || $isClosedRaw === "1") ? "true" : "false") : (($row["is_closed"] === "t" || $row["is_closed"] === "true") ? "true" : "false");
+    $pin = ($pinnedRaw !== "") ? (($pinnedRaw === "true" || $pinnedRaw === "1") ? "true" : "false") : (($row["pinned"] === "t" || $row["pinned"] === "true") ? "true" : "false");
+    $u = orm_table("chat_topics");
+    $u->where("id", $topicId);
+    $u->update([
+        "title" => $title,
+        "is_closed" => $closed,
+        "pinned" => $pin
+    ]);
+    $out = json_ok([
+        "id" => $topicId,
+        "chat_id" => $row["chat_id"],
+        "title" => $title,
+        "is_closed" => $closed,
+        "pinned" => $pin
+    ]);
+    ws_broadcast("{\"event\":\"topic.updated\",\"data\":" . $out . "}");
+    return $out;
+}
+
+function chats_service_delete_topic(string $token, string $topicId): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $q = orm_table("chat_topics");
+    $q->where("id", $topicId);
+    $q->limit(1);
+    $row = pg_first_row($q->selectJson());
+    if ($row["id"] === "" || !chats_user_can_access($me, $row["chat_id"])) {
+        return json_error("forbidden", "Топик не найден");
+    }
+    $d = orm_table("chat_topics");
+    $d->where("id", $topicId);
+    $d->delete();
+    $out = json_ok(["id" => $topicId, "chat_id" => $row["chat_id"], "deleted" => "true"]);
+    ws_broadcast("{\"event\":\"topic.deleted\",\"data\":" . $out . "}");
     return $out;
 }

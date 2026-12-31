@@ -37,7 +37,9 @@ function channels_controller_cancel_request(Request $req): string {
 }
 
 function channels_controller_publish(Request $req): string {
-    return channels_service_publish($req->param("token"), trim($req->param("slug")), trim($req->param("text")));
+    $schedStr = trim($req->param("scheduled_at"));
+    $schedAt = ($schedStr !== "") ? to_int($schedStr) : 0;
+    return channels_service_publish($req->token(), trim($req->param("slug")), trim($req->param("text")), $schedAt);
 }
 
 function channels_controller_posts(Request $req): string {
@@ -94,4 +96,16 @@ function channels_controller_add_comment(Request $req): string {
 
 function channels_controller_list_comments(Request $req): string {
     return channels_service_list_comments(trim($req->param("post_id")));
+}
+
+function channels_controller_scheduled_posts(Request $req): string {
+    return channels_service_scheduled_posts($req->token(), trim($req->param("slug")));
+}
+
+function channels_controller_publish_now(Request $req): string {
+    return channels_service_publish_now($req->token(), trim($req->param("post_id")));
+}
+
+function channels_controller_analytics(Request $req): string {
+    return channels_service_analytics($req->token(), trim($req->param("slug")));
 }

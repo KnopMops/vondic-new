@@ -1,5 +1,7 @@
 import {
   ConnectionState,
+  ExternalE2EEKeyProvider,
+  isE2EESupported,
   LocalAudioTrack,
   LocalTrackPublication,
   LocalVideoTrack,
@@ -15,11 +17,13 @@ export interface LiveKitSessionOptions {
   url: string;
   token: string;
   isGroup: boolean;
+  e2eePassphrase?: string;
   onStats: (stats: RtcConnectionStats) => void;
   onRemoteStream?: (stream: MediaStream, hasVideo: boolean) => void;
   onPeerName?: (name: string) => void;
   onGroupPeers?: (peers: GroupRemotePeer[]) => void;
   onSpeakingChange?: (localSpeaking: boolean, remoteSpeaking: boolean) => void;
+  onE2eeState?: (enabled: boolean) => void;
 }
 
 /**
@@ -38,6 +42,9 @@ export class VondicLiveKitSession {
   private currentVideoTrack: MediaStreamTrack | null = null;
   private currentVideoIsScreen = false;
   private remoteStreams = new Map<string, MediaStream>();
+  private participantVolumes = new Map<string, number>();
+  private e2eeKeyProvider: ExternalE2EEKeyProvider | null = null;
+  public e2eeActive = false;
   private statsTimer: number | null = null;
   private prevAudioBytes = 0;
   private prevVideoBytes = 0;
@@ -46,10 +53,24 @@ export class VondicLiveKitSession {
 
   constructor(opts: LiveKitSessionOptions) {
     this.opts = opts;
+    const canE2ee = Boolean(opts.e2eePassphrase) && isE2EESupported();
+    let e2eeConfig: { keyProvider: ExternalE2EEKeyProvider; worker: Worker } | undefined;
+    if (canE2ee) {
+      try {
+        this.e2eeKeyProvider = new ExternalE2EEKeyProvider();
+        const worker = new Worker(new URL('livekit-client/e2ee-worker', import.meta.url), {
+          type: 'module',
+        });
+        e2eeConfig = { keyProvider: this.e2eeKeyProvider, worker };
+      } catch {
+        this.e2eeKeyProvider = null;
+      }
+    }
     this.room = new Room({
       adaptiveStream: true,
       dynacast: true,
       stopLocalTrackOnUnpublish: false,
+      ...(e2eeConfig ? { e2ee: e2eeConfig } : {}),
     });
     this.bindRoomEvents();
   }
@@ -181,6 +202,17 @@ export class VondicLiveKitSession {
 
   async connect(): Promise<void> {
     this.emitBasicStats(ConnectionState.Connecting);
+    if (this.e2eeKeyProvider && this.opts.e2eePassphrase) {
+      try {
+        await this.e2eeKeyProvider.setKey(this.opts.e2eePassphrase);
+        await this.room.setE2EEEnabled(true);
+        this.e2eeActive = true;
+        this.opts.onE2eeState?.(true);
+      } catch {
+        this.e2eeActive = false;
+        this.opts.onE2eeState?.(false);
+      }
+    }
     await this.room.connect(this.opts.url, this.opts.token, {
       autoSubscribe: true,
     });
@@ -331,6 +363,28 @@ export class VondicLiveKitSession {
     if (this.currentVideoTrack) {
       await this.setVideoTrack(this.currentVideoTrack, isScreen || this.currentVideoIsScreen).catch(() => {});
     }
+  }
+
+  setParticipantVolume(identity: string, volume: number) {
+    const clamped = Math.max(0, Math.min(2, volume));
+    this.participantVolumes.set(identity, clamped);
+    const p = this.room.remoteParticipants.get(identity);
+    if (p) {
+      for (const pub of p.audioTrackPublications.values()) {
+        const track = pub.track as RemoteTrack & { setVolume?: (v: number) => void } | undefined;
+        if (track && typeof track.setVolume === 'function') {
+          track.setVolume(Math.min(1, clamped));
+        }
+      }
+    }
+  }
+
+  getParticipantVolume(identity: string): number {
+    return this.participantVolumes.get(identity) ?? 1;
+  }
+
+  getRemoteStreams(): MediaStream[] {
+    return Array.from(this.remoteStreams.values());
   }
 
   sendJoin() {

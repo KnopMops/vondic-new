@@ -54,5 +54,14 @@ function channels_routes(Request $req): string {
     if (route_is($req, "POST", "/api/channels/posts/comments/list")) {
         return channels_controller_list_comments($req);
     }
+    if (route_is($req, "POST", "/api/channels/posts/scheduled")) {
+        return channels_controller_scheduled_posts($req);
+    }
+    if (route_is($req, "POST", "/api/channels/posts/publish-now")) {
+        return channels_controller_publish_now($req);
+    }
+    if (route_is($req, "POST", "/api/channels/analytics")) {
+        return channels_controller_analytics($req);
+    }
     return "";
 }

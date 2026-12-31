@@ -8,11 +8,43 @@ use tauri::{
     AppHandle, Manager, Url, UserAttentionType, WebviewWindow, WindowEvent,
 };
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt as AutostartExt};
+use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
 const EMBEDDED_SERVER_URL: &str = env!("EMBEDDED_VONDIC_DESKTOP_URL");
 static SHOULD_QUIT: AtomicBool = AtomicBool::new(false);
+
+fn extract_vondic_deep_link(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().trim_matches('"');
+    if trimmed.to_ascii_lowercase().starts_with("vondic://") {
+        return Some(trimmed.to_string());
+    }
+    None
+}
+
+fn build_deep_link_navigation_url(deep_link: &str) -> Option<Url> {
+    let base = target_server_url();
+    let mut url = Url::parse(&base).ok()?;
+    let route = deep_link
+        .strip_prefix("vondic://")
+        .or_else(|| deep_link.strip_prefix("VONDIC://"))
+        .unwrap_or(deep_link)
+        .trim_start_matches('/');
+    url.query_pairs_mut().append_pair("deeplink", route);
+    Some(url)
+}
+
+fn handle_deep_link(app: &AppHandle, raw_url: &str) {
+    if let Some(dl) = extract_vondic_deep_link(raw_url) {
+        if let Some(target) = build_deep_link_navigation_url(&dl) {
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.navigate(target);
+            }
+        }
+        show_and_focus_main(app);
+    }
+}
 
 fn read_external_dotenv_next_to_exe(key: &str) -> Option<String> {
     let exe = std::env::current_exe().ok()?;
@@ -255,9 +287,17 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            // On Windows/Linux, clicking a vondic:// deep link launches a second instance with the URL in args
+            for arg in args {
+                if extract_vondic_deep_link(&arg).is_some() {
+                    handle_deep_link(app, &arg);
+                    return;
+                }
+            }
             show_and_focus_main(app);
         }))
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_autostart::init(
@@ -273,6 +313,22 @@ pub fn run() {
         ])
         .setup(|app| {
             setup_tray(app.handle())?;
+
+            // Register deep-link listener for runtime & macOS open-url events
+            let dl_handle = app.handle().clone();
+            app.deep_link().on_open_url(move |event| {
+                for url in event.urls() {
+                    handle_deep_link(&dl_handle, url.as_str());
+                }
+            });
+
+            // Handle cold-start deep link passed via CLI args
+            for arg in std::env::args().skip(1) {
+                if extract_vondic_deep_link(&arg).is_some() {
+                    handle_deep_link(app.handle(), &arg);
+                    break;
+                }
+            }
 
             // Keep external links opening in the user's real browser instead of hijacking the Vondic window
             let app_handle = app.handle().clone();

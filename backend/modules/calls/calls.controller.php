@@ -3,7 +3,14 @@
 require_once "calls.service.php";
 
 function calls_controller_create(Request $req): string {
-    return calls_service_create($req->token(), trim($req->param("title")), trim($req->param("is_group")));
+    return calls_service_create(
+        $req->token(),
+        trim($req->param("title")),
+        trim($req->param("is_group")),
+        trim($req->param("chat_id")),
+        trim($req->param("with_video")),
+        trim($req->param("e2ee_enabled"))
+    );
 }
 
 function calls_controller_join(Request $req): string {
@@ -38,4 +45,16 @@ function calls_controller_decline(Request $req): string {
 
 function calls_controller_sfu_token(Request $req): string {
     return calls_service_sfu_token($req->token(), trim($req->param("room_id")));
+}
+
+function calls_controller_history(Request $req): string {
+    return calls_service_history($req->token());
+}
+
+function calls_controller_record_start(Request $req): string {
+    return calls_service_recording($req->token(), trim($req->param("room_id")), true);
+}
+
+function calls_controller_record_stop(Request $req): string {
+    return calls_service_recording($req->token(), trim($req->param("room_id")), false);
 }

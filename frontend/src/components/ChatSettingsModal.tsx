@@ -1,4 +1,4 @@
-import { useState, useRef, ChangeEvent } from 'react';
+import { useEffect, useState, useRef, ChangeEvent } from 'react';
 import {
   X,
   Palette,
@@ -19,9 +19,13 @@ import {
   Clock,
   FileText,
   Copy,
+  Bot,
+  Lock,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { API_BASE, resolveMediaUrl } from '../lib/config';
+import { getSafetyFingerprint } from '../lib/e2ee';
+import { qrToSvgDataUrl } from '../lib/qrCode';
 import { exportChatHistory } from './EcosystemOverlays';
 import { useSecureMedia, downloadSecureMedia } from '../lib/mediaLoader';
 import { compressImageToWebp, isImageFileName } from '../lib/mediaCompress';
@@ -155,6 +159,9 @@ export function ChatSettingsModal({
   const [muted, setMuted] = useState(chat.muted === 't' || chat.muted === 'true');
 
   const [newMember, setNewMember] = useState('');
+  const [botUsername, setBotUsername] = useState('');
+  const [botAsAdmin, setBotAsAdmin] = useState(true);
+  const [safetyFp, setSafetyFp] = useState<{ emojis: string[]; hexBlocks: string[]; qrSvg: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
@@ -163,6 +170,23 @@ export function ChatSettingsModal({
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
+
+  useEffect(() => {
+    if (!isSecret) return;
+    const peer = membersList.find((m) => m !== myUsername);
+    if (!peer) return;
+    getSafetyFingerprint(myUsername, peer, token)
+      .then((fp) => {
+        if (fp) {
+          setSafetyFp({
+            emojis: fp.emojis,
+            hexBlocks: fp.hexBlocks,
+            qrSvg: qrToSvgDataUrl(fp.qrPayload),
+          });
+        }
+      })
+      .catch(() => {});
+  }, [isSecret, myUsername, token]);
 
   const previewAccent = accentColor || globalAccent;
   const surface = dark
@@ -971,7 +995,73 @@ export function ChatSettingsModal({
                   );
                 })}
               </div>
+
+              {isGroup && (
+                <div className="mt-4 rounded-2xl border border-white/[0.08] bg-black/15 p-3">
+                  <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold">
+                    <Bot className="h-3.5 w-3.5 text-[#4F9EFF]" />
+                    <span>Добавить бота в группу</span>
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={botUsername}
+                      onChange={(e) => setBotUsername(e.target.value)}
+                      placeholder="@helper_bot"
+                      className={`flex-1 rounded-xl border px-3 py-1.5 text-xs ${inputCls}`}
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!botUsername.trim()) return;
+                        const res = await fetch(`${API_BASE}/api/bots/add-to-chat`, {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({
+                            token,
+                            chat_id: chat.id,
+                            bot_username: botUsername.trim(),
+                            as_admin: botAsAdmin ? 'true' : 'false',
+                          }),
+                        });
+                        const d = await res.json();
+                        if (d.error) toast.error(d.message);
+                        else {
+                          toast.success(`Бот @${d.bot_username} добавлен в группу!`);
+                          setBotUsername('');
+                        }
+                      }}
+                      className="rounded-xl bg-[#0077FF] px-3 py-1.5 text-xs font-medium text-white"
+                    >
+                      Добавить
+                    </button>
+                  </div>
+                  <label className="mt-2 flex items-center gap-1.5 text-[11px] opacity-80">
+                    <input type="checkbox" checked={botAsAdmin} onChange={(e) => setBotAsAdmin(e.target.checked)} />
+                    <span>Выдать права модератора (удаление сообщений / кик)</span>
+                  </label>
+                </div>
+              )}
             </>
+          )}
+
+          {tab === 'info' && isSecret && safetyFp && (
+            <div className="mt-4 rounded-2xl border border-[#10B981]/30 bg-[#10B981]/10 p-3.5">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-[#34D399]">
+                <Lock className="h-3.5 w-3.5" />
+                <span>Сверка ключей E2EE (Double Ratchet)</span>
+              </div>
+              <p className="mt-1 text-[11px] opacity-80">
+                Сравните 4 эмодзи или QR-код с собеседником. Совпадение гарантирует отсутствие MITM-перехвата:
+              </p>
+              <div className="mt-2.5 flex items-center gap-3">
+                <img src={safetyFp.qrSvg} alt="E2EE QR" className="h-20 w-20 rounded-xl bg-white p-1" />
+                <div className="space-y-1.5">
+                  <div className="text-2xl tracking-widest">{safetyFp.emojis.join(' ')}</div>
+                  <div className="font-mono text-[10px] opacity-80">{safetyFp.hexBlocks.join(' ')}</div>
+                </div>
+              </div>
+            </div>
           )}
         </div>
 

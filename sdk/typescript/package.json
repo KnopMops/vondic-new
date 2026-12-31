@@ -1,0 +1,21 @@
+{
+  "name": "@vondic/bot-sdk",
+  "version": "2.0.0",
+  "description": "Official TypeScript / Node.js SDK for Vondic Bot Platform (FSM, Middleware, Webhooks, Inline Mode)",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc",
+    "demo": "node --experimental-strip-types examples/demo_bot.ts"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

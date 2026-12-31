@@ -19,6 +19,7 @@ require_once "modules/privacy/privacy.routes.php";
 require_once "modules/stories/stories.routes.php";
 require_once "modules/push/push.routes.php";
 require_once "modules/support/support.routes.php";
+require_once "modules/stickers/stickers.routes.php";
 
 function handle(string $method, string $path, string $body): string {
     $req = new Request($method, $path, $body);
@@ -83,6 +84,9 @@ function handle(string $method, string $path, string $body): string {
     if ($res !== "") { return $res; }
 
     $res = support_routes($req);
+    if ($res !== "") { return $res; }
+
+    $res = stickers_routes($req);
     if ($res !== "") { return $res; }
 
     // Live Online Presence (respects users.privacy_last_seen!)

@@ -120,7 +120,18 @@ import {
   MiniAppModal,
   type StoryItem,
 } from '../components/EcosystemOverlays';
-import { ensureE2eeKeypair, e2eeEncrypt, e2eeDecrypt } from '../lib/e2ee';
+import { ensureE2eeKeypair, e2eeEncrypt, e2eeDecrypt, e2eeEncryptBlob } from '../lib/e2ee';
+import {
+  CallHistoryModal,
+  CallMiniPiPWindow,
+  TopicsBar,
+  ChatSearchV2Bar,
+  MentionAutocompletePopover,
+  BotInlinePopover,
+  type InlineBotResult,
+} from '../components/VondicV2Overlays';
+import { createVideoBackgroundProcessor, type ProcessedVideoTrack, type VideoBgMode } from '../lib/videoEffects';
+import { VondicCallRecorder } from '../lib/callRecorder';
 import { syncExistingWebPush } from '../lib/push';
 import {
   notifyIncomingMessage,
@@ -259,22 +270,23 @@ function GroupPeerTile({
 }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [peerVol, setPeerVol] = useState(1);
 
   useEffect(() => {
     if (audioRef.current) {
       audioRef.current.srcObject = peer.stream;
-      audioRef.current.volume = volume;
+      audioRef.current.volume = Math.max(0, Math.min(1, volume * peerVol));
       audioRef.current.play().catch(() => {});
     }
     if (videoRef.current) {
       videoRef.current.srcObject = peer.hasVideo ? peer.stream : null;
     }
-  }, [peer.stream, peer.hasVideo, volume]);
+  }, [peer.stream, peer.hasVideo, volume, peerVol]);
 
   return (
     <div
       onClick={onExpand}
-      className="relative h-full w-full min-h-0 min-w-0 cursor-pointer overflow-hidden rounded-xl border-2 border-white/[0.08] bg-[#0D1117]"
+      className="group relative h-full w-full min-h-0 min-w-0 cursor-pointer overflow-hidden rounded-xl border-2 border-white/[0.08] bg-[#0D1117]"
     >
       <audio ref={audioRef} autoPlay />
       {peer.hasVideo ? (
@@ -293,6 +305,22 @@ function GroupPeerTile({
       <span className="absolute bottom-2 left-2 z-10 rounded-md bg-black/65 px-2 py-0.5 text-[10px] text-white">
         @{peer.username}
       </span>
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="absolute bottom-2 right-2 z-10 flex items-center gap-1 rounded-md bg-black/70 px-2 py-0.5 text-[9px] text-white opacity-0 transition-opacity group-hover:opacity-100"
+      >
+        <input
+          type="range"
+          min="0"
+          max="1"
+          step="0.05"
+          value={peerVol}
+          onChange={(e) => setPeerVol(Number(e.target.value))}
+          title={`Громкость @${peer.username}`}
+          className="w-12 accent-[#0077FF]"
+        />
+        <span>{Math.round(peerVol * 100)}%</span>
+      </div>
       <span className="absolute top-2 right-2 z-10 rounded bg-black/65 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-[#7CC0FF]">
         {peer.iceState === 'connected' || peer.iceState === 'completed' ? 'HD' : '…'}
       </span>
@@ -576,6 +604,22 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     }
   });
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
+  const [mentionCounts, setMentionCounts] = useState<Record<string, number>>({});
+  const [activeTopicId, setActiveTopicId] = useState<string>('');
+  const [callHistoryOpen, setCallHistoryOpen] = useState(false);
+  const [callE2eeActive, setCallE2eeActive] = useState(false);
+  const [callRecording, setCallRecording] = useState(false);
+  const [videoBgMode, setVideoBgMode] = useState<VideoBgMode>('none');
+  const callRecorderRef = useRef<VondicCallRecorder | null>(null);
+  const videoBgProcRef = useRef<ProcessedVideoTrack | null>(null);
+  const [inlineBotState, setInlineBotState] = useState<{
+    bot: string;
+    query: string;
+    queryId: string;
+    results: InlineBotResult[];
+    loading: boolean;
+  } | null>(null);
+  const [channelScheduleAt, setChannelScheduleAt] = useState<string>('');
   const [typingMap, setTypingMap] = useState<Record<string, { username: string; action: string; until: number }>>({});
   const lastTypingSentRef = useRef<number>(0);
   const [forwardMsg, setForwardMsg] = useState<MessageItem | null>(null);
@@ -1554,6 +1598,40 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               toast.info(`@${byUser} отклонил(а) звонок`);
             }
           }
+          if (parsed.event === 'bot.toast' && parsed.data) {
+            const bt = parsed.data;
+            if (!bt.to_user || bt.to_user === active.username) {
+              if (bt.show_alert === 'true') {
+                toast.warning(`${bt.bot_username ? `@${bt.bot_username}: ` : ''}${bt.text || ''}`);
+              } else {
+                toast.info(`${bt.bot_username ? `@${bt.bot_username}: ` : ''}${bt.text || ''}`);
+              }
+            }
+          }
+          if (parsed.event === 'bot.inline_results' && parsed.data) {
+            const ir = parsed.data;
+            setInlineBotState((prev) =>
+              prev && prev.queryId === ir.query_id
+                ? { ...prev, results: Array.isArray(ir.results) ? ir.results : [], loading: false }
+                : prev
+            );
+          }
+          if (parsed.event === 'chat.mention' && parsed.data && parsed.data.to === active.username) {
+            const mCid = parsed.data.chat_id;
+            if (mCid && selectedChatRef.current?.id !== mCid) {
+              setMentionCounts((prev) => ({ ...prev, [mCid]: (prev[mCid] || 0) + 1 }));
+            }
+            toast.info(`@${parsed.data.from} упомянул(а) вас`);
+          }
+          if (parsed.event === 'call.recording' && parsed.data) {
+            if (activeCallRef.current?.id === parsed.data.room_id) {
+              const on = parsed.data.recording_active === 'true';
+              setCallRecording(on);
+              if (parsed.data.by && parsed.data.by !== active.username) {
+                toast.info(on ? `● @${parsed.data.by} начал(а) запись звонка` : `Запись звонка остановлена`);
+              }
+            }
+          }
           if (parsed.event?.startsWith('webrtc.') && rtcRef.current) {
             rtcRef.current.handleSignal(parsed);
           }
@@ -1648,7 +1726,14 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     setChatPins([]);
     setActivePinIdx(0);
     setAllPinsModalOpen(false);
+    setActiveTopicId('');
     setInputText(drafts[selectedChat.id] || '');
+    setMentionCounts((prev) => {
+      if (!prev[selectedChat.id]) return prev;
+      const copy = { ...prev };
+      delete copy[selectedChat.id];
+      return copy;
+    });
 
     fetch(`${API_BASE}/api/chats/pins`, {
       method: 'POST',
@@ -1953,16 +2038,193 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     };
   }, [section, active?.token, newsPosts]);
 
-  async function publishChannelPost(text: string) {
+  // Load unread @mention counts + handle Tauri / web deep links (?deeplink=...)
+  useEffect(() => {
+    if (!active) return;
+    fetch(`${API_BASE}/api/chats/mentions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: active.token }),
+    })
+      .then((r) => r.json())
+      .then((rows) => {
+        if (Array.isArray(rows)) {
+          const map: Record<string, number> = {};
+          for (const row of rows) {
+            if (row.chat_id) map[row.chat_id] = Number(row.count || 0);
+          }
+          setMentionCounts(map);
+        }
+      })
+      .catch(() => {});
+
+    const params = new URLSearchParams(window.location.search);
+    const dl = params.get('deeplink');
+    if (dl) {
+      params.delete('deeplink');
+      const nextUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}`;
+      window.history.replaceState({}, '', nextUrl);
+      const [kind, ...rest] = dl.split('/');
+      const arg = rest.join('/');
+      if (kind === 'chat' && arg) {
+        const found = chats.find((c) => c.id === arg);
+        if (found) {
+          setSection('chats');
+          setSelectedChannel(null);
+          setSelectedChat(found);
+        }
+      } else if (kind === 'channel' && arg) {
+        const found = channels.find((c) => c.slug === arg);
+        if (found) {
+          setSection('chats');
+          setSelectedChat(null);
+          setSelectedChannel(found);
+        }
+      } else if (kind === 'join' && arg) {
+        fetch(`${API_BASE}/api/chats/join`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: active.token, code: arg }),
+        })
+          .then((r) => r.json())
+          .then((d) => {
+            if (d.id) {
+              toast.success(`Вы присоединились к группе «${d.title}»`);
+              setSelectedChannel(null);
+              setSelectedChat(d);
+            } else if (d.message) {
+              toast.error(d.message);
+            }
+          })
+          .catch(() => {});
+      } else if (kind === 'sticker' && arg) {
+        fetch(`${API_BASE}/api/stickers/packs/install`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: active.token, slug: arg }),
+        })
+          .then((r) => r.json())
+          .then((d) => {
+            if (!d.error) toast.success(`Стикерпак «${arg}» добавлен!`);
+          })
+          .catch(() => {});
+      } else if (kind === 'qr' && arg) {
+        fetch(`${API_BASE}/api/auth/qr/approve`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: active.token, qr_code: `vondic://qr/${arg}` }),
+        })
+          .then((r) => r.json())
+          .then((d) => {
+            if (d.error) toast.error(d.message);
+            else toast.success('QR-вход подтверждён!');
+          })
+          .catch(() => {});
+      }
+    }
+  }, [active?.token, chats.length, channels.length]);
+
+  // Reload messages when switching group forum topic
+  useEffect(() => {
+    if (!selectedChat || !active) return;
+    if (selectedChat.is_group !== 't' && selectedChat.is_group !== 'true') return;
+    fetch(`${API_BASE}/api/chats/messages/list`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        token: active.token,
+        chat_id: selectedChat.id,
+        topic_id: activeTopicId,
+        limit: '50',
+      }),
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        if (Array.isArray(d)) {
+          setMessages(d.slice().sort((a, b) => Number(a.ts || 0) - Number(b.ts || 0)));
+        }
+      })
+      .catch(() => {});
+  }, [activeTopicId]);
+
+  // Inline bot mode detector: typing `@some_bot query` queries the bot in real time
+  useEffect(() => {
+    if (!selectedChat || !active) {
+      setInlineBotState(null);
+      return;
+    }
+    const m = inputText.match(/^@([a-zA-Z0-9_]*bot)\s+(.*)$/i);
+    if (!m) {
+      setInlineBotState(null);
+      return;
+    }
+    const botName = m[1];
+    const qText = m[2];
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await fetch(`${API_BASE}/api/bots/inline`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            token: active.token,
+            bot_username: botName,
+            chat_id: selectedChat.id,
+            query: qText,
+          }),
+        });
+        const d = await res.json();
+        if (d.query_id) {
+          setInlineBotState({ bot: botName, query: qText, queryId: d.query_id, results: [], loading: true });
+          window.setTimeout(async () => {
+            try {
+              const rr = await fetch(`${API_BASE}/api/bots/inline/results?query_id=${encodeURIComponent(d.query_id)}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ token: active.token, query_id: d.query_id }),
+              });
+              const rd = await rr.json();
+              if (rd.ready && Array.isArray(rd.results)) {
+                setInlineBotState((prev) =>
+                  prev && prev.queryId === d.query_id ? { ...prev, results: rd.results, loading: false } : prev
+                );
+              } else {
+                setInlineBotState((prev) =>
+                  prev && prev.queryId === d.query_id ? { ...prev, loading: false } : prev
+                );
+              }
+            } catch {
+              // ignore
+            }
+          }, 1300);
+        }
+      } catch {
+        // ignore
+      }
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [inputText, selectedChat?.id, active?.token]);
+
+  async function publishChannelPost(text: string, scheduledAtMs = 0) {
     if (!active || !selectedChannel || !text.trim()) return;
+    const bodyObj: Record<string, string> = {
+      token: active.token,
+      slug: selectedChannel.slug,
+      text,
+    };
+    if (scheduledAtMs > Date.now()) {
+      bodyObj.scheduled_at = String(scheduledAtMs);
+    }
     const res = await fetch(`${API_BASE}/api/channels/posts`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token: active.token, slug: selectedChannel.slug, text }),
+      body: JSON.stringify(bodyObj),
     });
     const data = await res.json();
     if (data.error) {
       toast.error(data.message || 'Не удалось опубликовать пост');
+    } else if (scheduledAtMs > Date.now()) {
+      toast.success(`Пост запланирован на ${new Date(scheduledAtMs).toLocaleString('ru-RU')}`);
+      setChannelScheduleAt('');
     } else if (data.id) {
       setChannelPosts((prev) => (prev.some((p) => p.id === data.id) ? prev : [...prev, data]));
     }
@@ -2009,6 +2271,9 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       text: finalBodyText,
       is_e2ee: isE2ee ? 'true' : 'false',
     };
+    if (activeTopicId && selectedChat?.id === targetChatId) {
+      payload.topic_id = activeTopicId;
+    }
     if (opts?.scheduledAt && opts.scheduledAt > Date.now()) {
       payload.scheduled_at = String(opts.scheduledAt);
     }
@@ -2098,6 +2363,19 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     setUploading(true);
     notifyTyping('uploading');
     try {
+      const isSecretActive =
+        selectedChat &&
+        (selectedChat.id.startsWith('sec_') || selectedChat.is_secret === 't' || selectedChat.is_secret === 'true');
+      if (isSecretActive && !selectedChannel) {
+        const { encryptedBlob, keyB64, ivB64 } = await e2eeEncryptBlob(blob);
+        const up = await uploadSingleBlob(encryptedBlob, 'bin', 'encrypted.bin');
+        if (up?.url) {
+          const mime = blob.type || 'application/octet-stream';
+          const fname = origFilename || `secret.${ext}`;
+          await sendToActiveTarget(`[e2ee_file:${up.url}|${keyB64}|${ivB64}|${mime}|${fname}]`);
+        }
+        return;
+      }
       const data = await uploadSingleBlob(blob, ext, origFilename);
       if (data) {
         if (data.type === 'document') {
@@ -2400,7 +2678,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ token: active.token, room_id: mergedRoom.id }),
     })
-      .then((r) => r.json() as Promise<{ mode?: string; livekit_url?: string; sfu_token?: string }>)
+      .then((r) => r.json() as Promise<{ mode?: string; livekit_url?: string; sfu_token?: string; e2ee_passphrase?: string }>)
       .catch(() => null);
 
     let capturedStream: MediaStream | null = null;
@@ -2438,6 +2716,8 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
           url: sfuInfo.livekit_url,
           token: sfuInfo.sfu_token,
           isGroup: isGroupCall,
+          e2eePassphrase: sfuInfo.e2ee_passphrase || undefined,
+          onE2eeState: (enabled) => setCallE2eeActive(enabled),
           onStats: (st) => setRtcStats(st),
           onRemoteStream: isGroupCall ? undefined : handleSingleRemoteStream,
           onPeerName: isGroupCall ? undefined : handleSinglePeerName,
@@ -4133,6 +4413,14 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                             <div className="flex shrink-0 items-center gap-1">
                               {(c.muted === 't' || c.muted === 'true') && <BellOff className="h-3 w-3 text-amber-400" />}
                               {(c.pinned === 't' || c.pinned === 'true') && <Pin className={`h-3 w-3 ${brandText}`} />}
+                              {(mentionCounts[c.id] || 0) > 0 && (
+                                <span
+                                  title={`Непрочитанных упоминаний: ${mentionCounts[c.id]}`}
+                                  className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[#F59E0B] px-1 text-[10px] font-bold text-white"
+                                >
+                                  @
+                                </span>
+                              )}
                               {unread > 0 && (
                                 <span
                                   style={{ backgroundColor: c.muted === 't' || c.muted === 'true' ? '#8C95A2' : accentColor }}
@@ -4284,6 +4572,23 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                     );
                   })
                 )
+              )}
+
+              {section === 'calls' && (
+                <div className="mb-2 px-1">
+                  <button
+                    type="button"
+                    onClick={() => setCallHistoryOpen(true)}
+                    className={`btn-tactile flex w-full items-center justify-center gap-1.5 rounded-xl border py-2 text-xs font-medium ${
+                      dark
+                        ? 'border-white/10 bg-white/[0.04] text-[#DCE3EB] hover:bg-white/[0.08]'
+                        : 'border-[#DCE1E6] bg-white text-[#222] hover:bg-[#F4F6F9]'
+                    }`}
+                  >
+                    <Clock className="h-3.5 w-3.5 text-[#2AABEE]" />
+                    <span>История звонков</span>
+                  </button>
+                </div>
               )}
 
               {section === 'calls' &&
@@ -4456,6 +4761,17 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                     {rtcStats.rttMs !== null ? ` · ${rtcStats.rttMs} мс` : ''}
                   </span>
                 </span>
+                {callE2eeActive && (
+                  <span className="inline-flex items-center gap-1 rounded-lg border border-[#10B981]/30 bg-[#10B981]/15 px-2 py-1 text-[10px] font-semibold text-[#34D399]">
+                    <Lock className="h-3 w-3" />
+                    <span>SFrame E2EE</span>
+                  </span>
+                )}
+                {callRecording && (
+                  <span className="inline-flex items-center gap-1 rounded-lg bg-red-500/20 px-2 py-1 text-[10px] font-bold text-red-400 animate-pulse">
+                    <span>● REC</span>
+                  </span>
+                )}
               </div>
 
               <div className="flex items-center gap-1.5">
@@ -4704,6 +5020,113 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
 
             {/* Floating Capsule Call Controls (Vondic Studio style) */}
             <div className="mx-auto flex flex-wrap items-center justify-center gap-2 rounded-full border border-white/10 bg-[#1B1E24]/95 px-3.5 py-2 shadow-2xl">
+              <button
+                type="button"
+                title="Размытие / виртуальный фон камеры"
+                onClick={async () => {
+                  const order: VideoBgMode[] = ['none', 'blur', 'studio', 'midnight'];
+                  const next = order[(order.indexOf(videoBgMode) + 1) % order.length];
+                  setVideoBgMode(next);
+                  if (videoBgProcRef.current) {
+                    if (next === 'none') {
+                      videoBgProcRef.current.stop();
+                      videoBgProcRef.current = null;
+                      const origTrack = localStreamRef.current?.getVideoTracks()[0] || null;
+                      if (origTrack && rtcRef.current) {
+                        await rtcRef.current.setVideoTrack(origTrack, false).catch(() => {});
+                      }
+                    } else {
+                      videoBgProcRef.current.setMode(next);
+                    }
+                  } else if (next !== 'none') {
+                    const camTrack = localStreamRef.current?.getVideoTracks()[0];
+                    if (!camTrack) {
+                      toast.info('Включите камеру, чтобы применить размытие фона');
+                      setVideoBgMode('none');
+                      return;
+                    }
+                    const proc = createVideoBackgroundProcessor(camTrack, next);
+                    videoBgProcRef.current = proc;
+                    if (rtcRef.current) {
+                      await rtcRef.current.setVideoTrack(proc.track, false).catch(() => {});
+                    }
+                  }
+                  toast.info(
+                    next === 'none'
+                      ? 'Фон камеры: выключен'
+                      : next === 'blur'
+                        ? 'Фон камеры: размытие'
+                        : next === 'studio'
+                          ? 'Фон камеры: студия'
+                          : 'Фон камеры: полночь'
+                  );
+                }}
+                className={`btn-tactile rounded-xl px-2.5 py-2 text-[11px] font-medium ${
+                  videoBgMode !== 'none' ? 'bg-[#7C3AED]/30 text-[#C4B5FD]' : 'bg-white/10 text-white'
+                }`}
+              >
+                {videoBgMode === 'none' ? 'Фон' : `Фон: ${videoBgMode}`}
+              </button>
+              <button
+                type="button"
+                title={callRecording ? 'Остановить запись и сохранить' : 'Начать запись звонка'}
+                onClick={async () => {
+                  if (!activeCall || !active) return;
+                  if (!callRecording) {
+                    const rec = new VondicCallRecorder();
+                    const remotes: MediaStream[] = [];
+                    if (remoteStreamRef.current) remotes.push(remoteStreamRef.current);
+                    for (const gp of groupPeers) remotes.push(gp.stream);
+                    const vidTrack = localStreamRef.current?.getVideoTracks()[0] || null;
+                    if (!rec.start(localStreamRef.current, remotes, camOff ? null : vidTrack)) {
+                      toast.error('Не удалось запустить запись звонка');
+                      return;
+                    }
+                    callRecorderRef.current = rec;
+                    setCallRecording(true);
+                    fetch(`${API_BASE}/api/calls/record/start`, {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ token: active.token, room_id: activeCall.id }),
+                    }).catch(() => {});
+                    toast.success('● Запись звонка начата');
+                  } else {
+                    setCallRecording(false);
+                    fetch(`${API_BASE}/api/calls/record/stop`, {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ token: active.token, room_id: activeCall.id }),
+                    }).catch(() => {});
+                    const result = await callRecorderRef.current?.stop();
+                    callRecorderRef.current = null;
+                    if (result && result.blob.size > 0) {
+                      const ext = 'webm';
+                      const fname = `vondic_call_${Date.now()}.${ext}`;
+                      const up = await uploadSingleBlob(result.blob, ext, fname);
+                      if (up?.url) {
+                        const targetId = selectedChat?.id || `saved_${active.username}`;
+                        await sendChatText(
+                          result.isVideo ? `[video:${up.url}]` : `[audio:${up.url}]`,
+                          { chatId: targetId }
+                        );
+                        toast.success(`Запись звонка (${result.durationSec} сек.) сохранена в чат!`);
+                      } else {
+                        const url = URL.createObjectURL(result.blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = fname;
+                        a.click();
+                        toast.success('Запись звонка скачана на устройство');
+                      }
+                    }
+                  }
+                }}
+                className={`btn-tactile rounded-xl px-2.5 py-2 text-[11px] font-semibold ${
+                  callRecording ? 'bg-red-500 text-white animate-pulse' : 'bg-white/10 text-white'
+                }`}
+              >
+                {callRecording ? '⏹ Стоп REC' : '● REC'}
+              </button>
               <button
                 type="button"
                 title="Микрофон"
@@ -4961,8 +5384,42 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               </div>
             </header>
 
-            {/* In-Chat Search Bar */}
-            {chatSearchOpen && (() => {
+            {/* Forum Group Topics / Threads Bar */}
+            {(selectedChat.is_group === 't' || selectedChat.is_group === 'true') && (
+              <TopicsBar
+                chatId={selectedChat.id}
+                token={active.token}
+                dark={dark}
+                activeTopicId={activeTopicId}
+                onSelectTopic={(tid) => setActiveTopicId(tid)}
+              />
+            )}
+
+            {/* In-Chat Full-Text Filtered Search Bar (v2) */}
+            {chatSearchOpen && (
+              <ChatSearchV2Bar
+                chatId={selectedChat.id}
+                token={active.token}
+                dark={dark}
+                query={chatSearchQ}
+                onQueryChange={(q) => {
+                  setChatSearchQ(q);
+                  setChatSearchIdx(0);
+                }}
+                onSelectMessage={(mid) => {
+                  setHighlightMsgId(mid);
+                  const el = document.getElementById(`msg-${mid}`);
+                  el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }}
+                onClose={() => {
+                  setChatSearchOpen(false);
+                  setChatSearchQ('');
+                }}
+              />
+            )}
+
+            {/* Legacy instant jump helper kept hidden when v2 search is active */}
+            {false && chatSearchOpen && (() => {
               const qLow = chatSearchQ.trim().toLowerCase();
               const matched = qLow ? messages.filter((m) => (m.text || '').toLowerCase().includes(qLow)) : [];
               const safeIdx = matched.length > 0 ? Math.min(chatSearchIdx, matched.length - 1) : 0;
@@ -5529,6 +5986,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 {pickerOpen && (
                   <div className="absolute bottom-full left-3 z-30 mb-2">
                     <EmojiStickerPicker
+                      token={active.token}
                       onSelectEmoji={(em) => {
                         const next = inputText + em;
                         setInputText(next);
@@ -5543,6 +6001,52 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                     />
                   </div>
                 )}
+
+                {/* @Mention Autocomplete & Inline Bot Query Popovers */}
+                {(() => {
+                  const mentionMatch = inputText.match(/(?:^|\s)@([a-zA-Z0-9_]{0,24})$/);
+                  if (inlineBotState) {
+                    return (
+                      <div className="px-3 pt-1.5">
+                        <BotInlinePopover
+                          botUsername={inlineBotState.bot}
+                          query={inlineBotState.query}
+                          results={inlineBotState.results}
+                          loading={inlineBotState.loading}
+                          dark={dark}
+                          onPick={async (msgTxt) => {
+                            setInlineBotState(null);
+                            setInputText('');
+                            await sendChatText(msgTxt);
+                          }}
+                        />
+                      </div>
+                    );
+                  }
+                  if (mentionMatch) {
+                    const frag = mentionMatch[1].toLowerCase();
+                    const members = (selectedChat.members || '')
+                      .split(',')
+                      .map((s) => s.trim())
+                      .filter((u) => u && u !== active.username && u.toLowerCase().includes(frag));
+                    if (members.length > 0) {
+                      return (
+                        <div className="px-3 pt-1.5">
+                          <MentionAutocompletePopover
+                            candidates={members}
+                            dark={dark}
+                            onPick={(uname) => {
+                              const replaced = inputText.replace(/@([a-zA-Z0-9_]{0,24})$/, `@${uname} `);
+                              setInputText(replaced);
+                              chatInputRef.current?.focus();
+                            }}
+                          />
+                        </div>
+                      );
+                    }
+                  }
+                  return null;
+                })()}
 
                 {recording && recordMode === 'videonote' && (
                   <div className="absolute bottom-full right-4 z-30 mb-3 flex flex-col items-center rounded-2xl border border-white/10 bg-[#141821]/95 p-3 shadow-2xl">
@@ -6452,12 +6956,43 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 {pickerOpen && (
                   <div className="absolute bottom-full left-3 z-30 mb-2">
                     <EmojiStickerPicker
+                      token={active.token}
                       onSelectEmoji={(em) => setInputText((prev) => prev + em)}
                       onSelectSticker={async (payload) => {
                         setPickerOpen(false);
                         await publishChannelPost(payload);
                       }}
                     />
+                  </div>
+                )}
+
+                {channelScheduleAt && (
+                  <div className={`flex items-center justify-between gap-2 border-b px-3 py-1.5 text-xs ${dividerBorder}`}>
+                    <span className="text-amber-400">📅 Отложенный пост:</span>
+                    <input
+                      type="datetime-local"
+                      value={channelScheduleAt}
+                      onChange={(e) => setChannelScheduleAt(e.target.value)}
+                      className={`rounded-lg px-2 py-0.5 text-xs ${bgInput}`}
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const ts = new Date(channelScheduleAt).getTime();
+                        if (!inputText.trim() || !Number.isFinite(ts) || ts <= Date.now()) {
+                          toast.error('Введите текст поста и выберите будущее время');
+                          return;
+                        }
+                        await publishChannelPost(inputText.trim(), ts);
+                        setInputText('');
+                      }}
+                      className="rounded-lg bg-[#0077FF] px-2.5 py-1 text-[11px] font-medium text-white"
+                    >
+                      Запланировать
+                    </button>
+                    <button type="button" onClick={() => setChannelScheduleAt('')} className={muted}>
+                      ✕
+                    </button>
                   </div>
                 )}
 
@@ -6508,6 +7043,18 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                     >
                       <CircleDot className="h-4 w-4 text-[#7C5CFF]" />
                       <span>Видеокружочек</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setComposerMenuOpen(false);
+                        const def = new Date(Date.now() + 3600_000).toISOString().slice(0, 16);
+                        setChannelScheduleAt(def);
+                      }}
+                      className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium ${bgItem}`}
+                    >
+                      <Clock className="h-4 w-4 text-amber-500" />
+                      <span>Отложенный пост</span>
                     </button>
                   </div>
                 )}
@@ -7312,6 +7859,61 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             <span className="text-[10px] font-medium leading-tight">Профиль</span>
           </button>
         </nav>
+      )}
+
+      {callHistoryOpen && (
+        <CallHistoryModal
+          token={active.token}
+          myUsername={active.username}
+          dark={dark}
+          onClose={() => setCallHistoryOpen(false)}
+          onCallPeer={async (peer, withVid, isGrp) => {
+            try {
+              const createdRes = await fetch(`${API_BASE}/api/calls/create`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  token: active.token,
+                  title: isGrp ? peer : `Звонок с @${peer}`,
+                  is_group: isGrp ? 'true' : 'false',
+                  with_video: withVid ? 'true' : 'false',
+                }),
+              });
+              const room = await createdRes.json();
+              if (room?.id) {
+                if (!isGrp) {
+                  await fetch(`${API_BASE}/api/calls/invite`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      token: active.token,
+                      peer_username: peer,
+                      room_id: room.id,
+                      title: `Звонок с @${active.username}`,
+                      with_video: withVid ? 'true' : 'false',
+                    }),
+                  });
+                }
+                await handleJoinCall(room, { withVideo: withVid });
+              }
+            } catch {
+              toast.error('Не удалось начать звонок');
+            }
+          }}
+        />
+      )}
+
+      {activeCall && callCollapsed && (
+        <CallMiniPiPWindow
+          title={activeCall.title}
+          durationText={`${String(Math.floor(callSec / 60)).padStart(2, '0')}:${String(callSec % 60).padStart(2, '0')}`}
+          muted={micMuted}
+          e2eeActive={callE2eeActive}
+          recording={callRecording}
+          onToggleMute={handleToggleMic}
+          onExpand={() => setCallCollapsed(false)}
+          onHangup={handleLeaveCall}
+        />
       )}
     </div>
   );

@@ -309,6 +309,7 @@ function channels_service_subscribe(string $token, string $slugRaw): string {
     $q = orm_table("channels");
     $q->where("slug", $slug);
     $q->increment("subscribers", 1);
+    channels_stats_bump($slug, "new_subs");
     $nextCount = to_int($ch["subscribers"]) + 1;
     $subOut = json_ok([
         "slug" => $slug,
@@ -357,6 +358,7 @@ function channels_service_unsubscribe(string $token, string $slugRaw): string {
     $q = orm_table("channels");
     $q->where("slug", $slug);
     $q->decrement("subscribers", 1);
+    channels_stats_bump($slug, "unsubs");
     $nextCount = to_int($ch["subscribers"]) - 1;
     if ($nextCount < 0) {
         $nextCount = 0;
@@ -371,7 +373,7 @@ function channels_service_unsubscribe(string $token, string $slugRaw): string {
     return $unsubOut;
 }
 
-function channels_service_publish(string $token, string $slug, string $text): string {
+function channels_service_publish(string $token, string $slug, string $text, int $scheduledAt = 0): string {
     $me = auth_get_user($token);
     if ($me === "") {
         return json_error("unauthorized", "Требуется авторизация");
@@ -393,6 +395,8 @@ function channels_service_publish(string $token, string $slug, string $text): st
     $pid = gen_id("post");
     $storedText = vproto_encrypt($safeText, vproto_key());
     $now = now_ms();
+    $effSched = ($scheduledAt > $now) ? $scheduledAt : 0;
+    $effTs = ($effSched > 0) ? $effSched : $now;
     $ins = orm_table("channel_posts");
     $ins->insert([
         "id" => $pid,
@@ -400,7 +404,8 @@ function channels_service_publish(string $token, string $slug, string $text): st
         "author" => $me,
         "text" => $storedText,
         "views" => "1",
-        "created_at" => $now
+        "scheduled_at" => $effSched,
+        "created_at" => $effTs
     ]);
     cache_del("ch_posts:" . $slug);
     $out = json_created([
@@ -412,10 +417,14 @@ function channels_service_publish(string $token, string $slug, string $text): st
         "views" => "1",
         "reactions" => "",
         "comments_count" => "0",
-        "created_at" => $now
+        "scheduled_at" => $effSched,
+        "created_at" => $effTs
     ]);
-    ws_broadcast("{\"event\":\"channel.post_new\",\"data\":" . $out . "}");
-    kafka_publish("vondic.events", $slug, $out);
+    if ($effSched === 0) {
+        channels_stats_bump($slug, "views");
+        ws_broadcast("{\"event\":\"channel.post_new\",\"data\":" . $out . "}");
+        kafka_publish("vondic.events", $slug, $out);
+    }
     return $out;
 }
 
@@ -424,26 +433,17 @@ function channels_service_posts(string $slug, int $beforeTs = 0, int $limit = 25
     if (!channels_user_can_read($slug, $me)) {
         return json_error("private_channel", "Это приватный канал. Подайте заявку на вступление, чтобы читать посты.");
     }
+    $now = now_ms();
     $lim = ($limit > 0 && $limit <= 100) ? $limit : 25;
+    $q = orm_table("channel_posts");
+    $q->where("channel_slug", $slug);
+    $q->whereLte("scheduled_at", $now);
     if ($beforeTs > 0) {
-        $q = orm_table("channel_posts");
-        $q->where("channel_slug", $slug);
         $q->whereLt("created_at", $beforeTs);
-        $q->orderBy("created_at", "DESC");
-        $q->limit($lim);
-        return vproto_decrypt_json($q->selectJson(), vproto_key());
     }
-    $cacheKey = "ch_posts:" . $slug;
-    $raw = cache_get($cacheKey);
-    if ($raw === "") {
-        $q = orm_table("channel_posts");
-        $q->where("channel_slug", $slug);
-        $q->orderBy("created_at", "DESC");
-        $q->limit($lim);
-        $raw = $q->selectJson();
-        cache_set($cacheKey, $raw, 60);
-    }
-    return vproto_decrypt_json($raw, vproto_key());
+    $q->orderBy("created_at", "DESC");
+    $q->limit($lim);
+    return vproto_decrypt_json($q->selectJson(), vproto_key());
 }
 
 function channels_service_news_feed(string $token, int $beforeTs = 0, int $limit = 20): string {
@@ -453,6 +453,7 @@ function channels_service_news_feed(string $token, int $beforeTs = 0, int $limit
     }
     $lim = ($limit > 0 && $limit <= 60) ? $limit : 20;
     $q = orm_table("channel_posts");
+    $q->whereLte("scheduled_at", now_ms());
     if ($beforeTs > 0) {
         $q->whereLt("created_at", $beforeTs);
     }
@@ -806,6 +807,7 @@ function channels_service_add_comment(string $token, string $postId, string $slu
     $pq->increment("comments_count", 1);
     if ($slug !== "") {
         cache_del("ch_posts:" . $slug);
+        channels_stats_bump($slug, "comments");
     }
     $out = json_created([
         "id" => $cid,
@@ -828,4 +830,150 @@ function channels_service_list_comments(string $postId): string {
     $q->orderBy("created_at", "ASC");
     $q->limit(100);
     return $q->selectJson();
+}
+
+function channels_stats_bump(string $slugRaw, string $field): void {
+    $slug = pg_ident($slugRaw);
+    if ($slug === "") {
+        return;
+    }
+    $dayNum = now_ms() / 86400000;
+    $dayKey = "d_" . to_string($dayNum);
+    $rowId = "st_" . $slug . "_" . $dayKey;
+    $q = orm_table("channel_stats_daily");
+    $q->select("id");
+    $q->where("id", $rowId);
+    $q->limit(1);
+    $ex = pg_first_row($q->selectJson());
+    if ($ex["id"] === "") {
+        $ins = orm_table("channel_stats_daily");
+        $ins->insert([
+            "id" => $rowId,
+            "channel_slug" => $slug,
+            "day_key" => $dayKey,
+            "views" => "0",
+            "new_subs" => "0",
+            "unsubs" => "0",
+            "reactions" => "0",
+            "comments" => "0"
+        ]);
+    }
+    $col = pg_ident($field);
+    if ($col === "views" || $col === "new_subs" || $col === "unsubs" || $col === "reactions" || $col === "comments") {
+        $u = orm_table("channel_stats_daily");
+        $u->where("id", $rowId);
+        $u->increment($col, 1);
+    }
+}
+
+function channels_service_scheduled_posts(string $token, string $slugRaw): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $slug = pg_ident($slugRaw);
+    $cq = orm_table("channels");
+    $cq->select("owner");
+    $cq->where("slug", $slug);
+    $cq->limit(1);
+    $ch = pg_first_row($cq->selectJson());
+    if ($ch["owner"] !== $me) {
+        return json_error("forbidden", "Отложенные посты доступны только владельцу канала");
+    }
+    $q = orm_table("channel_posts");
+    $q->where("channel_slug", $slug);
+    $q->whereGt("scheduled_at", now_ms());
+    $q->orderBy("scheduled_at", "ASC");
+    $q->limit(50);
+    return vproto_decrypt_json($q->selectJson(), vproto_key());
+}
+
+function channels_service_publish_now(string $token, string $postId): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $pq = orm_table("channel_posts");
+    $pq->where("id", $postId);
+    $pq->limit(1);
+    $post = pg_first_row($pq->selectJson());
+    if ($post["id"] === "") {
+        return json_error("not_found", "Пост не найден");
+    }
+    $cq = orm_table("channels");
+    $cq->select("owner, title");
+    $cq->where("slug", $post["channel_slug"]);
+    $cq->limit(1);
+    $ch = pg_first_row($cq->selectJson());
+    if ($ch["owner"] !== $me) {
+        return json_error("forbidden", "Нет прав");
+    }
+    $now = now_ms();
+    $u = orm_table("channel_posts");
+    $u->where("id", $postId);
+    $u->update(["scheduled_at" => "0", "created_at" => $now]);
+    cache_del("ch_posts:" . $post["channel_slug"]);
+    $plain = vproto_decrypt($post["text"], vproto_key());
+    $out = json_ok([
+        "id" => $postId,
+        "channel_slug" => $post["channel_slug"],
+        "channel_title" => $ch["title"],
+        "author" => $post["author"],
+        "text" => $plain,
+        "views" => $post["views"],
+        "scheduled_at" => "0",
+        "created_at" => $now
+    ]);
+    ws_broadcast("{\"event\":\"channel.post_new\",\"data\":" . $out . "}");
+    return $out;
+}
+
+function channels_service_analytics(string $token, string $slugRaw): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $slug = pg_ident($slugRaw);
+    $cq = orm_table("channels");
+    $cq->where("slug", $slug);
+    $cq->limit(1);
+    $ch = pg_first_row($cq->selectJson());
+    if ($ch["slug"] === "") {
+        return json_error("not_found", "Канал не найден");
+    }
+    if ($ch["owner"] !== $me) {
+        return json_error("forbidden", "Аналитика доступна только владельцу канала");
+    }
+    $agg = pg_first_row(pg_exec_params(
+        "SELECT COUNT(*) AS total_posts, COALESCE(SUM(views),0) AS total_views, COALESCE(SUM(comments_count),0) AS total_comments FROM channel_posts WHERE channel_slug = $1 AND scheduled_at <= " . to_string(now_ms()),
+        [$slug]
+    ));
+    $schedAgg = pg_first_row(pg_exec_params(
+        "SELECT COUNT(*) AS scheduled_count FROM channel_posts WHERE channel_slug = $1 AND scheduled_at > " . to_string(now_ms()),
+        [$slug]
+    ));
+    $rxAgg = pg_first_row(pg_exec_params(
+        "SELECT COUNT(*) AS total_reactions FROM user_reactions WHERE target_type = 'post' AND target_id IN (SELECT id FROM channel_posts WHERE channel_slug = $1)",
+        [$slug]
+    ));
+    $daily = pg_exec_params(
+        "SELECT day_key, views, new_subs, unsubs, reactions, comments FROM channel_stats_daily WHERE channel_slug = $1 ORDER BY day_key DESC LIMIT 14",
+        [$slug]
+    );
+    $subs = to_int($ch["subscribers"]);
+    $views = to_int($agg["total_views"]);
+    $comments = to_int($agg["total_comments"]);
+    $reactions = to_int($rxAgg["total_reactions"]);
+    $erPct = ($views > 0) ? ((($reactions + $comments) * 100) / $views) : 0;
+
+    return "{\"slug\":\"" . $slug . "\","
+        . "\"title\":\"" . bots_json_escape($ch["title"]) . "\","
+        . "\"subscribers\":" . to_string($subs) . ","
+        . "\"total_posts\":" . to_string(to_int($agg["total_posts"])) . ","
+        . "\"scheduled_posts\":" . to_string(to_int($schedAgg["scheduled_count"])) . ","
+        . "\"total_views\":" . to_string($views) . ","
+        . "\"total_reactions\":" . to_string($reactions) . ","
+        . "\"total_comments\":" . to_string($comments) . ","
+        . "\"er_percent\":" . to_string($erPct) . ","
+        . "\"daily\":" . $daily . "}";
 }

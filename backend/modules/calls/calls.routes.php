@@ -27,5 +27,14 @@ function calls_routes(Request $req): string {
     if (route_is($req, "POST", "/api/calls/sfu-token")) {
         return calls_controller_sfu_token($req);
     }
+    if (route_is($req, "POST", "/api/calls/history") || route_is($req, "GET", "/api/calls/history")) {
+        return calls_controller_history($req);
+    }
+    if (route_is($req, "POST", "/api/calls/record/start")) {
+        return calls_controller_record_start($req);
+    }
+    if (route_is($req, "POST", "/api/calls/record/stop")) {
+        return calls_controller_record_stop($req);
+    }
     return "";
 }

@@ -37,6 +37,7 @@ import {
 } from '../lib/accounts';
 import { trpc } from '../lib/apiClient';
 import { API_BASE } from '../lib/config';
+import { SecurityV2Panel } from '../components/SecurityV2Panel';
 
 interface TrackedSession {
   token: string;
@@ -909,6 +910,8 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
                     })
                   )}
                 </div>
+
+                <SecurityV2Panel token={active.token} isLight={isLight} />
               </div>
             )}
 
@@ -1164,6 +1167,8 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
                     })
                   )}
                 </div>
+
+                <SecurityV2Panel token={active.token} isLight={isLight} />
               </div>
             )}
           </section>

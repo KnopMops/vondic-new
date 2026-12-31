@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Copy, Check, FileText, Download, Play, Volume2, VolumeX, ExternalLink, Maximize2, PhoneCall, PhoneMissed } from 'lucide-react';
+import { Copy, Check, FileText, Download, Play, Volume2, VolumeX, ExternalLink, Maximize2, PhoneCall, PhoneMissed, Lock, Video } from 'lucide-react';
 import { API_BASE } from '../lib/config';
 import { safeExternalUrl } from '../lib/security';
 import { useSecureMedia, downloadSecureMedia } from '../lib/mediaLoader';
+import { e2eeDecryptBlob } from '../lib/e2ee';
 
 export interface LightboxItem {
   url: string;
@@ -366,6 +367,19 @@ export function getMessagePreviewText(raw: string): string {
     const [, status, dur] = t.slice(1, -1).split(/[:|]/);
     return status === 'missed' ? '📞 Пропущенный звонок' : `📞 Звонок · ${dur || '0:00'}`;
   }
+  if (t.startsWith('[call_log:')) {
+    const [status, durStr] = t.slice(10, -1).split('|');
+    const sec = Number(durStr || 0);
+    const mm = Math.floor(sec / 60);
+    const ss = String(sec % 60).padStart(2, '0');
+    return status === 'missed' ? '📞 Пропущенный звонок' : `📞 Звонок · ${mm}:${ss}`;
+  }
+  if (t.startsWith('[e2ee_file:')) {
+    const parts = t.slice(11, -1).split('|');
+    return `🔐 ${parts[4] || 'Зашифрованный файл (E2EE)'}`;
+  }
+  if (t.startsWith('[img:')) return '📷 Фотография';
+  if (t.startsWith('[voice:')) return '🎤 Голосовое сообщение';
   if (t.startsWith('[sticker_webp:')) {
     const inner = t.slice(14, -1).split('|');
     return `✨ Стикер${inner[1] ? `: ${inner[1]}` : ''}`;
@@ -444,6 +458,97 @@ function SecureAudioPlayer({ rawUrl }: { rawUrl: string }) {
   return <audio src={src} controls className="h-9 max-w-[260px]" />;
 }
 
+function SecureStickerImage({ rawSrc, label }: { rawSrc: string; label: string }) {
+  const isMedia = rawSrc.startsWith('/media/');
+  const secureSrc = useSecureMedia(isMedia ? resolveMediaUrl(rawSrc) : '');
+  const src = isMedia ? secureSrc : rawSrc.startsWith('/stickers/') || rawSrc.startsWith('https://') ? rawSrc : '/stickers/rocket.webp';
+  if (!src) return <div className="h-[148px] w-[148px] animate-pulse rounded-2xl bg-white/10" />;
+  return (
+    <img
+      src={src}
+      alt={label}
+      width={148}
+      height={148}
+      loading="lazy"
+      decoding="async"
+      className="h-[148px] w-[148px] rounded-2xl object-contain drop-shadow-md transition-transform duration-150 hover:scale-105"
+    />
+  );
+}
+
+function E2eeFileTile({
+  url,
+  keyB64,
+  ivB64,
+  mime,
+  filename,
+  mine,
+}: {
+  url: string;
+  keyB64: string;
+  ivB64: string;
+  mime: string;
+  filename: string;
+  mine: boolean;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState('');
+
+  async function decryptAndOpen(download: boolean) {
+    setBusy(true);
+    try {
+      const res = await fetch(resolveMediaUrl(url));
+      const encBuf = await res.arrayBuffer();
+      const plainBlob = await e2eeDecryptBlob(encBuf, keyB64, ivB64, mime || 'application/octet-stream');
+      const objUrl = URL.createObjectURL(plainBlob);
+      if (mime.startsWith('image/') && !download) {
+        setPreviewUrl(objUrl);
+      } else {
+        const a = document.createElement('a');
+        a.href = objUrl;
+        a.download = filename || 'secret_file';
+        a.click();
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (previewUrl) {
+    return (
+      <div className="space-y-1">
+        <img src={previewUrl} alt={filename} className="max-h-72 rounded-xl object-cover" />
+        <div className="flex items-center gap-1 text-[10px] text-[#34D399]">
+          <Lock className="h-3 w-3" />
+          <span>Расшифровано E2EE на устройстве</span>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      disabled={busy}
+      onClick={() => decryptAndOpen(!mime.startsWith('image/'))}
+      className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ${
+        mine ? 'bg-black/20 hover:bg-black/30' : 'bg-white/[0.06] hover:bg-white/[0.1]'
+      }`}
+    >
+      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#10B981]/20 text-[#34D399]">
+        <Lock className="h-4 w-4" />
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-xs font-semibold text-white">{filename || 'E2EE-файл'}</div>
+        <div className="text-[10px] opacity-75">
+          {busy ? 'Расшифровка AES-256-GCM…' : 'Зашифровано E2EE · Нажмите для расшифровки'}
+        </div>
+      </div>
+      <Download className="h-4 w-4 shrink-0 opacity-80" />
+    </button>
+  );
+}
+
 export function RichMessageText({
   text,
   mine,
@@ -454,6 +559,78 @@ export function RichMessageText({
   onCallBack,
 }: RichMessageTextProps) {
   const trimmed = (text || '').trim();
+
+  if (trimmed.startsWith('[call_log:') && trimmed.endsWith(']')) {
+    const [status, durStr, vidFlag] = trimmed.slice(10, -1).split('|');
+    const isMissed = status === 'missed';
+    const isVideo = vidFlag === '1';
+    const sec = Number(durStr || 0);
+    const mm = Math.floor(sec / 60);
+    const ss = String(sec % 60).padStart(2, '0');
+    return (
+      <div className="flex items-center gap-3 py-0.5">
+        <div
+          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
+            isMissed ? 'bg-red-500/20 text-red-400' : 'bg-[#10B981]/20 text-[#34D399]'
+          }`}
+        >
+          {isMissed ? <PhoneMissed className="h-4 w-4" /> : isVideo ? <Video className="h-4 w-4" /> : <PhoneCall className="h-4 w-4" />}
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="text-xs font-semibold text-white">
+            {isMissed ? 'Пропущенный звонок' : isVideo ? 'Видеозвонок завершён' : 'Аудиозвонок завершён'}
+          </div>
+          <div className="text-[11px] opacity-80">{isMissed ? 'Без ответа' : `Длительность: ${mm}:${ss}`}</div>
+        </div>
+        {onCallBack && (
+          <button
+            type="button"
+            onClick={onCallBack}
+            className="rounded-lg bg-white/15 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/25"
+          >
+            Перезвонить
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  if (trimmed.startsWith('[e2ee_file:') && trimmed.endsWith(']')) {
+    const [url, keyB64, ivB64, mime, filename] = trimmed.slice(11, -1).split('|');
+    return (
+      <E2eeFileTile
+        url={url || ''}
+        keyB64={keyB64 || ''}
+        ivB64={ivB64 || ''}
+        mime={mime || ''}
+        filename={filename || 'secret_file'}
+        mine={mine}
+      />
+    );
+  }
+
+  if (trimmed.startsWith('[img:') && trimmed.includes(']')) {
+    const endIdx = trimmed.indexOf(']');
+    const src = resolveMediaUrl(trimmed.slice(5, endIdx));
+    const caption = trimmed.slice(endIdx + 1).trim();
+    return (
+      <div className="space-y-1.5">
+        <SecureImageTile
+          rawUrl={src}
+          className="max-h-72 rounded-xl object-cover"
+          showExpand
+          onClick={() => onOpenLightbox({ url: src, kind: 'image' })}
+        />
+        {caption && <div className="text-xs whitespace-pre-wrap">{caption}</div>}
+      </div>
+    );
+  }
+
+  if (trimmed.startsWith('[voice:') && trimmed.includes(']')) {
+    const endIdx = trimmed.indexOf(']');
+    const [rawUrl] = trimmed.slice(7, endIdx).split('|');
+    return <SecureAudioPlayer rawUrl={resolveMediaUrl(rawUrl || '')} />;
+  }
 
   if (trimmed.startsWith('[call:') && trimmed.endsWith(']')) {
     const [kind, duration] = trimmed.slice(6, -1).split('|');
@@ -492,15 +669,7 @@ export function RichMessageText({
     const label = parts[1] || 'Стикер';
     return (
       <div className="inline-flex flex-col items-center">
-        <img
-          src={src.startsWith('/stickers/') ? src : '/stickers/rocket.webp'}
-          alt={label}
-          width={148}
-          height={148}
-          loading="lazy"
-          decoding="async"
-          className="h-[148px] w-[148px] rounded-2xl object-contain drop-shadow-md transition-transform duration-150 hover:scale-105"
-        />
+        <SecureStickerImage rawSrc={src} label={label} />
       </div>
     );
   }

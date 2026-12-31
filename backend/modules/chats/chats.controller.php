@@ -33,7 +33,8 @@ function chats_controller_send_message(Request $req): string {
         trim($req->param("reply_preview")),
         trim($req->param("forwarded_from")),
         trim($req->param("is_e2ee")),
-        $schedAt
+        $schedAt,
+        trim($req->param("topic_id"))
     );
 }
 
@@ -44,9 +45,13 @@ function chats_controller_get_messages(Request $req): string {
     }
     $beforeStr = trim($req->param("before_ts"));
     $limitStr = trim($req->param("limit"));
+    $topicId = trim($req->param("topic_id"));
+    if ($topicId === "") {
+        $topicId = trim($req->query("topic_id"));
+    }
     $beforeTs = ($beforeStr !== "") ? to_int($beforeStr) : 0;
     $lim = ($limitStr !== "") ? to_int($limitStr) : 50;
-    return chats_service_get_messages($req->token(), $cid, $beforeTs, $lim);
+    return chats_service_get_messages($req->token(), $cid, $beforeTs, $lim, $topicId);
 }
 
 function chats_controller_pin_message(Request $req): string {
@@ -151,4 +156,36 @@ function chats_controller_list_scheduled(Request $req): string {
 
 function chats_controller_export(Request $req): string {
     return chats_service_export($req->token(), trim($req->param("chat_id")));
+}
+
+function chats_controller_mentions(Request $req): string {
+    return chats_service_mention_counts($req->token());
+}
+
+function chats_controller_create_topic(Request $req): string {
+    return chats_service_create_topic(
+        $req->token(),
+        trim($req->param("chat_id")),
+        $req->param("title"),
+        $req->param("icon"),
+        $req->param("color")
+    );
+}
+
+function chats_controller_list_topics(Request $req): string {
+    return chats_service_list_topics($req->token(), trim($req->param("chat_id")));
+}
+
+function chats_controller_update_topic(Request $req): string {
+    return chats_service_update_topic(
+        $req->token(),
+        trim($req->param("topic_id")),
+        $req->param("title"),
+        $req->param("is_closed"),
+        $req->param("pinned")
+    );
+}
+
+function chats_controller_delete_topic(Request $req): string {
+    return chats_service_delete_topic($req->token(), trim($req->param("topic_id")));
 }

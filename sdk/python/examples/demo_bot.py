@@ -5,23 +5,43 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from vondic_bot import (
+    BaseMiddleware,
     Bot,
+    CallbackQuery,
     Command,
     Dispatcher,
     F,
+    FSMContext,
     InlineKeyboardBuilder,
     InlineKeyboardButton,
+    InlineQuery,
+    InlineQueryResultArticle,
     KeyboardButton,
     Message,
-    CallbackQuery,
     ModalBuilder,
     ModalSubmission,
     ReplyKeyboardBuilder,
     ReplyKeyboardRemove,
+    State,
+    StatesGroup,
 )
 
 BOT_TOKEN = os.environ.get("VONDIC_BOT_TOKEN", "PASTE_YOUR_VBOT_TOKEN_HERE")
 dp = Dispatcher()
+
+
+class OrderForm(StatesGroup):
+    waiting_name = State()
+    waiting_comment = State()
+
+
+class LoggingMiddleware(BaseMiddleware):
+    async def __call__(self, handler, event, data):
+        print(f"[middleware] event={type(event).__name__} from=@{getattr(event, 'from_user', '?')}")
+        return await handler(event, data)
+
+
+dp.middleware(LoggingMiddleware())
 
 
 @dp.message(Command("start"))
@@ -30,23 +50,67 @@ async def cmd_start(message: Message):
         InlineKeyboardBuilder()
         .row(
             InlineKeyboardButton("Открыть анкету (Модалка)", callback_data="open_modal", style="primary"),
-            InlineKeyboardButton("Проверить статус", callback_data="status", style="success"),
+            InlineKeyboardButton("🔔 Toast", callback_data="status", style="success"),
         )
         .row(
-            InlineKeyboardButton("Сбросить", callback_data="danger_act", style="danger"),
-            InlineKeyboardButton("Документация", url="https://vondic.app", style="secondary"),
+            InlineKeyboardButton("📝 FSM-опрос", callback_data="start_fsm", style="primary"),
+            InlineKeyboardButton("Документация", url="https://vondic.ru", style="secondary"),
         )
         .as_markup()
     )
     await message.answer(
-        f"Привет, @{message.from_user}! Я демонстрационный бот на Vondic aiogram-style SDK.",
+        f"Привет, @{message.from_user}! Я бот на Vondic Python SDK v2 (FSM + Middleware + Inline).",
         reply_markup=kb,
     )
 
 
+@dp.callback_query(F.data == "start_fsm")
+async def on_start_fsm(callback: CallbackQuery, state: FSMContext):
+    await state.set_state(OrderForm.waiting_name)
+    await callback.toast("Начинаем пошаговую анкету")
+    await callback.answer("Шаг 1/2: Как вас зовут?")
+
+
+@dp.message(OrderForm.waiting_name)
+async def fsm_name(message: Message, state: FSMContext):
+    await state.update_data(name=message.text)
+    await state.set_state(OrderForm.waiting_comment)
+    await message.answer("Шаг 2/2: Напишите ваш комментарий:")
+
+
+@dp.message(OrderForm.waiting_comment)
+async def fsm_comment(message: Message, state: FSMContext):
+    data = await state.get_data()
+    await state.clear()
+    await message.answer(f"Готово! Имя: {data.get('name')}\nКомментарий: {message.text}")
+
+
+@dp.callback_query(F.data == "status")
+async def on_status(callback: CallbackQuery):
+    await callback.toast("✅ Все системы Vondic работают штатно!")
+
+
+@dp.inline_query()
+async def on_inline(iq: InlineQuery):
+    q = iq.query or "Vondic"
+    await iq.answer([
+        InlineQueryResultArticle(
+            id="1",
+            title=f"Отправить: {q}",
+            description="Быстрый inline-ответ от Python-бота",
+            message_text=f"⚡ {q}",
+        ),
+        InlineQueryResultArticle(
+            id="2",
+            title=f"Цитата: {q}",
+            description="Оформить цитатой",
+            message_text=f"> {q}",
+        ),
+    ])
+
+
 @dp.message(Command("keyboard"))
 async def cmd_keyboard(message: Message):
-    # Клавиатура снизу ВМЕСТО поля ввода сообщения с цветными inline-кнопками
     rkb = (
         ReplyKeyboardBuilder(replace_input=True)
         .row(
@@ -54,12 +118,11 @@ async def cmd_keyboard(message: Message):
             KeyboardButton("Проверить статус", callback_data="status", style="success"),
         )
         .row(
-            KeyboardButton("Документация", url="https://vondic.app", style="secondary"),
             KeyboardButton("Вернуть ввод текста", callback_data="close_keyboard", style="danger"),
         )
         .as_markup()
     )
-    await message.answer("Клавиатура бота открыта снизу вместо поля ввода:", reply_markup=rkb)
+    await message.answer("Клавиатура бота открыта снизу:", reply_markup=rkb)
 
 
 @dp.callback_query(F.data == "close_keyboard")
@@ -78,11 +141,6 @@ async def on_open_modal(callback: CallbackQuery):
     await callback.answer("Открываю форму обратной связи...", modal=modal)
 
 
-@dp.callback_query(F.data == "status")
-async def on_status(callback: CallbackQuery):
-    await callback.answer("Все системы Vondic работают штатно!")
-
-
 @dp.modal_submit(F.modal_id == "feedback_form")
 async def on_feedback_submitted(sub: ModalSubmission):
     await sub.answer(
@@ -90,17 +148,6 @@ async def on_feedback_submitted(sub: ModalSubmission):
         f"Тема: {sub.values.get('topic', '—')}\n"
         f"Описание: {sub.values.get('details', '—')}"
     )
-
-
-@dp.message(F.text == "Открыть анкету")
-async def on_kb_modal(message: Message):
-    modal = (
-        ModalBuilder("feedback_form", "Анкета", submit_text="Отправить")
-        .add_input("topic", "Имя", "Андрей")
-        .add_input("details", "Комментарий", "Привет!")
-        .build()
-    )
-    await message.open_modal(modal, "Заполните анкету:")
 
 
 async def main():

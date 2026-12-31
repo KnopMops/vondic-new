@@ -180,6 +180,38 @@ class ModalBuilder:
 
 
 @dataclass
+class InlineQueryResultArticle:
+    id: str
+    title: str
+    message_text: str
+    description: str = ""
+    thumb_url: str = ""
+
+    def to_dict(self) -> Dict[str, str]:
+        return {
+            "id": self.id,
+            "title": self.title,
+            "description": self.description,
+            "message_text": self.message_text,
+            "thumb_url": self.thumb_url,
+        }
+
+
+@dataclass
+class InlineQuery:
+    update_id: int
+    query_id: str
+    chat_id: str
+    from_user: str
+    query: str
+    bot: "Bot"
+
+    async def answer(self, results: List[InlineQueryResultArticle | Dict[str, Any]]) -> Dict[str, Any]:
+        serialized = [r.to_dict() if isinstance(r, InlineQueryResultArticle) else r for r in results]
+        return await self.bot.answer_inline_query(self.query_id, serialized)
+
+
+@dataclass
 class Message:
     update_id: int
     chat_id: str
@@ -197,6 +229,12 @@ class Message:
             chat_id=self.chat_id, text=text, reply_markup=reply_markup, modal=modal
         )
 
+    async def edit_text(self, message_id: str, text: str) -> Dict[str, Any]:
+        return await self.bot.edit_message(chat_id=self.chat_id, message_id=message_id, text=text)
+
+    async def delete_message(self, message_id: str) -> Dict[str, Any]:
+        return await self.bot.delete_message(chat_id=self.chat_id, message_id=message_id)
+
     async def open_modal(self, modal: ModalDialog, text: str = "Заполните форму:") -> Dict[str, Any]:
         return await self.bot.send_message(chat_id=self.chat_id, text=text, modal=modal)
 
@@ -209,12 +247,20 @@ class CallbackQuery:
     data: str
     bot: "Bot"
 
+    async def toast(self, text: str, show_alert: bool = False) -> Dict[str, Any]:
+        return await self.bot.answer_callback_query(
+            chat_id=self.chat_id, to_user=self.from_user, text=text, show_alert=show_alert
+        )
+
     async def answer(
         self,
         text: str,
         reply_markup: Optional[InlineKeyboardMarkup | ReplyKeyboardMarkup | ReplyKeyboardRemove] = None,
         modal: Optional[ModalDialog] = None,
+        show_alert: Optional[bool] = None,
     ) -> Dict[str, Any]:
+        if show_alert is not None and reply_markup is None and modal is None:
+            return await self.toast(text, show_alert=show_alert)
         return await self.bot.send_message(
             chat_id=self.chat_id, text=text, reply_markup=reply_markup, modal=modal
         )

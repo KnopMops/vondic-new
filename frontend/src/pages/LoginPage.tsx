@@ -8,10 +8,15 @@ import {
   Sun,
   Moon,
   LifeBuoy,
+  Fingerprint,
+  QrCode,
+  RefreshCw,
 } from 'lucide-react';
 import { VondicLogo } from '../components/VondicLogo';
 import { addAccount } from '../lib/accounts';
 import { API_BASE } from '../lib/config';
+import { isPasskeySupported, loginWithPasskey } from '../lib/passkeys';
+import { qrToSvgDataUrl } from '../lib/qrCode';
 
 interface LoginPageProps {
   onNavigate: (path: string) => void;
@@ -39,8 +44,11 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
   const [password, setPassword] = useState('');
   const [twoFaRequired, setTwoFaRequired] = useState(false);
   const [twoFaEmail, setTwoFaEmail] = useState('');
-  const [twoFaMode, setTwoFaMode] = useState<'email' | 'system'>('email');
+  const [twoFaMode, setTwoFaMode] = useState<'email' | 'system' | 'totp'>('email');
   const [twoFaCode, setTwoFaCode] = useState('');
+  const [qrMode, setQrMode] = useState(false);
+  const [qrData, setQrData] = useState<{ qr_id: string; secret: string; qr_payload: string; svg: string } | null>(null);
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
   const [cloudRequired, setCloudRequired] = useState(false);
   const [cloudPassword, setCloudPassword] = useState('');
   const [cloudMessage, setCloudMessage] = useState('');
@@ -77,7 +85,9 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
         setError(data.message || 'Ошибка входа');
       } else if (data.requires_2fa === 'true') {
         setTwoFaRequired(true);
-        setTwoFaMode(data.two_fa_mode === 'system' ? 'system' : 'email');
+        setTwoFaMode(
+          data.two_fa_mode === 'totp' ? 'totp' : data.two_fa_mode === 'system' ? 'system' : 'email'
+        );
         setTwoFaEmail(data.email || '');
         setTwoFaCode('');
       } else if (data.requires_cloud_password === 'true') {
@@ -115,6 +125,89 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
       setError('Не удалось подключиться к серверу Vondic');
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handlePasskeyLogin() {
+    setError('');
+    setPasskeyBusy(true);
+    try {
+      const res = await loginWithPasskey(username.trim());
+      if (!res.ok || !res.token || !res.username) {
+        setError(res.error || 'Вход по Passkey не удался');
+        return;
+      }
+      const saved = addAccount({
+        id: '',
+        username: res.username,
+        token: res.token,
+        addedAt: Date.now(),
+      });
+      if (!saved.ok) {
+        setError(saved.error || 'Лимит аккаунтов');
+      } else if (res.setup_complete !== 'true') {
+        onNavigate('/setup');
+      } else {
+        setDoneUser(res.username);
+      }
+    } finally {
+      setPasskeyBusy(false);
+    }
+  }
+
+  async function startQrLogin() {
+    setError('');
+    setQrMode(true);
+    setQrData(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/auth/qr/create`, { method: 'POST' });
+      const d = await res.json();
+      if (!d.qr_id || !d.secret || !d.qr_payload) {
+        setError('Не удалось создать QR-сессию');
+        return;
+      }
+      const payload = {
+        qr_id: d.qr_id as string,
+        secret: d.secret as string,
+        qr_payload: d.qr_payload as string,
+        svg: qrToSvgDataUrl(d.qr_payload as string),
+      };
+      setQrData(payload);
+
+      const poll = async () => {
+        for (let i = 0; i < 90; i++) {
+          await new Promise((r) => setTimeout(r, 2000));
+          try {
+            const sr = await fetch(`${API_BASE}/api/auth/qr/status`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ qr_id: payload.qr_id, secret: payload.secret }),
+            });
+            const sd = await sr.json();
+            if (sd.status === 'approved' && sd.token && sd.username) {
+              const saved = addAccount({
+                id: '',
+                username: sd.username,
+                token: sd.token,
+                addedAt: Date.now(),
+              });
+              if (saved.ok) {
+                setQrMode(false);
+                setDoneUser(sd.username);
+              }
+              return;
+            }
+            if (sd.status === 'expired') {
+              return;
+            }
+          } catch {
+            // retry
+          }
+        }
+      };
+      void poll();
+    } catch {
+      setError('Ошибка сети при создании QR-кода');
     }
   }
 
@@ -339,7 +432,12 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
                         : 'border-[#0088CC]/25 bg-[#E8F6FE] text-[#006699]'
                     }`}
                   >
-                    {twoFaMode === 'system' ? (
+                    {twoFaMode === 'totp' ? (
+                      <>
+                        Активен <span className="font-semibold">TOTP-аутентификатор</span>. Введите 6-значный код из{' '}
+                        <span className="font-semibold">Google Authenticator / 1Password</span>.
+                      </>
+                    ) : twoFaMode === 'system' ? (
                       <>
                         Активна <span className="font-semibold">системная 2FA</span>. Введите 6-значный код из системного чата{' '}
                         <span className="font-semibold">Вондик</span>.
@@ -426,6 +524,86 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
                 {loading && <Loader2 className="h-4 w-4 animate-spin" />}
                 {cloudRequired ? 'Подтвердить облачный пароль' : twoFaRequired ? 'Подтвердить и войти' : 'Войти'}
               </button>
+
+              {!twoFaRequired && !cloudRequired && (
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  {isPasskeySupported() && (
+                    <button
+                      type="button"
+                      disabled={passkeyBusy}
+                      onClick={handlePasskeyLogin}
+                      className={`btn-tactile flex items-center justify-center gap-1.5 rounded-full border py-2 text-xs font-medium ${
+                        dark
+                          ? 'border-[#2E3C4E] bg-[#1F2C39] text-[#F5F7FA] hover:border-[#2AABEE]'
+                          : 'border-[#DCE1E8] bg-[#F8FAFC] text-[#222222] hover:border-[#0088CC]'
+                      }`}
+                    >
+                      {passkeyBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Fingerprint className="h-3.5 w-3.5 text-[#2AABEE]" />}
+                      <span>Passkey</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={startQrLogin}
+                    className={`btn-tactile flex items-center justify-center gap-1.5 rounded-full border py-2 text-xs font-medium ${
+                      dark
+                        ? 'border-[#2E3C4E] bg-[#1F2C39] text-[#F5F7FA] hover:border-[#2AABEE]'
+                        : 'border-[#DCE1E8] bg-[#F8FAFC] text-[#222222] hover:border-[#0088CC]'
+                    }`}
+                  >
+                    <QrCode className="h-3.5 w-3.5 text-[#2AABEE]" />
+                    <span>Вход по QR</span>
+                  </button>
+                </div>
+              )}
+
+              {qrMode && (
+                <div
+                  className={`mt-3 rounded-2xl border p-4 text-center ${
+                    dark ? 'border-[#2E3C4E] bg-[#1F2C39]' : 'border-[#DCE1E8] bg-[#F8FAFC]'
+                  }`}
+                >
+                  <div className="mb-2 flex items-center justify-between text-xs font-semibold">
+                    <span>Вход по QR-коду</span>
+                    <button type="button" onClick={() => setQrMode(false)} className={muted}>
+                      Закрыть
+                    </button>
+                  </div>
+                  {qrData ? (
+                    <>
+                      <img
+                        src={qrData.svg}
+                        alt="Vondic QR Login"
+                        className="mx-auto h-44 w-44 rounded-xl bg-white p-2 shadow"
+                      />
+                      <p className={`mt-2.5 text-[11px] leading-relaxed ${muted}`}>
+                        Откройте Настройки → Безопасность на авторизованном устройстве и вставьте код или отсканируйте QR:
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => navigator.clipboard?.writeText(qrData.qr_payload)}
+                        className="mt-1.5 inline-flex items-center gap-1 rounded-lg bg-black/20 px-2.5 py-1 font-mono text-[10px] hover:bg-black/30"
+                      >
+                        <span>{qrData.qr_payload.slice(0, 28)}…</span>
+                      </button>
+                      <div className="mt-2">
+                        <button
+                          type="button"
+                          onClick={startQrLogin}
+                          className={`inline-flex items-center gap-1 text-[11px] ${brand} hover:underline`}
+                        >
+                          <RefreshCw className="h-3 w-3" />
+                          <span>Обновить QR</span>
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="py-6">
+                      <Loader2 className="mx-auto h-5 w-5 animate-spin text-[#2AABEE]" />
+                    </div>
+                  )}
+                </div>
+              )}
             </form>
           )}
 

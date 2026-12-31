@@ -214,12 +214,22 @@ function auth_service_login(string $username, string $password, string $twoFaCod
     auth_ensure_registration_ip($username, $effIp);
     $securityAlert = auth_check_session_anomaly($username, $info, "", true);
 
-    // Enforce 2FA (supports both email+bot 2FA and system-only 2FA after lockdown)
+    // Enforce 2FA (supports TOTP authenticator, email+bot 2FA, and system-only 2FA after lockdown)
+    $hasTotp = ($user["totp_enabled"] === "t" || $user["totp_enabled"] === "true") && ($user["totp_secret"] !== "");
     $isSystem2fa = ($user["two_fa_mode"] === "system");
-    $has2fa = ($user["two_fa_enabled"] === "t" || $user["two_fa_enabled"] === "true") && ($isSystem2fa || $user["email"] !== "");
+    $has2fa = $hasTotp || (($user["two_fa_enabled"] === "t" || $user["two_fa_enabled"] === "true") && ($isSystem2fa || $user["email"] !== ""));
     if ($has2fa) {
         $cleanCode = trim($twoFaCode);
         if ($cleanCode === "") {
+            if ($hasTotp) {
+                return json_ok([
+                    "requires_2fa" => "true",
+                    "two_fa_mode" => "totp",
+                    "username" => $username,
+                    "email" => "",
+                    "message" => "Введите 6-значный код из приложения-аутентификатора (Google Authenticator / 1Password)."
+                ]);
+            }
             $code = gen_code_6();
             cache_set("login_2fa:" . $username, $code, 300);
             if ($isSystem2fa) {
@@ -255,8 +265,10 @@ function auth_service_login(string $username, string $password, string $twoFaCod
                 "message" => "Код отправлен на {$uEmail} и в системный чат Вондик"
             ]);
         }
+        $totpOk = $hasTotp && totp_verify_stored_secret($user["totp_secret"], $cleanCode);
         $expected = cache_get("login_2fa:" . $username);
-        if ($expected === "" || $expected !== $cleanCode) {
+        $cacheOk = ($expected !== "" && $expected === $cleanCode);
+        if (!$totpOk && !$cacheOk) {
             cache_set($bfKey, to_string($fails + 1), 300);
             log_security("Неверный 2FA-код при входе: user=@{$username} ip={$effIp}");
             return json_error("invalid_2fa_code", "Неверный или истёкший 6-значный код 2FA");

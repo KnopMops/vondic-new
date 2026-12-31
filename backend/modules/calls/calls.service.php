@@ -11,7 +11,50 @@ function calls_count_members(string $csv): int {
     return $cnt;
 }
 
-function calls_service_create(string $token, string $title, string $isGroupRaw = "false"): string {
+function calls_post_system_card(string $chatId, string $host, string $statusLabel, int $durationSec, bool $withVideo, string $roomId): void {
+    if ($chatId === "") {
+        return;
+    }
+    $vidFlag = $withVideo ? "1" : "0";
+    $cardText = "[call_log:" . $statusLabel . "|" . to_string($durationSec) . "|" . $vidFlag . "|" . $roomId . "]";
+    $mid = gen_id("msg");
+    $now = now_ms();
+    $stored = vproto_encrypt($cardText, vproto_key());
+    $ins = orm_table("messages");
+    $ins->insert([
+        "id" => $mid,
+        "chat_id" => $chatId,
+        "author" => $host,
+        "text" => $stored,
+        "pinned" => "false",
+        "read_by" => "," . $host . ",",
+        "is_e2ee" => "false",
+        "expires_at" => "0",
+        "scheduled_at" => "0",
+        "ts" => $now
+    ]);
+    cache_del("chat_msgs:" . $chatId);
+    $json = json_encode([
+        "id" => $mid,
+        "chat_id" => $chatId,
+        "author" => $host,
+        "text" => $cardText,
+        "reactions" => "",
+        "pinned" => "false",
+        "read_by" => "," . $host . ",",
+        "ts" => $now
+    ]);
+    ws_broadcast("{\"event\":\"message.new\",\"data\":" . $json . "}");
+}
+
+function calls_service_create(
+    string $token,
+    string $title,
+    string $isGroupRaw = "false",
+    string $chatIdRaw = "",
+    string $withVideoRaw = "false",
+    string $e2eeRaw = "false"
+): string {
     $me = auth_get_user($token);
     if ($me === "") {
         return json_error("unauthorized", "Требуется авторизация");
@@ -21,6 +64,9 @@ function calls_service_create(string $token, string $title, string $isGroupRaw =
         $roomTitle = "Голосовой звонок";
     }
     $isGrp = ($isGroupRaw === "true" || $isGroupRaw === "1" || $isGroupRaw === "t") ? "true" : "false";
+    $withVid = ($withVideoRaw === "true" || $withVideoRaw === "1" || $withVideoRaw === "t") ? "true" : "false";
+    $e2eeOn = ($e2eeRaw === "true" || $e2eeRaw === "1" || $e2eeRaw === "t") ? "true" : "false";
+    $chatId = trim($chatIdRaw);
     $rid = gen_id("call");
     $now = now_ms();
     $initMembers = "," . $me . ",";
@@ -34,6 +80,11 @@ function calls_service_create(string $token, string $title, string $isGroupRaw =
         "status" => "calling",
         "is_group" => $isGrp,
         "active_members" => $initMembers,
+        "chat_id" => $chatId,
+        "invited_users" => $initMembers,
+        "with_video" => $withVid,
+        "e2ee_enabled" => $e2eeOn,
+        "recording_active" => "false",
         "ended_at" => "0",
         "created_at" => $now
     ]);
@@ -46,6 +97,10 @@ function calls_service_create(string $token, string $title, string $isGroupRaw =
         "status" => "calling",
         "is_group" => $isGrp,
         "active_members" => $initMembers,
+        "chat_id" => $chatId,
+        "with_video" => $withVid,
+        "e2ee_enabled" => $e2eeOn,
+        "recording_active" => "false",
         "ended_at" => "0",
         "created_at" => $now
     ]);
@@ -144,8 +199,19 @@ function calls_service_leave(string $token, string $roomId): string {
             "active_members" => "",
             "participants" => "0",
             "status" => "closed",
+            "recording_active" => "false",
             "ended_at" => $ended
         ]);
+        $durSec = ($ended - to_int($room["created_at"])) / 1000;
+        if ($durSec < 0) {
+            $durSec = 0;
+        }
+        $wasActive = ($curStatus === "active");
+        $cardStatus = $wasActive ? "ended" : "missed";
+        $isVid = ($room["with_video"] === "t" || $room["with_video"] === "true");
+        if ($room["chat_id"] !== "") {
+            calls_post_system_card($room["chat_id"], $room["host"], $cardStatus, $durSec, $isVid, $roomId);
+        }
         $closedPayload = json_ok([
             "id" => $roomId,
             "room_id" => $roomId,
@@ -208,6 +274,38 @@ function calls_service_invite(string $token, string $peerRaw, string $roomId, st
     $privErr = privacy_can_interact($me, $peer, "call");
     if ($privErr !== "") {
         return json_error("forbidden", $privErr);
+    }
+    // Track invited user + auto-resolve DM chat_id for call history and system cards
+    $rq = orm_table("call_rooms");
+    $rq->select("id, invited_users, chat_id, is_group");
+    $rq->where("id", $roomId);
+    $rq->limit(1);
+    $rRow = pg_first_row($rq->selectJson());
+    if ($rRow["id"] !== "") {
+        $inv = $rRow["invited_users"];
+        if ($inv === "") {
+            $inv = "," . $me . ",";
+        }
+        if (!str_contains($inv, "," . $peer . ",")) {
+            $inv = $inv . $peer . ",";
+        }
+        $cid = $rRow["chat_id"];
+        if ($cid === "" && $rRow["is_group"] !== "t" && $rRow["is_group"] !== "true") {
+            $a = $me;
+            $b = $peer;
+            if ($a > $b) {
+                $a = $peer;
+                $b = $me;
+            }
+            $cid = "dm_" . $a . "_" . $b;
+        }
+        $ru = orm_table("call_rooms");
+        $ru->where("id", $roomId);
+        $ru->update([
+            "invited_users" => $inv,
+            "chat_id" => $cid,
+            "with_video" => ($withVideo === "true" || $withVideo === "1") ? "true" : "false"
+        ]);
     }
     $payload = json_encode([
         "room_id" => $roomId,
@@ -290,15 +388,17 @@ function calls_service_sfu_token(string $token, string $roomId): string {
     $turnUser = env_get("TURN_USER");
     $turnPass = env_get("TURN_PASS");
 
-    if ($lkUrl !== "" && $lkKey !== "" && $lkSec !== "") {
+        if ($lkUrl !== "" && $lkKey !== "" && $lkSec !== "") {
         $nowSec = now_ms() / 1000;
         $exp = $nowSec + 3600;
         $claims = "{\"iss\":\"" . $lkKey . "\",\"sub\":\"" . $me . "\",\"nbf\":" . to_string($nowSec) . ",\"exp\":" . to_string($exp) . ",\"video\":{\"roomJoin\":true,\"room\":\"" . pg_ident($roomId) . "\",\"canPublish\":true,\"canSubscribe\":true}}";
         $sfuJwt = jwt_sign($claims, $lkSec);
+        $e2eeKey = substr(sha256_hex("sframe:" . $roomId . ":" . jwt_secret()), 0, 32);
         return json_ok([
             "mode" => "sfu",
             "livekit_url" => $lkUrl,
             "sfu_token" => $sfuJwt,
+            "e2ee_passphrase" => $e2eeKey,
             "stun_url" => "stun:lk.vondic.ru:3478",
             "turn_url" => $turnUrl,
             "turn_user" => $turnUser,
@@ -309,8 +409,46 @@ function calls_service_sfu_token(string $token, string $roomId): string {
         "mode" => "p2p",
         "livekit_url" => "",
         "sfu_token" => "",
+        "e2ee_passphrase" => "",
         "turn_url" => $turnUrl,
         "turn_user" => $turnUser,
         "turn_pass" => $turnPass
     ]);
+}
+
+function calls_service_history(string $token): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $like = "%," . $me . ",%";
+    return pg_exec_params(
+        "SELECT id, title, host, status, is_group, chat_id, invited_users, active_members, with_video, e2ee_enabled, recording_active, created_at, ended_at "
+        . "FROM call_rooms "
+        . "WHERE host = $1 OR invited_users LIKE $2 OR active_members LIKE $2 "
+        . "ORDER BY created_at DESC LIMIT 60",
+        [$me, $like]
+    );
+}
+
+function calls_service_recording(string $token, string $roomId, bool $active): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    if ($roomId === "") {
+        return json_error("validation_error", "Укажите room_id");
+    }
+    $flag = $active ? "true" : "false";
+    $u = orm_table("call_rooms");
+    $u->where("id", $roomId);
+    $u->update(["recording_active" => $flag]);
+    $out = json_ok([
+        "room_id" => $roomId,
+        "recording_active" => $flag,
+        "by" => $me,
+        "ts" => to_string(now_ms())
+    ]);
+    ws_broadcast("{\"event\":\"call.recording\",\"data\":" . $out . "}");
+    return $out;
 }

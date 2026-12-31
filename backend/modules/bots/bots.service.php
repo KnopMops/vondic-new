@@ -607,6 +607,30 @@ function bots_enqueue_update(string $botUsername, string $kind, string $chatId, 
         "payload" => $payload,
         "ts" => $uid
     ]);
+
+    // Webhook delivery with HMAC-like SHA-256 signature if configured
+    $bq = orm_table("bots");
+    $bq->select("webhook_url, webhook_secret");
+    $bq->where("username", $botUsername);
+    $bq->limit(1);
+    $bRow = pg_first_row($bq->selectJson());
+    $whUrl = trim($bRow["webhook_url"]);
+    if ($whUrl !== "" && (str_starts_with($whUrl, "https://") || str_starts_with($whUrl, "http://"))) {
+        $sec = $bRow["webhook_secret"];
+        $rawObj = json_encode([
+            "update_id" => to_string($uid),
+            "bot_username" => $botUsername,
+            "kind" => $kind,
+            "chat_id" => $chatId,
+            "from_user" => $fromUser,
+            "payload" => $payload,
+            "ts" => to_string($uid)
+        ]);
+        $sig = sha256_hex($rawObj . ":" . $sec);
+        $envelope = "{\"update\":" . $rawObj . ",\"signature\":\"" . $sig . "\"}";
+        kafka_publish("vondic.bot.webhooks", $botUsername, $envelope);
+        http_post_json($whUrl, $envelope);
+    }
 }
 
 function bots_find_by_token(string $token): array {
@@ -627,7 +651,10 @@ function bots_service_get_me(string $token): string {
         "display_name" => $b["display_name"],
         "description" => $b["description"],
         "avatar_url" => $b["avatar_url"],
-        "owner" => $b["owner"]
+        "owner" => $b["owner"],
+        "webhook_url" => $b["webhook_url"],
+        "allow_groups" => $b["allow_groups"],
+        "allow_inline" => $b["allow_inline"]
     ]);
 }
 
@@ -656,6 +683,434 @@ function bots_service_send_message(string $token, string $chatId, string $text):
         return json_error("validation_error", "Укажите chat_id и text");
     }
     return bots_push_message_to_chat($chatId, $b["username"], $text);
+}
+
+function bots_service_edit_message(string $token, string $chatId, string $messageId, string $newText): string {
+    $b = bots_find_by_token($token);
+    if ($b["id"] === "") {
+        return json_error("unauthorized", "Неверный токен бота");
+    }
+    if ($chatId === "" || $messageId === "" || $newText === "") {
+        return json_error("validation_error", "Укажите chat_id, message_id и text");
+    }
+    $mq = orm_table("messages");
+    $mq->select("id, author, chat_id");
+    $mq->where("id", $messageId);
+    $mq->where("chat_id", $chatId);
+    $mq->limit(1);
+    $row = pg_first_row($mq->selectJson());
+    if ($row["id"] === "") {
+        return json_error("not_found", "Сообщение не найдено");
+    }
+    if ($row["author"] !== $b["username"]) {
+        return json_error("forbidden", "Бот может редактировать только свои сообщения");
+    }
+    $stored = vproto_encrypt($newText, vproto_key());
+    $u = orm_table("messages");
+    $u->where("id", $messageId);
+    $u->update(["text" => $stored]);
+    cache_del("chat_msgs:" . $chatId);
+    $out = json_ok([
+        "id" => $messageId,
+        "chat_id" => $chatId,
+        "author" => $b["username"],
+        "text" => $newText,
+        "edited" => "true"
+    ]);
+    ws_broadcast("{\"event\":\"message.edited\",\"data\":" . $out . "}");
+    return $out;
+}
+
+function bots_service_delete_message(string $token, string $chatId, string $messageId): string {
+    $b = bots_find_by_token($token);
+    if ($b["id"] === "") {
+        return json_error("unauthorized", "Неверный токен бота");
+    }
+    if ($chatId === "" || $messageId === "") {
+        return json_error("validation_error", "Укажите chat_id и message_id");
+    }
+    $mq = orm_table("messages");
+    $mq->select("id, author, chat_id");
+    $mq->where("id", $messageId);
+    $mq->where("chat_id", $chatId);
+    $mq->limit(1);
+    $row = pg_first_row($mq->selectJson());
+    if ($row["id"] === "") {
+        return json_error("not_found", "Сообщение не найдено");
+    }
+    $canDel = ($row["author"] === $b["username"]);
+    if (!$canDel) {
+        $cq = orm_table("chats");
+        $cq->select("admins");
+        $cq->where("id", $chatId);
+        $cq->limit(1);
+        $cRow = pg_first_row($cq->selectJson());
+        if (str_contains("," . $cRow["admins"] . ",", "," . $b["username"] . ",")) {
+            $canDel = true;
+        }
+    }
+    if (!$canDel) {
+        return json_error("forbidden", "Нет прав на удаление чужого сообщения");
+    }
+    $d = orm_table("messages");
+    $d->where("id", $messageId);
+    $d->delete();
+    cache_del("chat_msgs:" . $chatId);
+    $out = json_ok(["id" => $messageId, "chat_id" => $chatId, "deleted" => "true"]);
+    ws_broadcast("{\"event\":\"message.deleted\",\"data\":" . $out . "}");
+    return $out;
+}
+
+function bots_service_answer_callback(string $token, string $chatId, string $targetUser, string $text, string $showAlert = "false"): string {
+    $b = bots_find_by_token($token);
+    if ($b["id"] === "") {
+        return json_error("unauthorized", "Неверный токен бота");
+    }
+    $out = json_ok([
+        "bot_username" => $b["username"],
+        "chat_id" => $chatId,
+        "to_user" => $targetUser,
+        "text" => sanitize_text($text),
+        "show_alert" => ($showAlert === "true" || $showAlert === "1") ? "true" : "false",
+        "ts" => to_string(now_ms())
+    ]);
+    ws_broadcast("{\"event\":\"bot.toast\",\"data\":" . $out . "}");
+    return $out;
+}
+
+function bots_service_set_webhook(string $token, string $url, string $secret = ""): string {
+    $b = bots_find_by_token($token);
+    if ($b["id"] === "") {
+        return json_error("unauthorized", "Неверный токен бота");
+    }
+    $cleanUrl = trim($url);
+    if ($cleanUrl !== "" && !str_starts_with($cleanUrl, "https://") && !str_starts_with($cleanUrl, "http://")) {
+        return json_error("validation_error", "URL вебхука должен начинаться с https:// или http://");
+    }
+    $sec = trim($secret);
+    if ($cleanUrl !== "" && $sec === "") {
+        $sec = "whsec_" . substr(sha256_hex($b["id"] . ":" . to_string(now_ms())), 0, 28);
+    }
+    $u = orm_table("bots");
+    $u->where("id", $b["id"]);
+    $u->update([
+        "webhook_url" => $cleanUrl,
+        "webhook_secret" => ($cleanUrl === "") ? "" : $sec
+    ]);
+    return json_ok([
+        "ok" => "true",
+        "webhook_url" => $cleanUrl,
+        "webhook_secret" => ($cleanUrl === "") ? "" : $sec
+    ]);
+}
+
+function bots_service_get_webhook_info(string $token): string {
+    $b = bots_find_by_token($token);
+    if ($b["id"] === "") {
+        return json_error("unauthorized", "Неверный токен бота");
+    }
+    return json_ok([
+        "username" => $b["username"],
+        "webhook_url" => $b["webhook_url"],
+        "has_secret" => ($b["webhook_secret"] !== "") ? "true" : "false"
+    ]);
+}
+
+function bots_service_send_media(string $token, string $chatId, string $kind, string $url, string $caption = "", string $extra = ""): string {
+    $b = bots_find_by_token($token);
+    if ($b["id"] === "") {
+        return json_error("unauthorized", "Неверный токен бота");
+    }
+    $cleanUrl = safe_url($url);
+    if ($chatId === "" || $cleanUrl === "") {
+        return json_error("validation_error", "Укажите chat_id и корректный URL медиа");
+    }
+    $tag = "";
+    if ($kind === "photo") {
+        $tag = "[img:" . $cleanUrl . "]";
+    } elseif ($kind === "voice") {
+        $dur = ($extra !== "") ? $extra : "0:05";
+        $tag = "[voice:" . $cleanUrl . "|" . sanitize_text($dur) . "]";
+    } else {
+        $fname = ($extra !== "") ? sanitize_text($extra) : "document";
+        $tag = "[file:" . $cleanUrl . "|" . $fname . "]";
+    }
+    $full = ($caption !== "") ? ($tag . "\n" . $caption) : $tag;
+    return bots_push_message_to_chat($chatId, $b["username"], $full);
+}
+
+function bots_service_send_poll(string $token, string $chatId, string $question, string $optionsJson, string $isQuiz = "false", string $correctIdx = "-1"): string {
+    $b = bots_find_by_token($token);
+    if ($b["id"] === "") {
+        return json_error("unauthorized", "Неверный токен бота");
+    }
+    if ($chatId === "" || trim($question) === "" || trim($optionsJson) === "") {
+        return json_error("validation_error", "Укажите chat_id, question и options_json");
+    }
+    $pid = gen_id("poll");
+    $now = now_ms();
+    $quiz = ($isQuiz === "true" || $isQuiz === "1") ? "true" : "false";
+    $ins = orm_table("polls");
+    $ins->insert([
+        "id" => $pid,
+        "target_id" => $chatId,
+        "target_type" => "chat",
+        "question" => sanitize_text($question),
+        "options_json" => $optionsJson,
+        "is_quiz" => $quiz,
+        "correct_idx" => to_string(to_int($correctIdx)),
+        "created_by" => $b["username"],
+        "created_at" => $now
+    ]);
+    $out = json_created([
+        "id" => $pid,
+        "target_id" => $chatId,
+        "question" => sanitize_text($question),
+        "options_json" => $optionsJson,
+        "is_quiz" => $quiz,
+        "created_by" => $b["username"],
+        "created_at" => $now
+    ]);
+    ws_broadcast("{\"event\":\"poll.created\",\"data\":" . $out . "}");
+    bots_push_message_to_chat($chatId, $b["username"], "📊 Опрос: " . sanitize_text($question));
+    return $out;
+}
+
+function bots_service_send_channel_post(string $token, string $slugRaw, string $text): string {
+    $b = bots_find_by_token($token);
+    if ($b["id"] === "") {
+        return json_error("unauthorized", "Неверный токен бота");
+    }
+    $slug = pg_ident($slugRaw);
+    if ($slug === "" || trim($text) === "") {
+        return json_error("validation_error", "Укажите channel_slug и text");
+    }
+    $cq = orm_table("channels");
+    $cq->select("slug, title, owner");
+    $cq->where("slug", $slug);
+    $cq->limit(1);
+    $ch = pg_first_row($cq->selectJson());
+    if ($ch["slug"] === "") {
+        return json_error("not_found", "Канал не найден");
+    }
+    $subQ = orm_table("channel_subscriptions");
+    $subQ->select("id");
+    $subQ->where("id", "sub_" . $slug . "_" . $b["username"]);
+    $subQ->limit(1);
+    $botSub = pg_first_row($subQ->selectJson());
+    if ($ch["owner"] !== $b["owner"] && $botSub["id"] === "") {
+        return json_error("forbidden", "Бот не добавлен в этот канал");
+    }
+    $pid = gen_id("post");
+    $now = now_ms();
+    $ins = orm_table("channel_posts");
+    $ins->insert([
+        "id" => $pid,
+        "channel_slug" => $slug,
+        "author" => $b["username"],
+        "text" => $text,
+        "views" => "1",
+        "scheduled_at" => "0",
+        "created_at" => $now
+    ]);
+    $out = json_created([
+        "id" => $pid,
+        "channel_slug" => $slug,
+        "channel_title" => $ch["title"],
+        "author" => $b["username"],
+        "text" => $text,
+        "views" => "1",
+        "created_at" => $now
+    ]);
+    ws_broadcast("{\"event\":\"channel.post\",\"data\":" . $out . "}");
+    return $out;
+}
+
+function bots_service_inline_query(string $userToken, string $botUsernameRaw, string $chatId, string $queryText): string {
+    $me = auth_get_user($userToken);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $botUser = pg_ident(str_replace("@", "", trim($botUsernameRaw)));
+    $bq = orm_table("bots");
+    $bq->select("id, username, allow_inline");
+    $bq->where("username", $botUser);
+    $bq->limit(1);
+    $b = pg_first_row($bq->selectJson());
+    if ($b["id"] === "") {
+        return json_error("not_found", "Бот @" . $botUser . " не найден");
+    }
+    if ($b["allow_inline"] === "f" || $b["allow_inline"] === "false") {
+        return json_error("forbidden", "У бота @" . $botUser . " отключён inline-режим");
+    }
+    $qid = gen_id("iq");
+    $payload = json_encode(["query_id" => $qid, "query" => $queryText]);
+    bots_enqueue_update($botUser, "inline_query", $chatId, $me, $payload);
+    return json_ok(["query_id" => $qid, "bot_username" => $botUser, "status" => "queued"]);
+}
+
+function bots_service_answer_inline_query(string $token, string $queryId, string $resultsJson): string {
+    $b = bots_find_by_token($token);
+    if ($b["id"] === "") {
+        return json_error("unauthorized", "Неверный токен бота");
+    }
+    if ($queryId === "" || trim($resultsJson) === "") {
+        return json_error("validation_error", "Укажите query_id и results_json");
+    }
+    $ins = orm_table("bot_inline_results");
+    $ins->insert([
+        "query_id" => $queryId,
+        "bot_username" => $b["username"],
+        "results_json" => $resultsJson,
+        "created_at" => now_ms()
+    ]);
+    cache_set("inline_res:" . $queryId, $resultsJson, 120);
+    ws_broadcast("{\"event\":\"bot.inline_results\",\"data\":{\"query_id\":\"" . bots_json_escape($queryId) . "\",\"bot_username\":\"" . bots_json_escape($b["username"]) . "\",\"results\":" . $resultsJson . "}}");
+    return json_ok(["ok" => "true", "query_id" => $queryId]);
+}
+
+function bots_service_get_inline_results(string $userToken, string $queryId): string {
+    $me = auth_get_user($userToken);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $cached = cache_get("inline_res:" . $queryId);
+    if ($cached !== "") {
+        return "{\"query_id\":\"" . bots_json_escape($queryId) . "\",\"ready\":true,\"results\":" . $cached . "}";
+    }
+    $q = orm_table("bot_inline_results");
+    $q->select("results_json");
+    $q->where("query_id", $queryId);
+    $q->limit(1);
+    $row = pg_first_row($q->selectJson());
+    if ($row["results_json"] !== "") {
+        return "{\"query_id\":\"" . bots_json_escape($queryId) . "\",\"ready\":true,\"results\":" . $row["results_json"] . "}";
+    }
+    return "{\"query_id\":\"" . bots_json_escape($queryId) . "\",\"ready\":false,\"results\":[]}";
+}
+
+function bots_service_add_to_chat(string $userToken, string $chatId, string $botUsernameRaw, string $asAdmin = "false"): string {
+    $me = auth_get_user($userToken);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $botUser = pg_ident(str_replace("@", "", trim($botUsernameRaw)));
+    $bq = orm_table("bots");
+    $bq->select("id, username, allow_groups");
+    $bq->where("username", $botUser);
+    $bq->limit(1);
+    $b = pg_first_row($bq->selectJson());
+    if ($b["id"] === "") {
+        return json_error("not_found", "Бот @" . $botUser . " не найден");
+    }
+    if ($b["allow_groups"] === "f" || $b["allow_groups"] === "false") {
+        return json_error("forbidden", "Бота @" . $botUser . " нельзя добавлять в группы");
+    }
+    $cq = orm_table("chats");
+    $cq->select("id, members, admins, created_by, is_group");
+    $cq->where("id", $chatId);
+    $cq->limit(1);
+    $c = pg_first_row($cq->selectJson());
+    if ($c["id"] === "" || ($c["is_group"] !== "t" && $c["is_group"] !== "true")) {
+        return json_error("not_found", "Групповой чат не найден");
+    }
+    $isAdm = ($c["created_by"] === $me) || str_contains("," . $c["admins"] . ",", "," . $me . ",");
+    if (!$isAdm) {
+        return json_error("forbidden", "Только администратор может добавлять ботов в группу");
+    }
+    $members = $c["members"];
+    if (!str_contains($members, "," . $botUser . ",")) {
+        $members = $members . $botUser . ",";
+    }
+    $admins = $c["admins"];
+    if (($asAdmin === "true" || $asAdmin === "1") && !str_contains("," . $admins . ",", "," . $botUser . ",")) {
+        $admins = ($admins === "") ? $botUser : ($admins . "," . $botUser);
+    }
+    $u = orm_table("chats");
+    $u->where("id", $chatId);
+    $u->update(["members" => $members, "admins" => $admins]);
+    bots_enqueue_update($botUser, "my_chat_member", $chatId, $me, "added");
+    return json_ok(["chat_id" => $chatId, "bot_username" => $botUser, "added" => "true", "admins" => $admins]);
+}
+
+function bots_service_add_to_channel(string $userToken, string $slugRaw, string $botUsernameRaw): string {
+    $me = auth_get_user($userToken);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $slug = pg_ident($slugRaw);
+    $botUser = pg_ident(str_replace("@", "", trim($botUsernameRaw)));
+    $cq = orm_table("channels");
+    $cq->select("slug, owner");
+    $cq->where("slug", $slug);
+    $cq->limit(1);
+    $ch = pg_first_row($cq->selectJson());
+    if ($ch["slug"] === "" || $ch["owner"] !== $me) {
+        return json_error("forbidden", "Только владелец канала может добавить бота");
+    }
+    $bq = orm_table("bots");
+    $bq->select("id");
+    $bq->where("username", $botUser);
+    $bq->limit(1);
+    $b = pg_first_row($bq->selectJson());
+    if ($b["id"] === "") {
+        return json_error("not_found", "Бот не найден");
+    }
+    $subId = "sub_" . $slug . "_" . $botUser;
+    $ins = orm_table("channel_subscriptions");
+    $ins->insert([
+        "id" => $subId,
+        "channel_slug" => $slug,
+        "username" => $botUser,
+        "created_at" => now_ms()
+    ]);
+    return json_ok(["channel_slug" => $slug, "bot_username" => $botUser, "added" => "true"]);
+}
+
+function bots_service_kick_member(string $token, string $chatId, string $targetUserRaw): string {
+    $b = bots_find_by_token($token);
+    if ($b["id"] === "") {
+        return json_error("unauthorized", "Неверный токен бота");
+    }
+    $target = pg_ident(str_replace("@", "", trim($targetUserRaw)));
+    $cq = orm_table("chats");
+    $cq->select("id, members, admins, banned");
+    $cq->where("id", $chatId);
+    $cq->limit(1);
+    $c = pg_first_row($cq->selectJson());
+    if ($c["id"] === "") {
+        return json_error("not_found", "Чат не найден");
+    }
+    if (!str_contains("," . $c["admins"] . ",", "," . $b["username"] . ",")) {
+        return json_error("forbidden", "Бот должен быть администратором чата");
+    }
+    $nextMembers = str_replace("," . $target . ",", ",", $c["members"]);
+    $banned = $c["banned"];
+    if (!str_contains("," . $banned . ",", "," . $target . ",")) {
+        $banned = ($banned === "") ? $target : ($banned . "," . $target);
+    }
+    $u = orm_table("chats");
+    $u->where("id", $chatId);
+    $u->update(["members" => $nextMembers, "banned" => $banned]);
+    return json_ok(["chat_id" => $chatId, "kicked" => $target, "ok" => "true"]);
+}
+
+function bots_dispatch_group_message(string $chatId, string $membersCsv, string $fromUser, string $text): void {
+    $parts = explode(",", $membersCsv);
+    foreach ($parts as $rawU) {
+        $u = trim($rawU);
+        if ($u === "" || $u === $fromUser || $u === "Vondic" || $u === "BotFather") {
+            continue;
+        }
+        $bq = orm_table("bots");
+        $bq->select("id, allow_groups");
+        $bq->where("username", $u);
+        $bq->limit(1);
+        $b = pg_first_row($bq->selectJson());
+        if ($b["id"] !== "" && $b["allow_groups"] !== "f" && $b["allow_groups"] !== "false") {
+            bots_enqueue_update($u, "message", $chatId, $fromUser, $text);
+        }
+    }
 }
 
 function bots_service_user_callback(string $userToken, string $botUsername, string $chatId, string $data): string {

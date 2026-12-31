@@ -78,5 +78,20 @@ function chats_routes(Request $req): string {
     if (route_is($req, "POST", "/api/chats/export")) {
         return chats_controller_export($req);
     }
+    if (route_is($req, "POST", "/api/chats/mentions")) {
+        return chats_controller_mentions($req);
+    }
+    if (route_is($req, "POST", "/api/chats/topics/create")) {
+        return chats_controller_create_topic($req);
+    }
+    if (route_is($req, "POST", "/api/chats/topics/list")) {
+        return chats_controller_list_topics($req);
+    }
+    if (route_is($req, "PUT", "/api/chats/topics/update") || route_is($req, "POST", "/api/chats/topics/update")) {
+        return chats_controller_update_topic($req);
+    }
+    if (route_is($req, "DELETE", "/api/chats/topics") || route_is($req, "POST", "/api/chats/topics/delete")) {
+        return chats_controller_delete_topic($req);
+    }
     return "";
 }

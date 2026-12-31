@@ -232,5 +232,62 @@ function db_migrate(): void {
         log_info("Миграция v19_roles_strict_db_only применена (все роли сброшены в user; admin назначается только через БД)");
     }
 
+    if (!db_migration_applied("v20_bots_v2")) {
+        pg_sql("ALTER TABLE bots ADD COLUMN IF NOT EXISTS webhook_secret TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE bots ADD COLUMN IF NOT EXISTS allow_groups BOOLEAN NOT NULL DEFAULT TRUE");
+        pg_sql("ALTER TABLE bots ADD COLUMN IF NOT EXISTS allow_inline BOOLEAN NOT NULL DEFAULT TRUE");
+        pg_sql("CREATE TABLE IF NOT EXISTS bot_inline_results (query_id TEXT PRIMARY KEY, bot_username TEXT NOT NULL, results_json TEXT NOT NULL DEFAULT '[]', created_at BIGINT NOT NULL)");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_bot_updates_bot_id ON bot_updates (bot_username, update_id ASC)");
+        db_migration_mark("v20_bots_v2");
+        log_info("Миграция v20_bots_v2 применена (webhooks, inline queries, bot group permissions)");
+    }
+
+    if (!db_migration_applied("v21_stickers_topics_mentions_analytics")) {
+        pg_sql("CREATE TABLE IF NOT EXISTS sticker_packs (slug TEXT PRIMARY KEY, title TEXT NOT NULL, author TEXT NOT NULL, cover_url TEXT NOT NULL DEFAULT '', is_public BOOLEAN NOT NULL DEFAULT TRUE, installs INT NOT NULL DEFAULT 1, created_at BIGINT NOT NULL)");
+        pg_sql("CREATE TABLE IF NOT EXISTS stickers (id TEXT PRIMARY KEY, pack_slug TEXT NOT NULL, url TEXT NOT NULL, emoji TEXT NOT NULL DEFAULT '✨', label TEXT NOT NULL DEFAULT '', sort_order INT NOT NULL DEFAULT 0, created_at BIGINT NOT NULL)");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_stickers_pack ON stickers (pack_slug, sort_order ASC)");
+        pg_sql("CREATE TABLE IF NOT EXISTS user_sticker_packs (id TEXT PRIMARY KEY, username TEXT NOT NULL, pack_slug TEXT NOT NULL, created_at BIGINT NOT NULL)");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_user_packs_user ON user_sticker_packs (username, created_at DESC)");
+        pg_sql("CREATE TABLE IF NOT EXISTS chat_topics (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, title TEXT NOT NULL, icon TEXT NOT NULL DEFAULT '💬', color TEXT NOT NULL DEFAULT '#2D81E0', created_by TEXT NOT NULL, is_closed BOOLEAN NOT NULL DEFAULT FALSE, pinned BOOLEAN NOT NULL DEFAULT FALSE, created_at BIGINT NOT NULL)");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_chat_topics_chat ON chat_topics (chat_id, pinned DESC, created_at ASC)");
+        pg_sql("ALTER TABLE messages ADD COLUMN IF NOT EXISTS topic_id TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE messages ADD COLUMN IF NOT EXISTS mentions TEXT NOT NULL DEFAULT ''");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_messages_topic ON messages (chat_id, topic_id, ts DESC)");
+        pg_sql("ALTER TABLE channel_posts ADD COLUMN IF NOT EXISTS scheduled_at BIGINT NOT NULL DEFAULT 0");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_channel_posts_sched ON channel_posts (channel_slug, scheduled_at) WHERE scheduled_at > 0");
+        pg_sql("CREATE TABLE IF NOT EXISTS channel_stats_daily (id TEXT PRIMARY KEY, channel_slug TEXT NOT NULL, day_key TEXT NOT NULL, views INT NOT NULL DEFAULT 0, new_subs INT NOT NULL DEFAULT 0, unsubs INT NOT NULL DEFAULT 0, reactions INT NOT NULL DEFAULT 0, comments INT NOT NULL DEFAULT 0)");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_channel_stats_slug_day ON channel_stats_daily (channel_slug, day_key DESC)");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_fts_users ON users USING GIN (to_tsvector('simple', coalesce(username,'') || ' ' || coalesce(display_name,'') || ' ' || coalesce(bio,'')))");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_fts_channels ON channels USING GIN (to_tsvector('simple', coalesce(slug,'') || ' ' || coalesce(title,'') || ' ' || coalesce(description,'')))");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_fts_posts ON channel_posts USING GIN (to_tsvector('simple', coalesce(text,'')))");
+        db_migration_mark("v21_stickers_topics_mentions_analytics");
+        log_info("Миграция v21_stickers_topics_mentions_analytics применена");
+    }
+
+    if (!db_migration_applied("v22_calls_v2")) {
+        pg_sql("ALTER TABLE call_rooms ADD COLUMN IF NOT EXISTS chat_id TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE call_rooms ADD COLUMN IF NOT EXISTS invited_users TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE call_rooms ADD COLUMN IF NOT EXISTS with_video BOOLEAN NOT NULL DEFAULT FALSE");
+        pg_sql("ALTER TABLE call_rooms ADD COLUMN IF NOT EXISTS e2ee_enabled BOOLEAN NOT NULL DEFAULT FALSE");
+        pg_sql("ALTER TABLE call_rooms ADD COLUMN IF NOT EXISTS recording_active BOOLEAN NOT NULL DEFAULT FALSE");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_call_rooms_host_ts ON call_rooms (host, created_at DESC)");
+        db_migration_mark("v22_calls_v2");
+        log_info("Миграция v22_calls_v2 применена");
+    }
+
+    if (!db_migration_applied("v23_security_e2ee_totp_passkeys_qr")) {
+        pg_sql("CREATE EXTENSION IF NOT EXISTS pgcrypto");
+        pg_sql("ALTER TABLE device_prekeys ADD COLUMN IF NOT EXISTS one_time_prekeys TEXT NOT NULL DEFAULT '[]'");
+        pg_sql("ALTER TABLE device_prekeys ADD COLUMN IF NOT EXISTS key_fingerprint TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled BOOLEAN NOT NULL DEFAULT FALSE");
+        pg_sql("CREATE TABLE IF NOT EXISTS webauthn_credentials (id TEXT PRIMARY KEY, username TEXT NOT NULL, credential_id TEXT UNIQUE NOT NULL, public_key TEXT NOT NULL, device_name TEXT NOT NULL DEFAULT 'Passkey', sign_count INT NOT NULL DEFAULT 0, created_at BIGINT NOT NULL, last_used BIGINT NOT NULL DEFAULT 0)");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_webauthn_user ON webauthn_credentials (username, created_at DESC)");
+        pg_sql("CREATE TABLE IF NOT EXISTS qr_login_sessions (id TEXT PRIMARY KEY, secret TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', username TEXT NOT NULL DEFAULT '', token TEXT NOT NULL DEFAULT '', device_info TEXT NOT NULL DEFAULT '', expires_at BIGINT NOT NULL, created_at BIGINT NOT NULL)");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_qr_login_exp ON qr_login_sessions (expires_at)");
+        db_migration_mark("v23_security_e2ee_totp_passkeys_qr");
+        log_info("Миграция v23_security_e2ee_totp_passkeys_qr применена");
+    }
+
     log_info("Схема PostgreSQL актуальна (versioned migrations)");
 }

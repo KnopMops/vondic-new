@@ -1,5 +1,5 @@
-import { useRef, useState, FormEvent, ChangeEvent } from 'react';
-import { X, Upload, Trash2, Loader2, Hash, Check, AlertTriangle, Lock, Globe } from 'lucide-react';
+import { useEffect, useRef, useState, FormEvent, ChangeEvent } from 'react';
+import { X, Upload, Trash2, Loader2, Hash, Check, AlertTriangle, Lock, Globe, BarChart3, Clock, Bot, Send } from 'lucide-react';
 import { toast } from 'sonner';
 import { API_BASE } from '../lib/config';
 import { useSecureMedia } from '../lib/mediaLoader';
@@ -51,7 +51,48 @@ export function ChannelSettingsModal({
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [modalTab, setModalTab] = useState<'settings' | 'analytics' | 'scheduled'>('settings');
+  const [analytics, setAnalytics] = useState<{
+    subscribers: number;
+    total_posts: number;
+    scheduled_posts: number;
+    total_views: number;
+    total_reactions: number;
+    total_comments: number;
+    er_percent: number;
+    daily: Array<{ day_key: string; views: string; new_subs: string; unsubs: string; reactions: string; comments: string }>;
+  } | null>(null);
+  const [scheduledPosts, setScheduledPosts] = useState<Array<{ id: string; text: string; scheduled_at: string }>>([]);
+  const [botUsername, setBotUsername] = useState('');
   const fileRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!isOwner) return;
+    if (modalTab === 'analytics') {
+      fetch(`${API_BASE}/api/channels/analytics`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token, slug: channel.slug }),
+      })
+        .then((r) => r.json())
+        .then((d) => {
+          if (!d.error) setAnalytics(d);
+        })
+        .catch(() => {});
+    }
+    if (modalTab === 'scheduled') {
+      fetch(`${API_BASE}/api/channels/posts/scheduled`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token, slug: channel.slug }),
+      })
+        .then((r) => r.json())
+        .then((d) => {
+          if (Array.isArray(d)) setScheduledPosts(d);
+        })
+        .catch(() => {});
+    }
+  }, [modalTab, isOwner, channel.slug, token]);
 
   const surface = dark ? 'bg-[#17212B] border-[#232E3C] text-[#F5F7FA]' : 'bg-white border-[#EAECEF] text-[#222222]';
   const inputCls = dark
@@ -160,7 +201,7 @@ export function ChannelSettingsModal({
         onClick={(e) => e.stopPropagation()}
         className={`w-full max-w-md rounded-2xl border p-5 shadow-2xl ${surface}`}
       >
-        <div className="mb-4 flex items-center justify-between">
+        <div className="mb-3 flex items-center justify-between">
           <div>
             <h3 className="text-base font-semibold">
               {isOwner ? 'Настройки канала' : 'Информация о канале'}
@@ -178,6 +219,120 @@ export function ChannelSettingsModal({
           </button>
         </div>
 
+        {isOwner && (
+          <div className={`mb-4 flex gap-1 rounded-xl border p-1 text-xs ${divider}`}>
+            {(
+              [
+                ['settings', Hash, 'Основное'],
+                ['analytics', BarChart3, 'Аналитика'],
+                ['scheduled', Clock, 'Отложенные'],
+              ] as const
+            ).map(([k, Icon, label]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setModalTab(k)}
+                className={`flex flex-1 items-center justify-center gap-1 rounded-lg py-1.5 font-medium transition-colors ${
+                  modalTab === k ? 'bg-[#0077FF]/20 text-[#4F9EFF]' : muted
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {modalTab === 'analytics' && isOwner && (
+          <div className="space-y-3">
+            {!analytics ? (
+              <div className={`py-8 text-center text-xs ${muted}`}>Загрузка статистики…</div>
+            ) : (
+              <>
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    ['Подписчики', analytics.subscribers],
+                    ['Просмотры', analytics.total_views],
+                    ['ER %', `${analytics.er_percent}%`],
+                    ['Постов', analytics.total_posts],
+                    ['Реакций', analytics.total_reactions],
+                    ['Коммент.', analytics.total_comments],
+                  ].map(([lbl, val]) => (
+                    <div key={String(lbl)} className={`rounded-xl border p-2.5 text-center ${divider}`}>
+                      <div className="text-base font-bold">{val}</div>
+                      <div className={`text-[10px] ${muted}`}>{lbl}</div>
+                    </div>
+                  ))}
+                </div>
+                <div>
+                  <div className={`mb-1.5 text-[11px] font-medium ${muted}`}>Активность за последние дни</div>
+                  {analytics.daily && analytics.daily.length > 0 ? (
+                    <div className="flex h-24 items-end gap-1.5 rounded-xl border border-white/10 bg-black/15 p-2.5">
+                      {analytics.daily
+                        .slice()
+                        .reverse()
+                        .map((d) => {
+                          const v = Math.max(1, Number(d.views || 0) + Number(d.reactions || 0) + Number(d.comments || 0));
+                          const h = Math.min(100, Math.max(12, v * 12));
+                          return (
+                            <div key={d.day_key} className="flex flex-1 flex-col items-center justify-end gap-1">
+                              <div
+                                style={{ height: `${h}%`, backgroundColor: accentColor }}
+                                title={`Просмотры: ${d.views}, +подп: ${d.new_subs}, реакции: ${d.reactions}, коммент: ${d.comments}`}
+                                className="w-full rounded-t-md opacity-85"
+                              />
+                            </div>
+                          );
+                        })}
+                    </div>
+                  ) : (
+                    <div className={`text-xs ${muted}`}>Пока недостаточно данных по дням</div>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        {modalTab === 'scheduled' && isOwner && (
+          <div className="max-h-72 space-y-2 overflow-y-auto">
+            {scheduledPosts.length === 0 ? (
+              <div className={`py-8 text-center text-xs ${muted}`}>Нет отложенных постов</div>
+            ) : (
+              scheduledPosts.map((sp) => (
+                <div key={sp.id} className={`rounded-xl border p-3 text-xs ${divider}`}>
+                  <div className="line-clamp-2 font-medium">{sp.text}</div>
+                  <div className="mt-2 flex items-center justify-between">
+                    <span className={`text-[10px] ${muted}`}>
+                      📅 {new Date(Number(sp.scheduled_at)).toLocaleString('ru-RU')}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const r = await fetch(`${API_BASE}/api/channels/posts/publish-now`, {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ token, post_id: sp.id }),
+                        });
+                        const d = await r.json();
+                        if (!d.error) {
+                          setScheduledPosts((prev) => prev.filter((x) => x.id !== sp.id));
+                          toast.success('Пост опубликован!');
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#0077FF] px-2.5 py-1 text-[10px] font-medium text-white"
+                    >
+                      <Send className="h-3 w-3" />
+                      <span>Опубликовать</span>
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
+        {modalTab === 'settings' && (
         <form onSubmit={handleSave} className="space-y-4">
           {/* Avatar */}
           <div className="flex items-center gap-4">
@@ -312,6 +467,45 @@ export function ChannelSettingsModal({
             </button>
           )}
         </form>
+        )}
+
+        {modalTab === 'settings' && isOwner && (
+          <div className={`mt-4 border-t pt-3 ${divider}`}>
+            <label className={`mb-1.5 flex items-center gap-1.5 text-xs font-medium ${muted}`}>
+              <Bot className="h-3.5 w-3.5 text-[#4F9EFF]" />
+              <span>Добавить бота в канал (для автопостинга)</span>
+            </label>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={botUsername}
+                onChange={(e) => setBotUsername(e.target.value)}
+                placeholder="@my_news_bot"
+                className={`flex-1 rounded-xl border px-3 py-1.5 text-xs ${inputCls}`}
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!botUsername.trim()) return;
+                  const res = await fetch(`${API_BASE}/api/bots/add-to-channel`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ token, channel_slug: channel.slug, bot_username: botUsername.trim() }),
+                  });
+                  const d = await res.json();
+                  if (d.error) toast.error(d.message);
+                  else {
+                    toast.success(`Бот @${d.bot_username} добавлен в канал!`);
+                    setBotUsername('');
+                  }
+                }}
+                className="rounded-xl bg-[#0077FF] px-3 py-1.5 text-xs font-medium text-white"
+              >
+                Добавить
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Danger Zone: Delete Channel */}
         {isOwner && (
