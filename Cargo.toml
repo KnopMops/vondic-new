@@ -1,8 +1,8 @@
 [package]
 name = "vphpc"
-version = "1.5.0"
+version = "1.6.0"
 edition = "2021"
-description = "VPHP v1.4.0 — PHP 8.x to native C++20 compiler (PSR-4, Enums, Closures, Redis RESP, Embedded SQL/PDO, Universal HTTP Client, Multi-TU, RequestArena, Futures, Test/Check/Fmt CLI)"
+description = "VPHP v1.6.0 — Native PHP 8.x to C++20 compiler with zero-dep HTTP/WS/Gzip/SSE/Prometheus/PostgreSQL/Redis/SQLite-PDO runtime and native LSP server"
 
 [profile.release]
 opt-level = 3

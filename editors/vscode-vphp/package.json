@@ -1,0 +1,78 @@
+{
+  "name": "vscode-vphp",
+  "displayName": "VPHP Language Support",
+  "description": "Native VPHP compiler (vphpc lsp) integration for VS Code & Antigravity: real-time diagnostics, built-in runtime completion, hover docs, go-to-definition, document outline, formatting, and build/test commands.",
+  "version": "1.6.0",
+  "publisher": "vphp",
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters",
+    "Formatters"
+  ],
+  "activationEvents": [
+    "onLanguage:php",
+    "onLanguage:vphp-cfg",
+    "workspaceContains:vphp.cfg"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "vphp-cfg",
+        "aliases": [
+          "VPHP Config",
+          "vphp.cfg"
+        ],
+        "filenames": [
+          "vphp.cfg"
+        ],
+        "extensions": [
+          ".vphp.cfg"
+        ]
+      }
+    ],
+    "grammars": [
+      {
+        "language": "vphp-cfg",
+        "scopeName": "source.vphp-cfg",
+        "path": "./syntaxes/vphp-cfg.tmLanguage.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "vphp.check",
+        "title": "VPHP: Check Project (vphpc check)"
+      },
+      {
+        "command": "vphp.buildProd",
+        "title": "VPHP: Build Production Binary (vphpc build --prod)"
+      },
+      {
+        "command": "vphp.runTests",
+        "title": "VPHP: Run Native Unit Tests (vphpc test)"
+      },
+      {
+        "command": "vphp.restartLsp",
+        "title": "VPHP: Restart Language Server"
+      }
+    ],
+    "configuration": {
+      "title": "VPHP",
+      "properties": {
+        "vphp.compilerPath": {
+          "type": "string",
+          "default": "vphpc",
+          "description": "Path to the vphpc executable (e.g. 'vphpc', './vphpc.exe', or absolute path)."
+        },
+        "vphp.enableLsp": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable native vphpc lsp server for PHP files."
+        }
+      }
+    }
+  }
+}

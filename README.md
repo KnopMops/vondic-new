@@ -2,18 +2,19 @@
   <img src="./assets/vphp-logo.jpg" alt="VPHP Compiler Logo" width="680" />
 </p>
 
-<h1 align="center">VPHP Compiler (<code>vphpc</code> v1.5.0)</h1>
+<h1 align="center">VPHP Compiler (<code>vphpc</code> v1.6.0)</h1>
 
 <p align="center">
   <strong>Нативный AOT-компилятор PHP 8.x → C++20 → одиночный исполняемый бинарник (Windows x64 / Linux x64)</strong><br/>
-  Встроенный HTTP/WebSocket-сервер · Gzip · SSE-стриминг · Prometheus <code>/metrics</code> · PostgreSQL · Redis · Embedded SQL/PDO · Kafka · Native TLS SMTP · Argon2/JWT/AEAD<br/>
+  Встроенный HTTP/WebSocket-сервер · Gzip · SSE-стриминг · Prometheus <code>/metrics</code> · PostgreSQL · Redis · Embedded SQL/PDO · Kafka · Native TLS SMTP · Argon2/JWT/AEAD · <strong>Нативный LSP-сервер + VS Code расширение</strong><br/>
   <strong>Ноль внешних зависимостей в рантайме.</strong>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v1.5.0-6366f1?style=flat-square" alt="Version v1.5.0" />
+  <img src="https://img.shields.io/badge/version-v1.6.0-6366f1?style=flat-square" alt="Version v1.6.0" />
   <img src="https://img.shields.io/badge/PHP-8.1--8.4-8B5CF6?style=flat-square" alt="PHP 8.x" />
   <img src="https://img.shields.io/badge/target-C%2B%2B20%20Native-22D3EE?style=flat-square" alt="C++20 Native" />
+  <img src="https://img.shields.io/badge/IDE-Native%20LSP%20%2B%20VS%20Code-a855f7?style=flat-square" alt="Native LSP" />
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20x64-0ea5e9?style=flat-square" alt="Platforms" />
   <img src="https://img.shields.io/badge/dependencies-Zero%20Runtime%20Deps-10b981?style=flat-square" alt="Zero Dependencies" />
 </p>
@@ -24,14 +25,14 @@
 
 VPHP берёт привычный код на **PHP 8.x**, проверяет синтаксис и типы на лету (`vphpc check`), транспилирует в чистый **C++20** и собирает **один автономный нативный бинарник** с автогенерируемым рантаймом (tree-shaking включает только те модули, которые реально использует ваш код).
 
-| Возможность | VPHP `v1.5.0` | PHP-FPM 8.x | KPHP (VK) | Go |
+| Возможность | VPHP `v1.6.0` | PHP-FPM 8.x | KPHP (VK) | Go |
 |---|:---:|:---:|:---:|:---:|
 | Одиночный нативный бинарник (0 зависимостей) | ✅ | ❌ | ⚠️ (требует Linux-сервисы) | ✅ |
 | Поддержка Windows x64 + Linux x64 | ✅ | ✅ | ❌ (только Linux) | ✅ |
 | Встроенный HTTP + WebSocket + Gzip + SSE + `/metrics` | ✅ | ❌ (нужен Nginx) | ⚠️ | ⚠️ (библиотеки) |
 | Встроенные драйверы (PostgreSQL, Redis, SQLite/PDO, Kafka, SMTP) | ✅ (zero-deps) | ⚠️ (extensions) | ⚠️ | ⚠️ (пакеты) |
 | PHP 8.x синтаксис (`enum`, `match`, `readonly`, closures, PSR-4) | ✅ | ✅ | ⚠️ (частично) | — |
-| Встроенный `check`, `test`, `fmt`, `watch`, шаблоны `init` | ✅ | ❌ | ❌ | ✅ |
+| Встроенный `check`, `test`, `fmt`, `watch`, `lsp`, шаблоны `init` | ✅ | ❌ | ❌ | ✅ |
 
 ---
 
@@ -82,7 +83,8 @@ vphpc init my-cli --template cli
 vphpc check                     # Мгновенная проверка синтаксиса и типов (без g++)
 vphpc test tests/               # Запуск юнит-тестов test_*() в нативном коде
 vphpc fmt index.php             # Автоформатирование исходников
-vphpc watch                     # Горчая пересборка при сохранении .php
+vphpc lsp                       # Запуск нативного Language Server (JSON-RPC stdio)
+vphpc watch                     # Горячая пересборка при сохранении .php
 vphpc build --prod              # Продакшн-сборка с -O3, strip и Multi-TU кэшем
 vphpc build --prod --target linux -o build/server
 ```
@@ -90,6 +92,14 @@ vphpc build --prod --target linux -o build/server
 ---
 
 ## Возможности по версиям
+
+### v1.6.0 — Нативный LSP-сервер (`vphpc lsp`) и расширение VS Code / Antigravity
+- **Встроенный Language Server (`vphpc lsp`):** чистый zero-dependency JSON-RPC 2.0 / LSP 3.17 сервер по stdio прямо внутри бинарника `vphpc`.
+- **Возможности IDE в реальном времени:**
+  - Живые диагностики (`textDocument/publishDiagnostics`) — ошибки лексера, парсера и статического typecheck подсвечиваются при наборе кода за ~2 мс (без запуска `g++`).
+  - Автодополнение (`textDocument/completion`) — все встроенные функции рантайма (автоматически индексируются из `vphp_stubs.php`), ключевые слова PHP 8.x и символы текущего файла.
+  - Документация при наведении (`textDocument/hover`), Go-to-Definition (`textDocument/definition`), Outline (`textDocument/documentSymbol`) и форматирование (`textDocument/formatting`).
+- **Готовое расширение для VS Code / Antigravity ([editors/vscode-vphp](./editors/vscode-vphp)):** не требует `npm install`, включает подсветку `vphp.cfg`, автозапуск `vphpc lsp` и команды `VPHP: Check / Build / Test`.
 
 ### v1.5.0 — Production-сервер: Gzip, SSE/Стриминг, Prometheus `/metrics` и шаблоны
 - **Нативное HTTP Gzip-сжатие (zero-dependency RFC 1951/1952):** LZ77 + Huffman DEFLATE + CRC32 прямо в C++20 рантайме (`gzip_compress()`, `gzip_decompress()`, `http_set_gzip(bool)`). Автоматически сжимает текстовые/JSON-ответы ≥ 1 КБ при наличии `Accept-Encoding: gzip` с заголовками `Content-Encoding: gzip` и `Vary: Accept-Encoding`.

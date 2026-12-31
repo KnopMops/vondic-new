@@ -1,0 +1,22 @@
+{
+  "scopeName": "source.vphp-cfg",
+  "name": "VPHP Config",
+  "patterns": [
+    {
+      "name": "comment.line.number-sign.vphp-cfg",
+      "match": "^\\s*[#;].*$"
+    },
+    {
+      "name": "entity.name.section.vphp-cfg",
+      "match": "^\\s*\\[[^\\]]+\\]"
+    },
+    {
+      "match": "^\\s*([A-Za-z0-9_.-]+)\\s*(=)\\s*(.*)$",
+      "captures": {
+        "1": { "name": "variable.other.property.vphp-cfg" },
+        "2": { "name": "keyword.operator.assignment.vphp-cfg" },
+        "3": { "name": "string.unquoted.vphp-cfg" }
+      }
+    }
+  ]
+}

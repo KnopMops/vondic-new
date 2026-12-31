@@ -1,11 +1,12 @@
 mod ast;
 mod codegen;
 mod lexer;
+mod lsp;
 mod parser;
 mod runtime_gen;
 mod typecheck;
 
-const VPHP_VERSION: &str = "1.5.0";
+const VPHP_VERSION: &str = "1.6.0";
 const VPHP_IDE_STUBS: &str = include_str!("rt/vphp_stubs.php");
 
 fn ensure_ide_stubs(target_dir: &Path) {
@@ -645,6 +646,7 @@ fn print_usage() {
     eprintln!("  vphpc check [file.php] [--config <file.cfg>]                           Instant syntax & type check (no g++)");
     eprintln!("  vphpc test  [file.php|dir]                                             Run test_*() unit tests natively");
     eprintln!("  vphpc fmt   <file.php>                                                 Format PHP source file");
+    eprintln!("  vphpc lsp                                                              Start native Language Server (JSON-RPC stdio)");
     eprintln!("  vphpc build [file.php] [-o <out>] [--config <file.cfg>] [--prod] [--no-cache] [--target linux|windows] [--keep-cpp]");
     eprintln!("  vphpc watch [file.php] [-o <out>] [--config <file.cfg>] [--prod]       Auto-rebuild on .php file changes");
     eprintln!("  vphpc run   [file.php] [--config <file.cfg>]");
@@ -667,6 +669,15 @@ fn main() -> ExitCode {
     if cmd == "--help" || cmd == "-h" || cmd == "help" {
         print_usage();
         return ExitCode::SUCCESS;
+    }
+    if cmd == "lsp" {
+        return match lsp::run_lsp_server(VPHP_VERSION) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("[vphpc lsp] {}", e);
+                ExitCode::from(1)
+            }
+        };
     }
     if cmd == "init" {
         let mut dir = PathBuf::from(".");
