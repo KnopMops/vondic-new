@@ -1,12 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   X,
-  RotateCw,
   Crop,
-  Pencil,
-  EyeOff,
+  RotateCcw,
   Send,
-  FileDown,
   Play,
   Pause,
   Volume2,
@@ -15,12 +12,11 @@ import {
   Trash2,
   UserCheck,
   Lock,
-  Undo2,
 } from 'lucide-react';
 import { verifyAppPasscode } from '../lib/appPasscode';
 
 // =============================================================================
-// 1. Photo Editor Modal (Rotate, Crop Aspect, Draw, Spoiler, Compressed vs Raw File)
+// 1. Photo Editor Modal (Manual Freehand Crop Only)
 // =============================================================================
 
 export interface PhotoEditResult {
@@ -29,6 +25,22 @@ export interface PhotoEditResult {
   asSpoiler: boolean;
   asUncompressedFile: boolean;
   filename: string;
+}
+
+type CropHandle = 'move' | 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'w' | 'e';
+
+interface CropRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+const FULL_CROP: CropRect = { x: 0, y: 0, w: 1, h: 1 };
+const MIN_CROP_NORM = 0.06;
+
+function clamp(v: number, min: number, max: number) {
+  return Math.max(min, Math.min(max, v));
 }
 
 export function PhotoEditorModal({
@@ -42,243 +54,319 @@ export function PhotoEditorModal({
   onCancel: () => void;
   onSend: (res: PhotoEditResult) => void;
 }) {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [imgUrl, setImgUrl] = useState<string>('');
   const [imgEl, setImgEl] = useState<HTMLImageElement | null>(null);
-  const [rotation, setRotation] = useState(0);
-  const [cropAspect, setCropAspect] = useState<'orig' | '1:1' | '16:9' | '4:3'>('orig');
-  const [drawMode, setDrawMode] = useState(false);
-  const [drawColor, setDrawColor] = useState('#FF3B30');
-  const [strokes, setStrokes] = useState<Array<{ color: string; pts: Array<{ x: number; y: number }> }>>([]);
-  const drawingRef = useRef(false);
+  const [crop, setCrop] = useState<CropRect>(FULL_CROP);
+  const [activeHandle, setActiveHandle] = useState<CropHandle | null>(null);
+  const dragRef = useRef<{
+    handle: CropHandle;
+    startClientX: number;
+    startClientY: number;
+    startCrop: CropRect;
+    stageW: number;
+    stageH: number;
+  } | null>(null);
   const [caption, setCaption] = useState('');
-  const [asSpoiler, setAsSpoiler] = useState(false);
-  const [asFile, setAsFile] = useState(false);
 
   useEffect(() => {
     const url = URL.createObjectURL(file);
+    setImgUrl(url);
+    setCrop(FULL_CROP);
     const img = new Image();
     img.onload = () => setImgEl(img);
     img.src = url;
     return () => URL.revokeObjectURL(url);
   }, [file]);
 
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas || !imgEl) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+  const isCropped =
+    crop.x > 0.002 || crop.y > 0.002 || crop.w < 0.998 || crop.h < 0.998;
 
-    const rad = (rotation * Math.PI) / 180;
-    const swap = rotation % 180 !== 0;
-    const srcW = swap ? imgEl.height : imgEl.width;
-    const srcH = swap ? imgEl.width : imgEl.height;
+  const outW = imgEl ? Math.max(1, Math.round(crop.w * imgEl.naturalWidth)) : 0;
+  const outH = imgEl ? Math.max(1, Math.round(crop.h * imgEl.naturalHeight)) : 0;
 
-    let targetW = srcW;
-    let targetH = srcH;
-    if (cropAspect === '1:1') {
-      const s = Math.min(srcW, srcH);
-      targetW = s;
-      targetH = s;
-    } else if (cropAspect === '16:9') {
-      if (srcW / srcH > 16 / 9) targetW = Math.round((srcH * 16) / 9);
-      else targetH = Math.round((srcW * 9) / 16);
-    } else if (cropAspect === '4:3') {
-      if (srcW / srcH > 4 / 3) targetW = Math.round((srcH * 4) / 3);
-      else targetH = Math.round((srcW * 3) / 4);
-    }
+  function beginDrag(handle: CropHandle, e: React.PointerEvent<HTMLElement>) {
+    e.preventDefault();
+    e.stopPropagation();
+    const stage = stageRef.current;
+    if (!stage) return;
+    const rect = stage.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
 
-    const scale = Math.min(1, 960 / Math.max(targetW, targetH));
-    canvas.width = Math.max(64, Math.round(targetW * scale));
-    canvas.height = Math.max(64, Math.round(targetH * scale));
-
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.save();
-    ctx.translate(canvas.width / 2, canvas.height / 2);
-    ctx.rotate(rad);
-    const drawW = imgEl.width * scale;
-    const drawH = imgEl.height * scale;
-    ctx.drawImage(imgEl, -drawW / 2, -drawH / 2, drawW, drawH);
-    ctx.restore();
-
-    for (const s of strokes) {
-      if (s.pts.length < 2) continue;
-      ctx.beginPath();
-      ctx.strokeStyle = s.color;
-      ctx.lineWidth = Math.max(3, canvas.width * 0.008);
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.moveTo(s.pts[0].x * canvas.width, s.pts[0].y * canvas.height);
-      for (let i = 1; i < s.pts.length; i++) {
-        ctx.lineTo(s.pts[i].x * canvas.width, s.pts[i].y * canvas.height);
-      }
-      ctx.stroke();
-    }
-  }, [imgEl, rotation, cropAspect, strokes]);
-
-  function getNormPt(e: React.PointerEvent<HTMLCanvasElement>) {
-    const rect = e.currentTarget.getBoundingClientRect();
-    return {
-      x: (e.clientX - rect.left) / rect.width,
-      y: (e.clientY - rect.top) / rect.height,
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setActiveHandle(handle);
+    dragRef.current = {
+      handle,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startCrop: { ...crop },
+      stageW: rect.width,
+      stageH: rect.height,
     };
   }
 
-  function handleExport() {
-    if (asFile && rotation === 0 && cropAspect === 'orig' && strokes.length === 0) {
-      onSend({ blob: file, caption: caption.trim(), asSpoiler: false, asUncompressedFile: true, filename: file.name });
-      return;
+  function handleDragMove(e: React.PointerEvent<HTMLElement>) {
+    const d = dragRef.current;
+    if (!d) return;
+    e.preventDefault();
+
+    const dx = (e.clientX - d.startClientX) / d.stageW;
+    const dy = (e.clientY - d.startClientY) / d.stageH;
+    const s = d.startCrop;
+    const minW = Math.min(0.4, Math.max(MIN_CROP_NORM, 32 / d.stageW));
+    const minH = Math.min(0.4, Math.max(MIN_CROP_NORM, 32 / d.stageH));
+
+    let x = s.x;
+    let y = s.y;
+    let w = s.w;
+    let h = s.h;
+
+    if (d.handle === 'move') {
+      x = clamp(s.x + dx, 0, 1 - s.w);
+      y = clamp(s.y + dy, 0, 1 - s.h);
+    } else {
+      if (d.handle === 'w' || d.handle === 'nw' || d.handle === 'sw') {
+        const right = s.x + s.w;
+        x = clamp(s.x + dx, 0, right - minW);
+        w = right - x;
+      }
+      if (d.handle === 'e' || d.handle === 'ne' || d.handle === 'se') {
+        w = clamp(s.w + dx, minW, 1 - s.x);
+      }
+      if (d.handle === 'n' || d.handle === 'nw' || d.handle === 'ne') {
+        const bottom = s.y + s.h;
+        y = clamp(s.y + dy, 0, bottom - minH);
+        h = bottom - y;
+      }
+      if (d.handle === 's' || d.handle === 'sw' || d.handle === 'se') {
+        h = clamp(s.h + dy, minH, 1 - s.y);
+      }
     }
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const mime = asFile ? 'image/png' : 'image/webp';
+
+    setCrop({ x, y, w, h });
+  }
+
+  function endDrag(e: React.PointerEvent<HTMLElement>) {
+    if (!dragRef.current) return;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    dragRef.current = null;
+    setActiveHandle(null);
+  }
+
+  function handleExport() {
+    if (!imgEl) return;
+    const sx = clamp(Math.round(crop.x * imgEl.naturalWidth), 0, imgEl.naturalWidth - 1);
+    const sy = clamp(Math.round(crop.y * imgEl.naturalHeight), 0, imgEl.naturalHeight - 1);
+    const sw = clamp(Math.round(crop.w * imgEl.naturalWidth), 1, imgEl.naturalWidth - sx);
+    const sh = clamp(Math.round(crop.h * imgEl.naturalHeight), 1, imgEl.naturalHeight - sy);
+
+    const scale = Math.min(1, 1920 / Math.max(sw, sh));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(sw * scale));
+    canvas.height = Math.max(1, Math.round(sh * scale));
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(imgEl, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+
     canvas.toBlob(
       (blob) => {
         if (!blob) return;
         onSend({
           blob,
           caption: caption.trim(),
-          asSpoiler: !asFile && asSpoiler,
-          asUncompressedFile: asFile,
+          asSpoiler: false,
+          asUncompressedFile: false,
           filename: file.name,
         });
       },
-      mime,
-      asFile ? 1.0 : 0.86
+      'image/webp',
+      0.9
     );
   }
 
   const surface = dark ? 'bg-[#17212B] border-[#232E3C] text-[#F5F7FA]' : 'bg-white border-[#EAECEF] text-[#222]';
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3 backdrop-blur-xs" onClick={onCancel}>
-      <div onClick={(e) => e.stopPropagation()} className={`flex max-h-[92vh] w-full max-w-xl flex-col rounded-2xl border p-4 shadow-2xl ${surface}`}>
-        <div className="mb-3 flex items-center justify-between">
-          <h3 className="text-sm font-semibold">Редактор фото</h3>
-          <button type="button" onClick={onCancel} className="rounded-full p-1 text-[#8A94A6] hover:text-white">
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <div className="relative flex max-h-[48vh] min-h-[200px] items-center justify-center overflow-hidden rounded-xl bg-black/80">
-          <canvas
-            ref={canvasRef}
-            onPointerDown={(e) => {
-              if (!drawMode) return;
-              drawingRef.current = true;
-              const pt = getNormPt(e);
-              setStrokes((prev) => [...prev, { color: drawColor, pts: [pt] }]);
-            }}
-            onPointerMove={(e) => {
-              if (!drawMode || !drawingRef.current) return;
-              const pt = getNormPt(e);
-              setStrokes((prev) => {
-                if (prev.length === 0) return prev;
-                const copy = prev.slice();
-                copy[copy.length - 1] = {
-                  ...copy[copy.length - 1],
-                  pts: [...copy[copy.length - 1].pts, pt],
-                };
-                return copy;
-              });
-            }}
-            onPointerUp={() => {
-              drawingRef.current = false;
-            }}
-            className={`max-h-[48vh] max-w-full object-contain ${drawMode ? 'cursor-crosshair touch-none' : ''} ${
-              asSpoiler ? 'blur-lg' : ''
-            }`}
-          />
-          {asSpoiler && (
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-              <span className="rounded-full bg-black/65 px-3 py-1 text-xs font-semibold text-white">
-                ✨ Спойлер — скроет фото до клика
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 backdrop-blur-xs" onClick={onCancel}>
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className={`flex max-h-[92vh] w-full max-w-xl flex-col rounded-2xl border p-4 shadow-2xl ${surface}`}
+      >
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Crop className="h-4 w-4 text-[#2AABEE]" />
+            <h3 className="text-sm font-semibold">Обрезка фото</h3>
+            {outW > 0 && outH > 0 && (
+              <span
+                className={`rounded-lg px-2 py-0.5 text-[11px] font-medium tabular-nums ${
+                  dark ? 'bg-white/[0.07] text-[#8B9EB0]' : 'bg-[#F0F2F5] text-[#667085]'
+                }`}
+              >
+                {outW} × {outH}
               </span>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5">
+            {isCropped && (
+              <button
+                type="button"
+                onClick={() => setCrop(FULL_CROP)}
+                className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-xs font-medium transition-colors ${
+                  dark ? 'bg-white/[0.08] text-[#D7E3F0] hover:bg-white/[0.14]' : 'bg-[#F0F2F5] text-[#333] hover:bg-[#E4E7EC]'
+                }`}
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>Сбросить</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onCancel}
+              className="rounded-full p-1 text-[#8A94A6] hover:bg-white/10 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        <div className="relative flex max-h-[54vh] min-h-[220px] items-center justify-center overflow-hidden rounded-xl bg-[#090D12] p-3 select-none">
+          {imgUrl && (
+            <div ref={stageRef} className="relative inline-block max-h-[50vh] max-w-full leading-none">
+              <img
+                src={imgUrl}
+                alt="Предпросмотр фото"
+                draggable={false}
+                className="block max-h-[50vh] max-w-full object-contain pointer-events-none select-none"
+              />
+
+              {/* Interactive manual crop overlay */}
+              <div className="absolute inset-0 overflow-hidden">
+                <div
+                  onPointerDown={(e) => beginDrag('move', e)}
+                  onPointerMove={handleDragMove}
+                  onPointerUp={endDrag}
+                  onPointerCancel={endDrag}
+                  style={{
+                    left: `${crop.x * 100}%`,
+                    top: `${crop.y * 100}%`,
+                    width: `${crop.w * 100}%`,
+                    height: `${crop.h * 100}%`,
+                    boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.62)',
+                  }}
+                  className="absolute cursor-move touch-none border-[1.5px] border-white/95"
+                >
+                  {/* Rule-of-thirds gridlines */}
+                  <div
+                    className={`pointer-events-none absolute inset-0 transition-opacity duration-150 ${
+                      activeHandle ? 'opacity-70' : 'opacity-30'
+                    }`}
+                  >
+                    <div className="absolute left-1/3 top-0 h-full w-px bg-white/75" />
+                    <div className="absolute left-2/3 top-0 h-full w-px bg-white/75" />
+                    <div className="absolute left-0 top-1/3 h-px w-full bg-white/75" />
+                    <div className="absolute left-0 top-2/3 h-px w-full bg-white/75" />
+                  </div>
+
+                  {/* Corner handles (NW, NE, SW, SE) */}
+                  <div
+                    onPointerDown={(e) => beginDrag('nw', e)}
+                    onPointerMove={handleDragMove}
+                    onPointerUp={endDrag}
+                    onPointerCancel={endDrag}
+                    className="absolute -left-2.5 -top-2.5 h-6 w-6 cursor-nwse-resize touch-none"
+                  >
+                    <div className="absolute left-2 top-2 h-3.5 w-3.5 border-l-[3px] border-t-[3px] border-white drop-shadow" />
+                  </div>
+                  <div
+                    onPointerDown={(e) => beginDrag('ne', e)}
+                    onPointerMove={handleDragMove}
+                    onPointerUp={endDrag}
+                    onPointerCancel={endDrag}
+                    className="absolute -right-2.5 -top-2.5 h-6 w-6 cursor-nesw-resize touch-none"
+                  >
+                    <div className="absolute right-2 top-2 h-3.5 w-3.5 border-r-[3px] border-t-[3px] border-white drop-shadow" />
+                  </div>
+                  <div
+                    onPointerDown={(e) => beginDrag('sw', e)}
+                    onPointerMove={handleDragMove}
+                    onPointerUp={endDrag}
+                    onPointerCancel={endDrag}
+                    className="absolute -bottom-2.5 -left-2.5 h-6 w-6 cursor-nesw-resize touch-none"
+                  >
+                    <div className="absolute bottom-2 left-2 h-3.5 w-3.5 border-b-[3px] border-l-[3px] border-white drop-shadow" />
+                  </div>
+                  <div
+                    onPointerDown={(e) => beginDrag('se', e)}
+                    onPointerMove={handleDragMove}
+                    onPointerUp={endDrag}
+                    onPointerCancel={endDrag}
+                    className="absolute -bottom-2.5 -right-2.5 h-6 w-6 cursor-nwse-resize touch-none"
+                  >
+                    <div className="absolute bottom-2 right-2 h-3.5 w-3.5 border-b-[3px] border-r-[3px] border-white drop-shadow" />
+                  </div>
+
+                  {/* Edge handles (N, S, W, E) */}
+                  <div
+                    onPointerDown={(e) => beginDrag('n', e)}
+                    onPointerMove={handleDragMove}
+                    onPointerUp={endDrag}
+                    onPointerCancel={endDrag}
+                    className="absolute -top-2 left-1/2 flex h-4 w-10 -translate-x-1/2 cursor-ns-resize items-center justify-center touch-none"
+                  >
+                    <div className="h-[3px] w-6 rounded-full bg-white shadow" />
+                  </div>
+                  <div
+                    onPointerDown={(e) => beginDrag('s', e)}
+                    onPointerMove={handleDragMove}
+                    onPointerUp={endDrag}
+                    onPointerCancel={endDrag}
+                    className="absolute -bottom-2 left-1/2 flex h-4 w-10 -translate-x-1/2 cursor-ns-resize items-center justify-center touch-none"
+                  >
+                    <div className="h-[3px] w-6 rounded-full bg-white shadow" />
+                  </div>
+                  <div
+                    onPointerDown={(e) => beginDrag('w', e)}
+                    onPointerMove={handleDragMove}
+                    onPointerUp={endDrag}
+                    onPointerCancel={endDrag}
+                    className="absolute -left-2 top-1/2 flex h-10 w-4 -translate-y-1/2 cursor-ew-resize items-center justify-center touch-none"
+                  >
+                    <div className="h-6 w-[3px] rounded-full bg-white shadow" />
+                  </div>
+                  <div
+                    onPointerDown={(e) => beginDrag('e', e)}
+                    onPointerMove={handleDragMove}
+                    onPointerUp={endDrag}
+                    onPointerCancel={endDrag}
+                    className="absolute -right-2 top-1/2 flex h-10 w-4 -translate-y-1/2 cursor-ew-resize items-center justify-center touch-none"
+                  >
+                    <div className="h-6 w-[3px] rounded-full bg-white shadow" />
+                  </div>
+                </div>
+              </div>
             </div>
           )}
         </div>
 
-        <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs">
-          <button
-            type="button"
-            onClick={() => setRotation((r) => (r + 90) % 360)}
-            className="inline-flex items-center gap-1 rounded-xl bg-white/[0.08] px-2.5 py-1.5 hover:bg-white/[0.14]"
-          >
-            <RotateCw className="h-3.5 w-3.5" />
-            <span>Повернуть</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const order: Array<'orig' | '1:1' | '16:9' | '4:3'> = ['orig', '1:1', '16:9', '4:3'];
-              setCropAspect(order[(order.indexOf(cropAspect) + 1) % order.length]);
-            }}
-            className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 ${
-              cropAspect !== 'orig' ? 'bg-[#0077FF]/25 text-[#4F9EFF]' : 'bg-white/[0.08]'
-            }`}
-          >
-            <Crop className="h-3.5 w-3.5" />
-            <span>Обрезка: {cropAspect === 'orig' ? 'Оригинал' : cropAspect}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setDrawMode((v) => !v)}
-            className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 ${
-              drawMode ? 'bg-[#0077FF] text-white' : 'bg-white/[0.08]'
-            }`}
-          >
-            <Pencil className="h-3.5 w-3.5" />
-            <span>Рисовать</span>
-          </button>
-          {drawMode && (
-            <div className="flex items-center gap-1">
-              {['#FF3B30', '#FFCC00', '#34C759', '#007AFF', '#FFFFFF'].map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => setDrawColor(c)}
-                  style={{ backgroundColor: c }}
-                  className={`h-5 w-5 rounded-full border-2 ${drawColor === c ? 'border-white scale-110' : 'border-transparent'}`}
-                />
-              ))}
-              {strokes.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setStrokes((prev) => prev.slice(0, -1))}
-                  className="rounded-lg bg-white/10 p-1"
-                  title="Отменить штрих"
-                >
-                  <Undo2 className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
-          )}
-          <button
-            type="button"
-            onClick={() => setAsSpoiler((v) => !v)}
-            disabled={asFile}
-            className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 disabled:opacity-40 ${
-              asSpoiler ? 'bg-amber-500/25 text-amber-300' : 'bg-white/[0.08]'
-            }`}
-          >
-            <EyeOff className="h-3.5 w-3.5" />
-            <span>Спойлер</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setAsFile((v) => !v)}
-            className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 ${
-              asFile ? 'bg-[#10B981]/25 text-[#34D399]' : 'bg-white/[0.08]'
-            }`}
-          >
-            <FileDown className="h-3.5 w-3.5" />
-            <span>{asFile ? 'Без сжатия (файл)' : 'Сжато (WebP)'}</span>
-          </button>
-        </div>
+        <p className="mt-2 text-center text-[11px] text-[#8A94A6]">
+          Потяните углы или края рамки для ручной обрезки
+        </p>
 
         <div className="mt-3 flex items-center gap-2">
           <input
             type="text"
             value={caption}
             onChange={(e) => setCaption(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                handleExport();
+              }
+            }}
             placeholder="Добавить подпись…"
             className={`flex-1 rounded-xl border px-3 py-2 text-xs focus:outline-none ${
               dark ? 'border-white/10 bg-[#0D1017] text-white' : 'border-[#DCE1E6] bg-[#F4F6F9]'
@@ -287,7 +375,8 @@ export function PhotoEditorModal({
           <button
             type="button"
             onClick={handleExport}
-            className="btn-tactile inline-flex items-center gap-1.5 rounded-xl bg-[#0077FF] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0066DD]"
+            disabled={!imgEl}
+            className="btn-tactile inline-flex items-center gap-1.5 rounded-xl bg-[#0077FF] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0066DD] disabled:opacity-50"
           >
             <Send className="h-3.5 w-3.5" />
             <span>Отправить</span>
