@@ -139,7 +139,7 @@ import {
   ShareContactModal,
   AppPasscodeLockOverlay,
   type GlobalAudioTrack,
-} from '../components/TelegramParityModals';
+} from '../components/ParityModals';
 import {
   getPasscodeTimeoutMin,
   isAppLocked,
