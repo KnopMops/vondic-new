@@ -21,6 +21,10 @@ import {
   MessageSquare,
   RefreshCw,
   UserCheck,
+  Ban,
+  Search,
+  X,
+  Users as UsersIcon,
 } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
 import { VondicLogo } from '../components/VondicLogo';
@@ -117,6 +121,66 @@ export function SupportPage({ onNavigate }: { onNavigate: (path: string) => void
   const [showCustomForm, setShowCustomForm] = useState(false);
   const [customUsername, setCustomUsername] = useState(active?.username || '');
   const [customMessage, setCustomMessage] = useState('');
+
+  // Admin Search & Ban Modal (Users, Bots, Groups -> "Удаленный аккаунт")
+  const [banModalOpen, setBanModalOpen] = useState(false);
+  const [banQuery, setBanQuery] = useState('');
+  const [banReason, setBanReason] = useState('');
+  const [banSearching, setBanSearching] = useState(false);
+  const [banResults, setBanResults] = useState<{
+    users: Array<{ username: string; display_name: string; email: string; role: string; is_banned: string }>;
+    bots: Array<{ username: string; display_name: string; owner: string; is_banned: string }>;
+    groups: Array<{ id: string; title: string; public_slug: string; created_by: string; is_banned: string }>;
+  }>({ users: [], bots: [], groups: [] });
+
+  async function runAdminSearch(q = banQuery) {
+    if (!active?.token) return;
+    setBanSearching(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/admin/search`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: active.token, q: q.trim() }),
+      });
+      const d = await res.json();
+      if (d.error) {
+        toast.error(d.message || 'Ошибка поиска');
+      } else {
+        setBanResults({
+          users: Array.isArray(d.users) ? d.users : [],
+          bots: Array.isArray(d.bots) ? d.bots : [],
+          groups: Array.isArray(d.groups) ? d.groups : [],
+        });
+      }
+    } finally {
+      setBanSearching(false);
+    }
+  }
+
+  async function handleAdminBan(targetType: 'user' | 'bot' | 'group', targetId: string, label: string) {
+    if (!active?.token) return;
+    const ok = window.confirm(
+      `Заблокировать ${label}?\n\nПереписка будет удалена, сущность станет «Удаленный аккаунт», и вход в чат будет закрыт.`
+    );
+    if (!ok) return;
+    const res = await fetch(`${API_BASE}/api/admin/ban`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        token: active.token,
+        target_type: targetType,
+        target_id: targetId,
+        reason: banReason.trim() || 'Заблокировано администратором',
+      }),
+    });
+    const d = await res.json();
+    if (d.error) {
+      toast.error(d.message || 'Не удалось заблокировать');
+    } else {
+      toast.success(`${label} заблокирован → Удаленный аккаунт`);
+      void runAdminSearch(banQuery);
+    }
+  }
 
   // Bot interactive recovery form fields inside ticket
   const [botUsername, setBotUsername] = useState(active?.username || '');
@@ -475,6 +539,19 @@ export function SupportPage({ onNavigate }: { onNavigate: (path: string) => void
         </div>
 
         <div className="flex items-center gap-1.5">
+          {role === 'admin' && (
+            <button
+              type="button"
+              onClick={() => {
+                setBanModalOpen(true);
+                void runAdminSearch('');
+              }}
+              className="btn-tactile inline-flex items-center gap-1.5 rounded-full bg-red-600/90 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-500"
+            >
+              <Ban className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Блокировки</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => loadTickets(true)}
@@ -1226,6 +1303,186 @@ export function SupportPage({ onNavigate }: { onNavigate: (path: string) => void
           )}
         </main>
       </div>
+
+      {/* Admin Search & Ban Modal (Users, Bots, Groups -> Удаленный аккаунт) */}
+      {role === 'admin' && banModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
+          onClick={() => setBanModalOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`flex max-h-[88vh] w-full max-w-2xl flex-col rounded-2xl border p-5 shadow-2xl ${surface}`}
+          >
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Ban className="h-4 w-4 text-red-400" />
+                <h3 className="text-sm font-bold">Поиск и блокировка (Аккаунты · Боты · Группы)</h3>
+              </div>
+              <button type="button" onClick={() => setBanModalOpen(false)} className="rounded-full p-1 text-[#8A94A6] hover:text-white">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="grid gap-2 sm:grid-cols-3">
+              <div className="flex items-center gap-1.5 sm:col-span-2">
+                <input
+                  type="text"
+                  value={banQuery}
+                  onChange={(e) => setBanQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void runAdminSearch(banQuery);
+                  }}
+                  placeholder="Поиск по @username, названию группы, slug или email…"
+                  className={`flex-1 rounded-xl border px-3 py-2 text-xs focus:outline-none ${inputCls}`}
+                />
+                <button
+                  type="button"
+                  onClick={() => void runAdminSearch(banQuery)}
+                  disabled={banSearching}
+                  className="btn-tactile inline-flex items-center gap-1 rounded-xl bg-[#0088CC] px-3.5 py-2 text-xs font-semibold text-white"
+                >
+                  {banSearching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
+                  <span>Найти</span>
+                </button>
+              </div>
+              <input
+                type="text"
+                value={banReason}
+                onChange={(e) => setBanReason(e.target.value)}
+                placeholder="Причина (опционально)"
+                className={`rounded-xl border px-3 py-2 text-xs focus:outline-none ${inputCls}`}
+              />
+            </div>
+
+            <div className="mt-4 flex-1 space-y-4 overflow-y-auto pr-1 text-xs">
+              {/* Users */}
+              <div>
+                <div className={`mb-1.5 flex items-center gap-1.5 font-semibold uppercase tracking-wider text-[11px] ${muted}`}>
+                  <UserCheck className="h-3.5 w-3.5" />
+                  <span>Пользователи ({banResults.users.length})</span>
+                </div>
+                {banResults.users.length === 0 ? (
+                  <div className={`py-2 text-[11px] ${muted}`}>Пользователи не найдены</div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {banResults.users.map((u) => {
+                      const banned = u.is_banned === 't' || u.is_banned === 'true';
+                      return (
+                        <div key={u.username} className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-white/[0.03] px-3 py-2">
+                          <div className="min-w-0">
+                            <div className="truncate font-semibold">
+                              {banned ? 'Удаленный аккаунт' : u.display_name || `@${u.username}`}{' '}
+                              <span className={muted}>@{u.username}</span>
+                              {u.role === 'admin' && <span className="ml-1.5 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-300">ADMIN</span>}
+                            </div>
+                            {u.email && <div className={`truncate text-[10px] ${muted}`}>{u.email}</div>}
+                          </div>
+                          {banned ? (
+                            <span className="shrink-0 rounded-lg bg-red-500/15 px-2.5 py-1 text-[10px] font-semibold text-red-400">
+                              Заблокирован
+                            </span>
+                          ) : u.role !== 'admin' ? (
+                            <button
+                              type="button"
+                              onClick={() => void handleAdminBan('user', u.username, `аккаунт @${u.username}`)}
+                              className="shrink-0 rounded-lg bg-red-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-red-500"
+                            >
+                              Заблокировать
+                            </button>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Bots */}
+              <div>
+                <div className={`mb-1.5 flex items-center gap-1.5 font-semibold uppercase tracking-wider text-[11px] ${muted}`}>
+                  <BotIcon className="h-3.5 w-3.5" />
+                  <span>Боты ({banResults.bots.length})</span>
+                </div>
+                {banResults.bots.length === 0 ? (
+                  <div className={`py-2 text-[11px] ${muted}`}>Боты не найдены</div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {banResults.bots.map((b) => {
+                      const banned = b.is_banned === 't' || b.is_banned === 'true';
+                      return (
+                        <div key={b.username} className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-white/[0.03] px-3 py-2">
+                          <div className="min-w-0">
+                            <div className="truncate font-semibold">
+                              {banned ? 'Удаленный аккаунт' : b.display_name || `@${b.username}`}{' '}
+                              <span className={muted}>@{b.username}</span>
+                            </div>
+                            <div className={`text-[10px] ${muted}`}>Владелец: @{b.owner}</div>
+                          </div>
+                          {banned ? (
+                            <span className="shrink-0 rounded-lg bg-red-500/15 px-2.5 py-1 text-[10px] font-semibold text-red-400">
+                              Заблокирован
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => void handleAdminBan('bot', b.username, `бота @${b.username}`)}
+                              className="shrink-0 rounded-lg bg-red-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-red-500"
+                            >
+                              Заблокировать
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Groups */}
+              <div>
+                <div className={`mb-1.5 flex items-center gap-1.5 font-semibold uppercase tracking-wider text-[11px] ${muted}`}>
+                  <UsersIcon className="h-3.5 w-3.5" />
+                  <span>Группы ({banResults.groups.length})</span>
+                </div>
+                {banResults.groups.length === 0 ? (
+                  <div className={`py-2 text-[11px] ${muted}`}>Группы не найдены</div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {banResults.groups.map((g) => {
+                      const banned = g.is_banned === 't' || g.is_banned === 'true';
+                      return (
+                        <div key={g.id} className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-white/[0.03] px-3 py-2">
+                          <div className="min-w-0">
+                            <div className="truncate font-semibold">
+                              {banned ? 'Удаленный аккаунт' : g.title}{' '}
+                              {g.public_slug && <span className={muted}>@{g.public_slug}</span>}
+                            </div>
+                            <div className={`text-[10px] ${muted}`}>ID: {g.id} · Создатель: @{g.created_by}</div>
+                          </div>
+                          {banned ? (
+                            <span className="shrink-0 rounded-lg bg-red-500/15 px-2.5 py-1 text-[10px] font-semibold text-red-400">
+                              Заблокирована
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => void handleAdminBan('group', g.id, `группу «${g.title}»`)}
+                              className="shrink-0 rounded-lg bg-red-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-red-500"
+                            >
+                              Заблокировать
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -155,12 +155,40 @@ function auth_issue_token(string $userId, string $username): string {
     return auth_issue_token_with_info($userId, $username, $info);
 }
 
+function auth_user_is_banned(string $username): bool {
+    if ($username === "") {
+        return false;
+    }
+    $cached = cache_get("user_banned:" . $username);
+    if ($cached === "1") {
+        return true;
+    }
+    if ($cached === "0") {
+        return false;
+    }
+    $uq = orm_table("users");
+    $uq->select("is_banned");
+    $uq->where("username", $username);
+    $uq->limit(1);
+    $u = pg_first_row($uq->selectJson());
+    $banned = ($u["is_banned"] === "t" || $u["is_banned"] === "true");
+    cache_set("user_banned:" . $username, $banned ? "1" : "0", 120);
+    return $banned;
+}
+
 function auth_get_user(string $token): string {
     if (jwt_is_revoked($token)) {
         return "";
     }
     $claims = jwt_parse($token);
-    return $claims["username"];
+    $uname = $claims["username"];
+    if ($uname === "") {
+        return "";
+    }
+    if (auth_user_is_banned($uname)) {
+        return "";
+    }
+    return $uname;
 }
 
 function auth_revoke_token(string $token): void {

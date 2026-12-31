@@ -8,11 +8,14 @@ function chats_user_can_access(string $me, string $chatId): bool {
         return false;
     }
     $cq = orm_table("chats");
-    $cq->select("id, members");
+    $cq->select("id, members, is_banned");
     $cq->where("id", $chatId);
     $cq->limit(1);
     $row = pg_first_row($cq->selectJson());
     if ($row["id"] === "") {
+        return false;
+    }
+    if ($row["is_banned"] === "t" || $row["is_banned"] === "true") {
         return false;
     }
     return str_contains($row["members"], "," . $me . ",");
@@ -94,14 +97,25 @@ function chats_service_direct(string $token, string $peerRaw): string {
     if ($peer === "" || $peer === $me) {
         return json_error("validation_error", "Укажите собеседника");
     }
-    // Verify target user exists (works for BOTH contacts and non-contacts!)
+    // Verify target user exists and is not banned/deleted
     $uq = orm_table("users");
-    $uq->select("id, username");
+    $uq->select("id, username, is_banned");
     $uq->where("username", $peer);
     $uq->limit(1);
     $uRow = pg_first_row($uq->selectJson());
     if ($uRow["id"] === "") {
         return json_error("not_found", "Пользователь @{$peer} не найден");
+    }
+    if ($uRow["is_banned"] === "t" || $uRow["is_banned"] === "true") {
+        return json_error("account_deleted", "Удаленный аккаунт — вход в чат недоступен");
+    }
+    $bq = orm_table("bots");
+    $bq->select("id, is_banned");
+    $bq->where("username", $peer);
+    $bq->limit(1);
+    $bRow = pg_first_row($bq->selectJson());
+    if ($bRow["id"] !== "" && ($bRow["is_banned"] === "t" || $bRow["is_banned"] === "true")) {
+        return json_error("account_deleted", "Удаленный аккаунт — вход в чат недоступен");
     }
 
     $a = $me;
@@ -117,6 +131,9 @@ function chats_service_direct(string $token, string $peerRaw): string {
     $q->limit(1);
     $existing = pg_first_row($q->selectJson());
     if ($existing["id"] !== "") {
+        if ($existing["is_banned"] === "t" || $existing["is_banned"] === "true") {
+            return json_error("account_deleted", "Удаленный аккаунт — вход в чат недоступен");
+        }
         return json_ok([
             "id" => $existing["id"],
             "title" => $peer,
@@ -152,7 +169,7 @@ function chats_service_list(string $token): string {
         return json_error("unauthorized", "Требуется авторизация");
     }
     $q = orm_table("chats");
-    $q->select("id, title, description, avatar_url, wallpaper, accent_color, pinned, muted, archived, marked_unread, permissions_json, is_group, members, created_by, created_at, invite_code, public_slug, admins, banned, slow_mode_sec, is_secret, ttl_seconds");
+    $q->select("id, title, description, avatar_url, wallpaper, accent_color, pinned, muted, archived, marked_unread, permissions_json, antispam_json, is_banned, is_group, members, created_by, created_at, invite_code, public_slug, admins, banned, slow_mode_sec, is_secret, ttl_seconds");
     $q->whereLike("members", "," . $me . ",");
     $q->orderByRaw("pinned DESC, created_at DESC");
     $q->limit(80);
@@ -400,6 +417,10 @@ function chats_service_send_message(
                 if ($grpErr !== "") {
                     return json_error("forbidden", $grpErr);
                 }
+                $spamErr = chats_check_antispam($chatRow, $me, $text);
+                if ($spamErr !== "") {
+                    return json_error("forbidden", $spamErr);
+                }
             }
             $slowSec = to_int($chatRow["slow_mode_sec"]);
             if ($isGrp && $slowSec > 0 && $chatRow["created_by"] !== $me && !str_contains($chatRow["admins"], "," . $me . ",")) {
@@ -577,6 +598,16 @@ function chats_service_get_messages(string $token, string $chatId, int $beforeTs
     }
     if ($chatId === "") {
         return json_error("validation_error", "Укажите chat_id");
+    }
+    if (!str_starts_with($chatId, "saved_")) {
+        $bcq = orm_table("chats");
+        $bcq->select("id, is_banned");
+        $bcq->where("id", $chatId);
+        $bcq->limit(1);
+        $bRow = pg_first_row($bcq->selectJson());
+        if ($bRow["id"] !== "" && ($bRow["is_banned"] === "t" || $bRow["is_banned"] === "true")) {
+            return json_error("account_deleted", "Удаленный аккаунт — переписка удалена, вход в чат недоступен");
+        }
     }
     if (!chats_user_can_access($me, $chatId)) {
         log_security("IDOR: @{$me} попытался прочитать чужой чат {$chatId}");
@@ -1075,15 +1106,7 @@ function chats_service_typing(string $token, string $chatId, string $action): st
 }
 
 function chats_service_link_preview(string $token, string $url): string {
-    $me = auth_get_user($token);
-    if ($me === "") {
-        return json_error("unauthorized", "Требуется авторизация");
-    }
-    $safe = safe_url($url);
-    if ($safe === "") {
-        return json_error("validation_error", "Некорректная ссылка");
-    }
-    return link_preview_fetch($safe);
+    return chats_service_link_preview_cached($token, $url);
 }
 
 function chats_service_unread_counts(string $token): string {

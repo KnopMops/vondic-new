@@ -17,6 +17,7 @@ function users_service_get_profile(string $username, bool $includePrivate = fals
 
     $isSystem = ($u["username"] === "Vondic" || $u["username"] === "BotFather") ? "true" : "false";
     $isBot = ($isSystem === "true" || $u["password_hash"] === "bot_locked") ? "true" : "false";
+    $isBanned = ($u["is_banned"] === "t" || $u["is_banned"] === "true") ? "true" : "false";
     $botOwner = "";
     $botCommands = "";
     $bioOut = $u["bio"];
@@ -30,6 +31,9 @@ function users_service_get_profile(string $username, bool $includePrivate = fals
         if ($b["id"] !== "") {
             $botOwner = $b["owner"];
             $botCommands = $b["commands"];
+            if ($b["is_banned"] === "t" || $b["is_banned"] === "true") {
+                $isBanned = "true";
+            }
             if ($b["description"] !== "") {
                 $bioOut = $b["description"];
             }
@@ -42,11 +46,17 @@ function users_service_get_profile(string $username, bool $includePrivate = fals
         }
     }
 
+    if ($isBanned === "true") {
+        $displayOut = "Удаленный аккаунт";
+        $bioOut = "";
+        $avatarOut = "";
+    }
+
     $hasCloudPass = ($includePrivate && $u["cloud_password_hash"] !== "") ? "true" : "false";
-    $hideOnline = (!$includePrivate && !privacy_can_see_online($viewer, $u["username"])) ? "true" : "false";
+    $hideOnline = ($isBanned === "true" || (!$includePrivate && !privacy_can_see_online($viewer, $u["username"]))) ? "true" : "false";
     $roleOut = ($u["role"] === "admin") ? "admin" : "user";
 
-    $emojiStatus = $u["emoji_status"];
+    $emojiStatus = ($isBanned === "true") ? "" : $u["emoji_status"];
     $emojiUntil = to_int($u["emoji_status_until"]);
     if ($emojiUntil > 0 && $emojiUntil < now_ms()) {
         $emojiStatus = "";
@@ -60,6 +70,7 @@ function users_service_get_profile(string $username, bool $includePrivate = fals
         "avatar_url" => $avatarOut,
         "email" => $emailOut,
         "role" => $roleOut,
+        "is_banned" => $isBanned,
         "emoji_status" => $emojiStatus,
         "emoji_status_until" => to_string($emojiUntil),
         "inactivity_months" => ($u["inactivity_months"] !== "") ? $u["inactivity_months"] : "0",

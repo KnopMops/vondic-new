@@ -3,6 +3,7 @@ import { getAccounts, getActiveAccount } from './lib/accounts';
 import { API_BASE } from './lib/config';
 import { syncGlobalPresence } from './lib/presence';
 import { cleanupStalePushIfLoggedOut } from './lib/push';
+import { applyGlobalAppearance } from './lib/appearance';
 
 // Code-splitting: every page loads lazily in its own JS chunk
 const LandingPage = lazy(() => import('./pages/LandingPage').then((m) => ({ default: m.LandingPage })));
@@ -81,6 +82,7 @@ export default function App() {
   const [pathname, setPathname] = useState(() => window.location.pathname);
 
   useEffect(() => {
+    applyGlobalAppearance();
     const onPop = () => setPathname(window.location.pathname);
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);

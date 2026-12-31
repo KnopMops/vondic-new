@@ -63,6 +63,7 @@ import {
   Strikethrough,
   Code,
   EyeOff,
+  UserX,
   Eraser,
   ChevronRight,
   Newspaper,
@@ -141,6 +142,23 @@ import {
   type GlobalAudioTrack,
 } from '../components/ParityModals';
 import {
+  CommandPaletteModal,
+  AlbumComposerModal,
+  LiveRoomModal,
+  SavedRemindersModal,
+  type LiveRoomState,
+} from '../components/V25Modals';
+import {
+  loadAppearancePrefs,
+  resolveGlobalWallpaperCss,
+  type AppearancePrefs,
+} from '../lib/appearance';
+import {
+  enqueueOutboxMessage as idbEnqueueOutbox,
+  getAllOutboxMessages as idbGetAllOutbox,
+  removeOutboxMessage as idbRemoveOutbox,
+} from '../lib/offlineOutbox';
+import {
   getPasscodeTimeoutMin,
   isAppLocked,
   isPasscodeEnabled,
@@ -204,6 +222,8 @@ interface ChatItem {
   archived?: string;
   marked_unread?: string;
   permissions_json?: string;
+  antispam_json?: string;
+  is_banned?: string;
   is_group: string;
   members?: string;
   created_by?: string;
@@ -445,7 +465,12 @@ function getDmPeer(chat: ChatItem, myUsername: string): string | null {
   return chat.title;
 }
 
+function isChatBanned(chat: ChatItem): boolean {
+  return chat.is_banned === 't' || chat.is_banned === 'true';
+}
+
 function getChatDisplayTitle(chat: ChatItem, myUsername: string): string {
+  if (isChatBanned(chat)) return 'Удаленный аккаунт';
   if (chat.id.startsWith('saved_')) return 'Избранное';
   const peer = getDmPeer(chat, myUsername);
   if (peer && peer.toLowerCase() === 'vondic') return 'Вондик';
@@ -644,6 +669,14 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   const [showArchive, setShowArchive] = useState(false);
   const [selectedMsgIds, setSelectedMsgIds] = useState<string[]>([]);
   const [photoEditorFile, setPhotoEditorFile] = useState<File | null>(null);
+  const [albumFiles, setAlbumFiles] = useState<File[] | null>(null);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [remindersOpen, setRemindersOpen] = useState(false);
+  const [activeLiveRoom, setActiveLiveRoom] = useState<LiveRoomState | null>(null);
+  const [liveRoomModalOpen, setLiveRoomModalOpen] = useState(false);
+  const [captchaRequired, setCaptchaRequired] = useState(false);
+  const [appearancePrefs, setAppearancePrefs] = useState<AppearancePrefs>(() => loadAppearancePrefs());
+  const draftSyncTimerRef = useRef<number | null>(null);
   const [checklistModalOpen, setChecklistModalOpen] = useState(false);
   const [contactModalOpen, setContactModalOpen] = useState(false);
   const [sendSilent, setSendSilent] = useState(false);
@@ -1668,6 +1701,70 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               toast.info('История чата очищена');
             }
           }
+          if (parsed.event === 'chat.draft' && parsed.data) {
+            if (parsed.data.username === active.username && parsed.data.chat_id) {
+              const cid = String(parsed.data.chat_id);
+              const dt = String(parsed.data.draft_text || '');
+              setDrafts((prev) => {
+                const next = { ...prev };
+                if (dt) next[cid] = dt;
+                else delete next[cid];
+                try {
+                  localStorage.setItem('vondic_drafts_v1', JSON.stringify(next));
+                } catch {
+                  // ignore
+                }
+                return next;
+              });
+            }
+          }
+          if (parsed.event === 'chat.banned' && parsed.data) {
+            const bid = String(parsed.data.chat_id || '');
+            if (bid) {
+              setChats((prev) =>
+                prev.map((c) =>
+                  c.id === bid
+                    ? { ...c, is_banned: 'true', title: 'Удаленный аккаунт', avatar_url: '', description: '' }
+                    : c
+                )
+              );
+              if (selectedChatRef.current?.id === bid) {
+                setSelectedChat(null);
+                setMessages([]);
+                setChatSettingsOpen(false);
+                toast.error('Удаленный аккаунт — переписка удалена, вход в чат закрыт');
+              }
+            }
+          }
+          if (parsed.event === 'account.banned' && parsed.data) {
+            const targetU = String(parsed.data.username || '');
+            if (targetU && targetU.toLowerCase() === active.username.toLowerCase()) {
+              toast.error('Ваш аккаунт был заблокирован администратором');
+              removeAccount(active.username);
+              onNavigate('/login');
+            }
+          }
+          if ((parsed.event === 'live.started' || parsed.event === 'live.updated') && parsed.data) {
+            const lr = parsed.data as LiveRoomState;
+            const curChat = selectedChatRef.current;
+            const curChan = selectedChannelRef.current;
+            if (
+              (lr.target_type === 'group' && curChat && curChat.id === lr.target_id) ||
+              (lr.target_type === 'channel' && curChan && curChan.slug === lr.target_id)
+            ) {
+              setActiveLiveRoom(lr);
+            }
+          }
+          if (parsed.event === 'live.ended' && parsed.data) {
+            const endedId = String(parsed.data.id || '');
+            setActiveLiveRoom((cur) => (cur && cur.id === endedId ? null : cur));
+            setLiveRoomModalOpen(false);
+          }
+          if (parsed.event === 'reminder.fired' && parsed.data) {
+            if (parsed.data.username === active.username) {
+              toast.info(`⏰ Напоминание: ${parsed.data.text || ''}`);
+            }
+          }
           if (parsed.event?.startsWith('webrtc.') && rtcRef.current) {
             rtcRef.current.handleSignal(parsed);
           }
@@ -1713,6 +1810,136 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length]);
 
+  // Ctrl+K / Cmd+K Command Palette & live global appearance sync
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen((o) => !o);
+      }
+    };
+    const onAppearance = (e: Event) => {
+      const det = (e as CustomEvent<AppearancePrefs>).detail;
+      if (det) setAppearancePrefs(det);
+      else setAppearancePrefs(loadAppearancePrefs());
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('vondic:appearance-changed', onAppearance);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('vondic:appearance-changed', onAppearance);
+    };
+  }, []);
+
+  // Cloud Drafts initial fetch, IndexedDB Outbox auto-flush, and 30s Saved Reminders check
+  useEffect(() => {
+    if (!active) return;
+    fetch(`${API_BASE}/api/chats/drafts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: active.token }),
+    })
+      .then((r) => r.json())
+      .then((rows) => {
+        if (!Array.isArray(rows)) return;
+        setDrafts((prev) => {
+          const next = { ...prev };
+          for (const row of rows) {
+            if (row.chat_id && row.draft_text) next[row.chat_id] = row.draft_text;
+          }
+          try {
+            localStorage.setItem('vondic_drafts_v1', JSON.stringify(next));
+          } catch {
+            // ignore
+          }
+          return next;
+        });
+      })
+      .catch(() => {});
+
+    const flushIdbOutbox = async () => {
+      if (!navigator.onLine) return;
+      const queued = await idbGetAllOutbox();
+      for (const item of queued) {
+        if (item.author !== active.username) continue;
+        try {
+          const res = await fetch(`${API_BASE}/api/chats/messages`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              token: active.token,
+              chat_id: item.chatId,
+              text: item.text,
+              reply_to_id: item.replyToId || '',
+              reply_author: item.replyAuthor || '',
+              reply_preview: item.replyPreview || '',
+              topic_id: item.topicId || '',
+              silent: item.silent ? 'true' : 'false',
+            }),
+          });
+          const d = await res.json();
+          if (d && !d.error) {
+            await idbRemoveOutbox(item.localId);
+          }
+        } catch {
+          break;
+        }
+      }
+    };
+    void flushIdbOutbox();
+    window.addEventListener('online', flushIdbOutbox);
+
+    const checkReminders = () => {
+      fetch(`${API_BASE}/api/chats/reminders/list`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: active.token }),
+      }).catch(() => {});
+    };
+    checkReminders();
+    const remTimer = window.setInterval(checkReminders, 30000);
+    return () => {
+      window.removeEventListener('online', flushIdbOutbox);
+      window.clearInterval(remTimer);
+    };
+  }, [active?.token, active?.username]);
+
+  // Fetch Active Live Room & Group Captcha Gate when switching chat or channel
+  useEffect(() => {
+    if (!active) return;
+    setCaptchaRequired(false);
+    if (selectedChat && (selectedChat.is_group === 't' || selectedChat.is_group === 'true')) {
+      fetch(`${API_BASE}/api/live/active`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: active.token, target_type: 'group', target_id: selectedChat.id }),
+      })
+        .then((r) => r.json())
+        .then((d) => setActiveLiveRoom(d && d.active === 'true' ? d : null))
+        .catch(() => setActiveLiveRoom(null));
+
+      fetch(`${API_BASE}/api/chats/captcha/status`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: active.token, chat_id: selectedChat.id }),
+      })
+        .then((r) => r.json())
+        .then((d) => setCaptchaRequired(d?.required === 'true' && d?.verified !== 'true'))
+        .catch(() => setCaptchaRequired(false));
+    } else if (selectedChannel) {
+      fetch(`${API_BASE}/api/live/active`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: active.token, target_type: 'channel', target_id: selectedChannel.slug }),
+      })
+        .then((r) => r.json())
+        .then((d) => setActiveLiveRoom(d && d.active === 'true' ? d : null))
+        .catch(() => setActiveLiveRoom(null));
+    } else {
+      setActiveLiveRoom(null);
+    }
+  }, [selectedChat?.id, selectedChannel?.slug, active?.token]);
+
   function saveDraft(chatId: string, val: string) {
     setDrafts((prev) => {
       const next = { ...prev };
@@ -1725,6 +1952,16 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       }
       return next;
     });
+    if (active) {
+      if (draftSyncTimerRef.current) window.clearTimeout(draftSyncTimerRef.current);
+      draftSyncTimerRef.current = window.setTimeout(() => {
+        fetch(`${API_BASE}/api/chats/drafts/save`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: active.token, chat_id: chatId, draft_text: val.trim() }),
+        }).catch(() => {});
+      }, 500);
+    }
   }
 
   function notifyTyping(action: 'typing' | 'recording_voice' | 'recording_video' | 'uploading' | 'stop') {
@@ -2397,6 +2634,18 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
         replyPreview: opts?.replyTo ? getMessagePreviewText(opts.replyTo.text) : undefined,
         ts: tsNow,
       });
+      void idbEnqueueOutbox({
+        localId: tempId,
+        chatId: targetChatId,
+        author: active.username,
+        text: finalBodyText,
+        replyToId: opts?.replyTo?.id,
+        replyAuthor: opts?.replyTo?.author,
+        replyPreview: opts?.replyTo ? getMessagePreviewText(opts.replyTo.text) : undefined,
+        topicId: activeTopicId && selectedChat?.id === targetChatId ? activeTopicId : undefined,
+        silent: isSilentSend,
+        ts: tsNow,
+      });
       if (selectedChat && targetChatId === selectedChat.id) {
         const localMsg: MessageItem = {
           id: tempId,
@@ -2471,28 +2720,9 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     e.target.value = '';
     if (files.length === 0) return;
 
-    const allImages = files.length > 1 && files.every((f) => isImageFileName(f.name));
+    const allImages = files.length > 1 && files.every((f) => isImageFileName(f.name) || isVideoFileName(f.name));
     if (allImages) {
-      setUploading(true);
-      notifyTyping('uploading');
-      try {
-        const urls: string[] = [];
-        for (const f of files.slice(0, 8)) {
-          const { blob, ext } = await compressImageToWebp(f, 1920, 0.82);
-          const up = await uploadSingleBlob(blob, ext, f.name);
-          if (up?.url) urls.push(up.url);
-        }
-        if (urls.length > 1) {
-          const cap = inputText.trim().replace(/[|\]]/g, '');
-          if (cap) setInputText('');
-          await sendToActiveTarget(cap ? `[album:${urls.join(',')}|${cap}]` : `[album:${urls.join(',')}]`);
-        } else if (urls.length === 1) {
-          await sendToActiveTarget(`[image:${urls[0]}]`);
-        }
-      } finally {
-        setUploading(false);
-        notifyTyping('stop');
-      }
+      setAlbumFiles(files.slice(0, 10));
       return;
     }
 
@@ -4578,6 +4808,10 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                           }
                         }}
                         onClick={() => {
+                          if (isChatBanned(c)) {
+                            toast.error('Удаленный аккаунт — переписка удалена, вход в чат недоступен');
+                            return;
+                          }
                           setSelectedChannel(null);
                           setSelectedChat(c);
                           if (markedUnread) {
@@ -4590,18 +4824,24 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                           }
                         }}
                         className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ${
-                          selectedChat?.id === c.id ? bgActive : bgItem
+                          isChatBanned(c)
+                            ? 'cursor-not-allowed opacity-60'
+                            : selectedChat?.id === c.id
+                              ? bgActive
+                              : bgItem
                         }`}
                       >
-                        <div className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-sm font-semibold text-white ${isBot ? 'bg-[#2AABEE]' : 'bg-[#54A9EB]'}`}>
-                          {c.avatar_url ? (
+                        <div className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-sm font-semibold text-white ${isChatBanned(c) ? 'bg-[#5A6572]' : isBot ? 'bg-[#2AABEE]' : 'bg-[#54A9EB]'}`}>
+                          {isChatBanned(c) ? (
+                            <UserX className="h-5 w-5" />
+                          ) : c.avatar_url ? (
                             <SecureAvatarImg url={c.avatar_url} alt={displayTitle} className="h-11 w-11 rounded-full object-cover" />
                           ) : isBot ? (
                             <BotIcon className="h-5 w-5" />
                           ) : (
                             displayTitle[0]?.toUpperCase()
                           )}
-                          {peer && !isBot && (
+                          {peer && !isBot && !isChatBanned(c) && (
                             <span
                               className={`absolute right-0 bottom-0 h-3 w-3 rounded-full border-2 ${dotRing} ${
                                 isOnline ? 'bg-[#22A06B]' : 'bg-[#9CA6B2]'
@@ -5511,6 +5751,49 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 </button>
               </div>
               <div className="flex items-center gap-1.5">
+                {selectedChat.id.startsWith('saved_') && (
+                  <button
+                    type="button"
+                    title="Напоминания в «Избранном»"
+                    onClick={() => setRemindersOpen(true)}
+                    className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-full ${muted} ${bgItem} hover:text-[#2AABEE]`}
+                  >
+                    <Bell className="h-4 w-4" />
+                  </button>
+                )}
+                {(selectedChat.is_group === 't' || selectedChat.is_group === 'true') && (
+                  <button
+                    type="button"
+                    title={activeLiveRoom ? 'Войти в голосовую комнату' : 'Запустить голосовую комнату'}
+                    onClick={async () => {
+                      if (activeLiveRoom) {
+                        setLiveRoomModalOpen(true);
+                        return;
+                      }
+                      const res = await fetch(`${API_BASE}/api/live/start`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          token: active.token,
+                          target_type: 'group',
+                          target_id: selectedChat.id,
+                          title: `Голосовой чат · ${selectedChat.title}`,
+                        }),
+                      });
+                      const d = await res.json();
+                      if (d.error) toast.error(d.message);
+                      else {
+                        setActiveLiveRoom(d);
+                        setLiveRoomModalOpen(true);
+                      }
+                    }}
+                    className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-full ${
+                      activeLiveRoom ? 'bg-red-500/20 text-red-400 animate-pulse' : `${muted} ${bgItem} hover:text-emerald-400`
+                    }`}
+                  >
+                    <Radio className="h-4 w-4" />
+                  </button>
+                )}
                 <button
                   type="button"
                   title="Поиск по чату"
@@ -5824,9 +6107,55 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 }
                 syncActivePinFromScroll();
               }}
-              style={{ background: getWallpaperCss(selectedChat.wallpaper) }}
-              className="scroll-contain min-h-0 flex-1 overflow-y-auto p-3 sm:p-4 md:p-6 space-y-2.5 transition-all"
+              style={{
+                background: getWallpaperCss(selectedChat.wallpaper) || resolveGlobalWallpaperCss(appearancePrefs.wallpaper),
+                fontSize: 'var(--vondic-msg-font-size, 14px)',
+              }}
+              className={`scroll-contain min-h-0 flex-1 overflow-y-auto p-3 sm:p-4 md:p-6 transition-all ${
+                appearancePrefs.bubbleDensity === 'compact' ? 'space-y-1.5' : 'space-y-2.5'
+              }`}
             >
+              {activeLiveRoom && activeLiveRoom.target_type === 'group' && activeLiveRoom.target_id === selectedChat.id && (
+                <div className="sticky top-0 z-10 mb-2 flex items-center justify-between gap-2 rounded-2xl border border-red-500/35 bg-[#19121A]/95 px-3.5 py-2 text-xs text-white shadow-lg backdrop-blur-md">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="h-2 w-2 shrink-0 animate-ping rounded-full bg-red-500" />
+                    <span className="truncate font-semibold">{activeLiveRoom.title}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setLiveRoomModalOpen(true)}
+                    className="shrink-0 rounded-full bg-red-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-red-500"
+                  >
+                    Войти в эфир
+                  </button>
+                </div>
+              )}
+              {captchaRequired && (
+                <div className="sticky top-0 z-10 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-500/35 bg-amber-500/15 px-3.5 py-2.5 text-xs text-amber-200 backdrop-blur-md">
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck className="h-4 w-4 shrink-0 text-amber-400" />
+                    <span>Антиспам группы: подтвердите, что вы не бот, чтобы писать сообщения.</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const r = await fetch(`${API_BASE}/api/chats/captcha/verify`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ token: active.token, chat_id: selectedChat.id }),
+                      });
+                      const d = await r.json();
+                      if (!d.error) {
+                        setCaptchaRequired(false);
+                        toast.success('Проверка пройдена! Теперь вы можете писать в группу.');
+                      }
+                    }}
+                    className="rounded-xl bg-amber-500 px-3 py-1 text-[11px] font-bold text-black hover:bg-amber-400"
+                  >
+                    Я не бот
+                  </button>
+                </div>
+              )}
               {hasMoreMessages && (
                 <div className="flex justify-center pb-2">
                   <button
@@ -6990,6 +7319,48 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 </button>
               </div>
               <div className="flex shrink-0 items-center gap-2">
+                {(activeLiveRoom?.target_type === 'channel' && activeLiveRoom.target_id === selectedChannel.slug) ||
+                selectedChannel.owner === active.username ||
+                userRole === 'admin' ? (
+                  <button
+                    type="button"
+                    title={activeLiveRoom ? 'Войти в прямой эфир канала' : 'Запустить прямой эфир'}
+                    onClick={async () => {
+                      if (activeLiveRoom && activeLiveRoom.target_id === selectedChannel.slug) {
+                        setLiveRoomModalOpen(true);
+                        return;
+                      }
+                      const res = await fetch(`${API_BASE}/api/live/start`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          token: active.token,
+                          target_type: 'channel',
+                          target_id: selectedChannel.slug,
+                          title: `Эфир · ${selectedChannel.title}`,
+                        }),
+                      });
+                      const d = await res.json();
+                      if (d.error) toast.error(d.message);
+                      else {
+                        setActiveLiveRoom(d);
+                        setLiveRoomModalOpen(true);
+                      }
+                    }}
+                    className={`btn-tactile inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold ${
+                      activeLiveRoom && activeLiveRoom.target_id === selectedChannel.slug
+                        ? 'bg-red-600 text-white animate-pulse'
+                        : dark
+                          ? 'bg-emerald-500/15 text-emerald-300'
+                          : 'bg-emerald-50 text-emerald-700'
+                    }`}
+                  >
+                    <Radio className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">
+                      {activeLiveRoom && activeLiveRoom.target_id === selectedChannel.slug ? 'В эфире' : 'Эфир'}
+                    </span>
+                  </button>
+                ) : null}
                 {selectedChannel.discussion_chat_id && (
                   <button
                     type="button"
@@ -7902,8 +8273,24 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
           dark={dark}
           globalAccent={accentColor}
           onlineUsers={onlineUsers}
+          isGlobalAdmin={userRole === 'admin'}
           chatMessages={messages}
           onClose={() => setChatSettingsOpen(false)}
+          onJumpToDate={(ts) => {
+            const target = messages.find((m) => Number(m.ts || 0) >= ts);
+            if (target) jumpToMessage(target.id);
+          }}
+          onAdminBannedGroup={(bannedId) => {
+            setChats((prev) =>
+              prev.map((c) =>
+                c.id === bannedId
+                  ? { ...c, is_banned: 'true', title: 'Удаленный аккаунт', avatar_url: '', description: '' }
+                  : c
+              )
+            );
+            setSelectedChat(null);
+            setMessages([]);
+          }}
           onUpdated={(upd) => {
             setSelectedChat(upd);
             setChats((prev) => prev.map((c) => (c.id === upd.id ? { ...c, ...upd } : c)));
@@ -8359,6 +8746,112 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       )}
 
       {appLocked && <AppPasscodeLockOverlay onUnlocked={() => setAppLocked(false)} />}
+
+      <CommandPaletteModal
+        open={commandPaletteOpen}
+        dark={dark}
+        chats={chats.map((c) => ({
+          id: c.id,
+          title: getChatDisplayTitle(c, active.username),
+          isGroup: c.is_group === 't' || c.is_group === 'true',
+          isBanned: isChatBanned(c),
+        }))}
+        channels={channels.map((ch) => ({ slug: ch.slug, title: ch.title }))}
+        onClose={() => setCommandPaletteOpen(false)}
+        onSelectChat={(cid) => {
+          const found = chats.find((c) => c.id === cid);
+          if (!found) return;
+          if (isChatBanned(found)) {
+            toast.error('Удаленный аккаунт — вход в чат недоступен');
+            return;
+          }
+          setSection('chats');
+          setSelectedChannel(null);
+          setSelectedChat(found);
+        }}
+        onSelectChannel={(slug) => {
+          const found = channels.find((ch) => ch.slug === slug);
+          if (found) {
+            setSection('chats');
+            setSelectedChat(null);
+            setSelectedChannel(found);
+          }
+        }}
+        onOpenSaved={() => {
+          setSection('chats');
+          setSelectedChannel(null);
+          setSelectedChat({
+            id: `saved_${active.username}`,
+            title: 'Избранное',
+            is_group: 'false',
+            members: `,${active.username},`,
+          });
+        }}
+        onToggleArchive={() => setShowArchive((v) => !v)}
+        onOpenNewGroup={() => setCreateGroupOpen(true)}
+        onToggleTheme={() => {
+          const next = dark ? 'light' : 'dark';
+          localStorage.setItem('vondic_theme', next);
+          setThemeMode(next);
+        }}
+        onNavigate={onNavigate}
+      />
+
+      {albumFiles && (
+        <AlbumComposerModal
+          files={albumFiles}
+          dark={dark}
+          onCancel={() => setAlbumFiles(null)}
+          onSend={async (selectedFiles, cap) => {
+            setAlbumFiles(null);
+            setUploading(true);
+            notifyTyping('uploading');
+            try {
+              const urls: string[] = [];
+              for (const f of selectedFiles.slice(0, 10)) {
+                if (isImageFileName(f.name)) {
+                  const { blob, ext } = await compressImageToWebp(f, 1920, 0.82);
+                  const up = await uploadSingleBlob(blob, ext, f.name);
+                  if (up?.url) urls.push(up.url);
+                } else if (isVideoFileName(f.name)) {
+                  const { blob, ext } = await compressVideoToWebm(f, 1280, 850_000);
+                  const up = await uploadSingleBlob(blob, ext, f.name);
+                  if (up?.url) urls.push(up.url);
+                }
+              }
+              const cleanCap = cap.replace(/[|\]]/g, '').trim();
+              if (urls.length > 1) {
+                await sendToActiveTarget(cleanCap ? `[album:${urls.join(',')}|${cleanCap}]` : `[album:${urls.join(',')}]`);
+              } else if (urls.length === 1) {
+                await sendToActiveTarget(cleanCap ? `[image:${urls[0]}|${cleanCap}]` : `[image:${urls[0]}]`);
+              }
+            } finally {
+              setUploading(false);
+              notifyTyping('stop');
+            }
+          }}
+        />
+      )}
+
+      {liveRoomModalOpen && activeLiveRoom && (
+        <LiveRoomModal
+          room={activeLiveRoom}
+          token={active.token}
+          me={active.username}
+          isGlobalAdmin={userRole === 'admin'}
+          dark={dark}
+          onClose={() => setLiveRoomModalOpen(false)}
+          onRoomUpdated={(r) => setActiveLiveRoom(r)}
+          onEnded={() => setActiveLiveRoom(null)}
+        />
+      )}
+
+      <SavedRemindersModal
+        open={remindersOpen}
+        token={active.token}
+        dark={dark}
+        onClose={() => setRemindersOpen(false)}
+      />
 
       {activeCall && callCollapsed && (
         <CallMiniPiPWindow

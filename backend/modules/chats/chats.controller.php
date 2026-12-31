@@ -2,6 +2,7 @@
 
 require_once "chats.service.php";
 require_once "chats_tg_parity.service.php";
+require_once "chats_v25.service.php";
 
 function chats_controller_create(Request $req): string {
     return chats_service_create(
@@ -232,4 +233,77 @@ function chats_controller_list_mutes(Request $req): string {
 
 function chats_controller_audit_log(Request $req): string {
     return chats_service_audit_log($req->token(), trim($req->param("chat_id")));
+}
+
+function chats_controller_get_drafts(Request $req): string {
+    return chats_service_get_drafts($req->token());
+}
+
+function chats_controller_save_draft(Request $req): string {
+    return chats_service_save_draft($req->token(), trim($req->param("chat_id")), $req->param("draft_text"));
+}
+
+function chats_controller_set_antispam(Request $req): string {
+    return chats_service_set_antispam($req->token(), trim($req->param("chat_id")), $req->param("antispam_json"));
+}
+
+function chats_controller_captcha_status(Request $req): string {
+    return chats_service_captcha_status($req->token(), trim($req->param("chat_id")));
+}
+
+function chats_controller_verify_captcha(Request $req): string {
+    return chats_service_verify_captcha($req->token(), trim($req->param("chat_id")));
+}
+
+function chats_controller_create_reminder(Request $req): string {
+    return chats_service_create_reminder($req->token(), $req->param("text"), to_int($req->param("remind_at")));
+}
+
+function chats_controller_list_reminders(Request $req): string {
+    return chats_service_list_reminders($req->token());
+}
+
+function chats_controller_delete_reminder(Request $req): string {
+    return chats_service_delete_reminder($req->token(), trim($req->param("id")));
+}
+
+function live_controller_start(Request $req): string {
+    return live_service_start($req->token(), trim($req->param("target_type")), trim($req->param("target_id")), $req->param("title"));
+}
+
+function live_controller_active(Request $req): string {
+    return live_service_active($req->token(), trim($req->param("target_type")), trim($req->param("target_id")));
+}
+
+function live_controller_join(Request $req): string {
+    return live_service_join($req->token(), trim($req->param("room_id")));
+}
+
+function live_controller_leave(Request $req): string {
+    return live_service_leave($req->token(), trim($req->param("room_id")));
+}
+
+function live_controller_hand(Request $req): string {
+    return live_service_raise_hand($req->token(), trim($req->param("room_id")), trim($req->param("raised")));
+}
+
+function live_controller_speaker(Request $req): string {
+    return live_service_set_speaker($req->token(), trim($req->param("room_id")), $req->param("username"), trim($req->param("grant")));
+}
+
+function live_controller_end(Request $req): string {
+    return live_service_end($req->token(), trim($req->param("room_id")));
+}
+
+function admin_controller_search(Request $req): string {
+    return admin_service_search($req->token(), $req->param("q"));
+}
+
+function admin_controller_ban(Request $req): string {
+    return admin_service_ban_entity(
+        $req->token(),
+        trim($req->param("target_type")),
+        trim($req->param("target_id")),
+        $req->param("reason")
+    );
 }

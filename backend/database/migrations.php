@@ -309,5 +309,26 @@ function db_migrate(): void {
         log_info("Миграция v24_telegram_parity применена");
     }
 
+    if (!db_migration_applied("v25_ux_rooms_moderation_bans")) {
+        pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_banned BOOLEAN NOT NULL DEFAULT FALSE");
+        pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS banned_at BIGINT NOT NULL DEFAULT 0");
+        pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS banned_reason TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE bots ADD COLUMN IF NOT EXISTS is_banned BOOLEAN NOT NULL DEFAULT FALSE");
+        pg_sql("ALTER TABLE chats ADD COLUMN IF NOT EXISTS is_banned BOOLEAN NOT NULL DEFAULT FALSE");
+        pg_sql("ALTER TABLE chats ADD COLUMN IF NOT EXISTS banned_reason TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE chats ADD COLUMN IF NOT EXISTS antispam_json TEXT NOT NULL DEFAULT '{}'");
+        pg_sql("CREATE TABLE IF NOT EXISTS link_previews (url_hash TEXT PRIMARY KEY, url TEXT NOT NULL, domain TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '', image TEXT NOT NULL DEFAULT '', fetched_at BIGINT NOT NULL)");
+        pg_sql("CREATE TABLE IF NOT EXISTS chat_drafts (id TEXT PRIMARY KEY, username TEXT NOT NULL, chat_id TEXT NOT NULL, draft_text TEXT NOT NULL DEFAULT '', updated_at BIGINT NOT NULL)");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_chat_drafts_user ON chat_drafts (username, updated_at DESC)");
+        pg_sql("CREATE TABLE IF NOT EXISTS live_rooms (id TEXT PRIMARY KEY, target_type TEXT NOT NULL, target_id TEXT NOT NULL, title TEXT NOT NULL, host TEXT NOT NULL, speakers TEXT NOT NULL DEFAULT '', listeners TEXT NOT NULL DEFAULT '', raised_hands TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'live', created_at BIGINT NOT NULL, ended_at BIGINT NOT NULL DEFAULT 0)");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_live_rooms_target ON live_rooms (target_type, target_id, status)");
+        pg_sql("CREATE TABLE IF NOT EXISTS group_captcha_verified (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, username TEXT NOT NULL, verified_at BIGINT NOT NULL)");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_group_captcha_lookup ON group_captcha_verified (chat_id, username)");
+        pg_sql("CREATE TABLE IF NOT EXISTS saved_reminders (id TEXT PRIMARY KEY, username TEXT NOT NULL, text TEXT NOT NULL, remind_at BIGINT NOT NULL, delivered BOOLEAN NOT NULL DEFAULT FALSE, created_at BIGINT NOT NULL)");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_saved_reminders_due ON saved_reminders (username, delivered, remind_at ASC)");
+        db_migration_mark("v25_ux_rooms_moderation_bans");
+        log_info("Миграция v25_ux_rooms_moderation_bans применена");
+    }
+
     log_info("Схема PostgreSQL актуальна (versioned migrations)");
 }

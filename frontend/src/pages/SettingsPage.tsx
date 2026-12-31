@@ -38,6 +38,12 @@ import {
 import { trpc } from '../lib/apiClient';
 import { API_BASE } from '../lib/config';
 import { SecurityV2Panel } from '../components/SecurityV2Panel';
+import {
+  GLOBAL_WALLPAPERS,
+  loadAppearancePrefs,
+  saveAppearancePrefs,
+} from '../lib/appearance';
+import { compressImageToWebp } from '../lib/mediaCompress';
 
 interface TrackedSession {
   token: string;
@@ -78,8 +84,10 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
   const [userRole, setUserRole] = useState<'admin' | 'user'>('user');
 
   const [theme, setTheme] = useState(() => localStorage.getItem('vondic_theme') || 'dark');
-  const [accent, setAccent] = useState(() => localStorage.getItem('vondic_accent') || '#0077FF');
+  const [accent, setAccent] = useState(() => loadAppearancePrefs().accentColor);
   const [fontSize, setFontSize] = useState(() => localStorage.getItem('vondic_font_size') || '14');
+  const [globalWallpaper, setGlobalWallpaper] = useState(() => loadAppearancePrefs().wallpaper);
+  const [bubbleDensity, setBubbleDensity] = useState<'compact' | 'normal'>(() => loadAppearancePrefs().bubbleDensity);
 
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
@@ -468,19 +476,127 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
                   </div>
                 </div>
                 <div>
+                  <div className="mb-2 text-xs text-[#8A94A6]">Обои чатов по умолчанию</div>
+                  <div className="grid grid-cols-4 gap-2">
+                    {GLOBAL_WALLPAPERS.map((wp) => (
+                      <button
+                        key={wp.id}
+                        type="button"
+                        onClick={() => {
+                          setGlobalWallpaper(wp.id);
+                          saveAppearancePrefs({
+                            accentColor: accent,
+                            wallpaper: wp.id,
+                            fontSize: Number(fontSize) <= 13 ? 'sm' : Number(fontSize) >= 16 ? 'lg' : 'md',
+                            bubbleDensity,
+                          });
+                        }}
+                        style={{ background: wp.css || '#0D1017' }}
+                        className={`flex h-14 items-end rounded-xl border p-1.5 text-[10px] font-medium text-white ${
+                          globalWallpaper === wp.id ? 'border-[#0077FF] ring-2 ring-[#0077FF]/40' : 'border-white/10'
+                        }`}
+                      >
+                        <span className="rounded bg-black/55 px-1.5 py-0.5">{wp.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <label className="mt-2 inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/10 bg-[#0D1017] px-3 py-1.5 text-xs text-[#A3ACBC] hover:text-white">
+                    <span>Загрузить своё фото обоев</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!f) return;
+                        try {
+                          const { blob } = await compressImageToWebp(f, 1280, 0.72);
+                          const reader = new FileReader();
+                          reader.onload = () => {
+                            const dataUrl = String(reader.result || '');
+                            if (dataUrl) {
+                              setGlobalWallpaper(dataUrl);
+                              saveAppearancePrefs({
+                                accentColor: accent,
+                                wallpaper: dataUrl,
+                                fontSize: Number(fontSize) <= 13 ? 'sm' : Number(fontSize) >= 16 ? 'lg' : 'md',
+                                bubbleDensity,
+                              });
+                              toast.success('Свои обои чата установлены');
+                            }
+                          };
+                          reader.readAsDataURL(blob);
+                        } catch {
+                          toast.error('Не удалось загрузить обои');
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
+
+                <div>
+                  <div className="mb-2 text-xs text-[#8A94A6]">Плотность пузырей сообщений</div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(
+                      [
+                        ['normal', 'Стандартная'],
+                        ['compact', 'Компактная'],
+                      ] as const
+                    ).map(([id, lbl]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => {
+                          setBubbleDensity(id);
+                          saveAppearancePrefs({
+                            accentColor: accent,
+                            wallpaper: globalWallpaper,
+                            fontSize: Number(fontSize) <= 13 ? 'sm' : Number(fontSize) >= 16 ? 'lg' : 'md',
+                            bubbleDensity: id,
+                          });
+                        }}
+                        className={`rounded-xl border px-3 py-2 text-xs font-medium ${
+                          bubbleDensity === id ? 'border-[#0077FF] bg-[#0077FF]/15 text-white' : 'border-white/10 bg-[#0D1017] text-[#8A94A6]'
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
                   <div className="mb-2 text-xs text-[#8A94A6]">Размер шрифта сообщений ({fontSize}px)</div>
                   <input
                     type="range"
                     min="12"
                     max="18"
                     value={fontSize}
-                    onChange={(e) => setFontSize(e.target.value)}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setFontSize(v);
+                      saveAppearancePrefs({
+                        accentColor: accent,
+                        wallpaper: globalWallpaper,
+                        fontSize: Number(v) <= 13 ? 'sm' : Number(v) >= 16 ? 'lg' : 'md',
+                        bubbleDensity,
+                      });
+                    }}
                     className="w-full accent-[#0077FF]"
                   />
                 </div>
                 <button
                   type="button"
-                  onClick={handleSaveProfile}
+                  onClick={() => {
+                    saveAppearancePrefs({
+                      accentColor: accent,
+                      wallpaper: globalWallpaper,
+                      fontSize: Number(fontSize) <= 13 ? 'sm' : Number(fontSize) >= 16 ? 'lg' : 'md',
+                      bubbleDensity,
+                    });
+                    void handleSaveProfile();
+                  }}
                   className="btn-tactile rounded-xl bg-[#0077FF] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#1985FF]"
                 >
                   Применить оформление

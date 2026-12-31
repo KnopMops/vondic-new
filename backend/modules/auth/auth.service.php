@@ -204,6 +204,9 @@ function auth_service_login(string $username, string $password, string $twoFaCod
         cache_set($bfKey, to_string($fails + 1), 300);
         return json_error("invalid_credentials", "Пользователь не найден");
     }
+    if ($user["is_banned"] === "t" || $user["is_banned"] === "true") {
+        return json_error("account_deleted", "Удаленный аккаунт — вход заблокирован администратором");
+    }
 
     if (!auth_verify_password($password, $user["password_hash"])) {
         cache_set($bfKey, to_string($fails + 1), 300);

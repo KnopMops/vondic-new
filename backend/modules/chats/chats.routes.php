@@ -120,5 +120,56 @@ function chats_routes(Request $req): string {
     if (route_is($req, "POST", "/api/chats/audit")) {
         return chats_controller_audit_log($req);
     }
+    if (route_is($req, "POST", "/api/chats/drafts") || route_is($req, "GET", "/api/chats/drafts")) {
+        return chats_controller_get_drafts($req);
+    }
+    if (route_is($req, "POST", "/api/chats/drafts/save")) {
+        return chats_controller_save_draft($req);
+    }
+    if (route_is($req, "POST", "/api/chats/antispam")) {
+        return chats_controller_set_antispam($req);
+    }
+    if (route_is($req, "POST", "/api/chats/captcha/status")) {
+        return chats_controller_captcha_status($req);
+    }
+    if (route_is($req, "POST", "/api/chats/captcha/verify")) {
+        return chats_controller_verify_captcha($req);
+    }
+    if (route_is($req, "POST", "/api/chats/reminders/create")) {
+        return chats_controller_create_reminder($req);
+    }
+    if (route_is($req, "POST", "/api/chats/reminders/list")) {
+        return chats_controller_list_reminders($req);
+    }
+    if (route_is($req, "POST", "/api/chats/reminders/delete")) {
+        return chats_controller_delete_reminder($req);
+    }
+    if (route_is($req, "POST", "/api/live/start")) {
+        return live_controller_start($req);
+    }
+    if (route_is($req, "POST", "/api/live/active")) {
+        return live_controller_active($req);
+    }
+    if (route_is($req, "POST", "/api/live/join")) {
+        return live_controller_join($req);
+    }
+    if (route_is($req, "POST", "/api/live/leave")) {
+        return live_controller_leave($req);
+    }
+    if (route_is($req, "POST", "/api/live/hand")) {
+        return live_controller_hand($req);
+    }
+    if (route_is($req, "POST", "/api/live/speaker")) {
+        return live_controller_speaker($req);
+    }
+    if (route_is($req, "POST", "/api/live/end")) {
+        return live_controller_end($req);
+    }
+    if (route_is($req, "POST", "/api/admin/search")) {
+        return admin_controller_search($req);
+    }
+    if (route_is($req, "POST", "/api/admin/ban")) {
+        return admin_controller_ban($req);
+    }
     return "";
 }
