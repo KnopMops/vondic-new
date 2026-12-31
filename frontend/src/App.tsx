@@ -4,9 +4,7 @@ import { API_BASE } from './lib/config';
 import { syncGlobalPresence } from './lib/presence';
 import { cleanupStalePushIfLoggedOut } from './lib/push';
 import { applyGlobalAppearance } from './lib/appearance';
-import { syncSeasonFromApi } from './lib/season';
 import { CookieBanner } from './components/CookieBanner';
-import { SeasonalEffects } from './components/SeasonalEffects';
 
 // Code-splitting: every page loads lazily in its own JS chunk
 const LandingPage = lazy(() => import('./pages/LandingPage').then((m) => ({ default: m.LandingPage })));
@@ -89,7 +87,6 @@ export default function App() {
 
   useEffect(() => {
     applyGlobalAppearance();
-    void syncSeasonFromApi();
     const onPop = () => setPathname(window.location.pathname);
     const onSetupDone = () => {
       const cur = getActiveAccount();
@@ -225,7 +222,6 @@ export default function App() {
 
   return (
     <Suspense fallback={<PageFallback />}>
-      <SeasonalEffects />
       {content}
       <CookieBanner onNavigate={navigate} />
     </Suspense>

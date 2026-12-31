@@ -20,7 +20,6 @@ require_once "modules/stories/stories.routes.php";
 require_once "modules/push/push.routes.php";
 require_once "modules/support/support.routes.php";
 require_once "modules/stickers/stickers.routes.php";
-require_once "modules/season/season.routes.php";
 
 function handle(string $method, string $path, string $body): string {
     metrics_inc("vondic_api_requests_total");
@@ -34,9 +33,6 @@ function handle(string $method, string $path, string $body): string {
         metrics_gauge("vondic_ws_online_users", floatval(count(json_decode(ws_online_users()))));
         return "{\"status\":\"ok\",\"service\":\"vondic\",\"vphp\":\"1.6.0\",\"kafka\":" . kafka_status() . "}";
     }
-
-    $res = season_routes($req);
-    if ($res !== "") { return $res; }
 
     $res = auth_routes($req);
     if ($res !== "") { return $res; }
