@@ -119,4 +119,63 @@ if (false) {
     function arena_alloc_str(string $s): string { return ""; }
     function php_backtrace(): string { return ""; }
     function shutdown_requested(): bool { return false; }
+
+    // --- VPHP v1.3.0: Higher-Order Array, Regex & Test Assertion Stdlib ---
+    function array_map(callable $fn, array $arr): array { return []; }
+    function array_filter(array $arr, callable $fn): array { return []; }
+    function array_reduce(array $arr, callable $fn, mixed $initial): mixed { return $initial; }
+    function array_key_exists(string $key, array $arr): bool { return false; }
+    function preg_match(string $pattern, string $subject): int { return 0; }
+    function preg_replace(string $pattern, string $replacement, string $subject): string { return ""; }
+    function assert_eq(mixed $actual, mixed $expected, string $msg = ""): void {}
+    function assert_true(bool $cond, string $msg = ""): void {}
+
+    // --- VPHP v1.4.0: Redis RESP Client, Universal HTTP Client & Embedded SQL/PDO ---
+    function redis_connect(string $host = "127.0.0.1", int $port = 6379, string $password = "", int $db = 0): bool { return false; }
+    function redis_close(): void {}
+    function redis_cmd(array $args): string { return ""; }
+    function redis_get(string $key): string { return ""; }
+    function redis_set(string $key, string $val, int $ttlSec = 0): bool { return false; }
+    function redis_del(string $key): int { return 0; }
+    function redis_exists(string $key): bool { return false; }
+    function redis_incr(string $key): int { return 0; }
+    function redis_expire(string $key, int $ttlSec): bool { return false; }
+    function redis_hget(string $key, string $field): string { return ""; }
+    function redis_hset(string $key, string $field, string $val): int { return 0; }
+    function redis_lpush(string $key, string $val): int { return 0; }
+    function redis_rpop(string $key): string { return ""; }
+    function redis_publish(string $channel, string $message): int { return 0; }
+    function redis_resp_roundtrip_test(string $rawResp): string { return ""; }
+    function http_request(string $method, string $url, array $headers = [], string $body = "", int $timeoutMs = 15000): array { return []; }
+    function http_request_async(string $method, string $url, array $headers = [], string $body = "", int $timeoutMs = 15000): int { return 0; }
+    function pdo_connect(string $dsn, string $user = "", string $pass = ""): string { return ""; }
+    function pdo_exec(string $connId, string $sql, array $params = []): int { return 0; }
+    function pdo_query(string $connId, string $sql, array $params = []): string { return "[]"; }
+    function pdo_query_one(string $connId, string $sql, array $params = []): array { return []; }
+    function pdo_close(string $connId): void {}
+    function file_exists(string $path): bool { return false; }
+    function is_dir(string $path): bool { return false; }
+    function mkdir_p(string $path): bool { return false; }
+    function unlink(string $path): bool { return false; }
+    function file_get_contents(string $path): string { return ""; }
+    function file_put_contents(string $path, string $data): int { return 0; }
+
+    // --- VPHP v1.5.0: Gzip Compression, SSE/Streaming, Custom HTTP Responses & Prometheus Metrics ---
+    function gzip_compress(string $data): string { return ""; }
+    function gzip_decompress(string $gz): string { return ""; }
+    function http_set_gzip(bool $enabled): void {}
+    function http_enable_metrics(bool $enabled = true): void {}
+    function metrics_inc(string $name, int $delta = 1): void {}
+    function metrics_gauge(string $name, float $value): void {}
+    function metrics_observe_ms(string $name, float $ms): void {}
+    function metrics_export_prometheus(): string { return ""; }
+    function sse_event(string $event, string $data, string $id = ""): string { return ""; }
+    function sse_response(string $eventsPayload): string { return ""; }
+    function stream_response(array $chunks, string $contentType = "text/plain; charset=utf-8"): string { return ""; }
+    function http_response(int $statusCode, string $contentType, string $body): string { return ""; }
+    function strval(mixed $v): string { return ""; }
+    function intval(mixed $v): int { return 0; }
+    function floatval(mixed $v): float { return 0.0; }
+    function boolval(mixed $v): bool { return false; }
+    function intdiv(int $a, int $b): int { return 0; }
 }

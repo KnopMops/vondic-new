@@ -1,5 +1,7 @@
-# Exclude VPHP compiler source workspace from git
+# Exclude VPHP compiler source workspace & binaries from git
 /vphp/
+vphpc.exe
+*.exe
 
 # Secrets & local planning docs
 .env

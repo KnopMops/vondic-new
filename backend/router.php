@@ -22,6 +22,7 @@ require_once "modules/support/support.routes.php";
 require_once "modules/stickers/stickers.routes.php";
 
 function handle(string $method, string $path, string $body): string {
+    metrics_inc("vondic_api_requests_total");
     $req = new Request($method, $path, $body);
 
     if (route_is($req, "GET", "/")) {
@@ -29,7 +30,8 @@ function handle(string $method, string $path, string $body): string {
     }
 
     if (route_is($req, "GET", "/health")) {
-        return "{\"status\":\"ok\",\"service\":\"vondic\",\"kafka\":" . kafka_status() . "}";
+        metrics_gauge("vondic_ws_online_users", floatval(count(json_decode(ws_online_users()))));
+        return "{\"status\":\"ok\",\"service\":\"vondic\",\"vphp\":\"1.6.0\",\"kafka\":" . kafka_status() . "}";
     }
 
     $res = auth_routes($req);
@@ -96,6 +98,7 @@ function handle(string $method, string $path, string $body): string {
 
     // Compact gRPC-Web RPC transport for mobile bandwidth savings
     if (route_prefix($req, "POST", "/api/grpc/vondic.VondicService/") || route_prefix($req, "POST", "/grpc/vondic.VondicService/")) {
+        metrics_inc("vondic_grpc_requests_total");
         $rpcMethod = route_prefix($req, "POST", "/api/grpc/vondic.VondicService/")
             ? trim($req->pathTail("/api/grpc/vondic.VondicService/"))
             : trim($req->pathTail("/grpc/vondic.VondicService/"));

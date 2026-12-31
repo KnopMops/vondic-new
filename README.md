@@ -1,62 +1,71 @@
-# Vondic
+<h1 align="center">Vondic</h1>
 
-**Vondic** — быстрый мессенджер с чистым минималистичным интерфейсом (светлая и тёмная темы), каналами, групповыми чатами, HD-звонками WebRTC, сквозным и облачным шифрованием (**E2EE ECDH P-256 + AES-256-GCM** и **VProto AEAD**), 24-часовыми историями, опросами, **Public API v1 / OAuth 2.0** и **Bot SDK** (`aiogram`-стиль для Python и компилируемый PHP).
+<p align="center">
+  <strong>Быстрый защищённый мессенджер с нативным PHP → C++20 бэкендом, каналами, HD-звонками WebRTC, E2EE и собственным компилятором VPHP.</strong>
+</p>
 
-Бэкенд написан на PHP и компилируется в единый автономный нативный бинарник C++20 собственным компилятором **VPHP v1.1.0** (без интерпретатора PHP, без внешней папки `runtime/`, со встроенным нативным TLS-клиентом SMTP).
+<p align="center">
+  <img src="https://img.shields.io/badge/backend-VPHP%20v1.6.0%20(C%2B%2B20)-6366f1?style=for-the-badge" alt="VPHP v1.6.0" />
+  <img src="https://img.shields.io/badge/frontend-React%2019%20%2B%20TypeScript-0ea5e9?style=for-the-badge" alt="React 19" />
+  <img src="https://img.shields.io/badge/desktop-Tauri%20%2B%20PWA-8b5cf6?style=for-the-badge" alt="Tauri Desktop + PWA" />
+  <img src="https://img.shields.io/badge/database-PostgreSQL%2016-336791?style=for-the-badge" alt="PostgreSQL 16" />
+  <img src="https://img.shields.io/badge/calls-WebRTC%20%2B%20LiveKit%20SFU-10b981?style=for-the-badge" alt="WebRTC + LiveKit" />
+</p>
 
 ---
 
 ## Возможности Vondic
 
-- **Мессенджер и чаты:** личные и групповые чаты, «Избранное», ответы, пересылка, редактирование, множественные закреплённые сообщения (**у себя** или **у всех** с динамическим переключением при скролле как в Telegram), уникальные реакции с переключением (1 на вид от пользователя), индикаторы набора/записи, статусы прочтения (`✓` / `✓✓`), счётчики непрочитанных, черновики, отложенная отправка, пользовательские папки, поиск по чату и экспорт истории (JSON/HTML).
-- **Медиа и истории:** сжатые WebP-изображения, фотоальбомы, сжатые WebM-видео, голосовые сообщения, видеокружочки, документы, 24-часовые истории (фото/видео/текст). Все `/media/*` защищены строгой проверкой заголовков JWT + Site Gate (без утечек ключей в URL).
-- **Каналы:** лента постов, защита от повторной подписки, отписка, live-уведомления о новых постах через WebSocket + локальные уведомления, уникальные реакции, просмотры, комментарии и опросы/викторины.
-- **Звонки HD (WebRTC + SFU):** аудио Opus 48 kHz с шумоподавлением, веб-камера, демонстрация экрана 1080p60, выбор устройств ввода/вывода, индивидуальная громкость, VAD-индикатор голоса, Push-to-Talk, рингтон входящего звонка, готовый адаптер LiveKit SFU + TURN.
-- **Безопасность и приватность:**
-  - Клиентские секретные чаты E2EE (Web Crypto ECDH P-256 + AES-256-GCM + таймер самоуничтожения).
-  - Облачное шифрование VProto AEAD (SHA-256 CTR + HMAC-SHA256).
-  - Обязательная 2FA-проверка по email при входе, Argon2id-хэширование паролей, контроль сессий (до 5 аккаунтов), трекер IP/устройств/VPN, настройки приватности и чёрный список.
+- **Мессенджер и чаты:**
+  - Личные и групповые чаты, «Избранное» с напоминаниями, **Архив чатов** (над «Избранным», перенос через ПКМ или меню `⋯`), пользовательские папки, черновики в облаке, отложенная отправка, Date Jump календарь, быстрый поиск `Ctrl+K`, оффлайн-очередь (IndexedDB Outbox).
+  - Ответы, пересылка, редактирование, множественные закреплённые сообщения (у себя или у всех), уникальные реакции, индикаторы набора/записи, статусы прочтения (`✓` / `✓✓`), счётчики непрочитанных и экспорт истории (JSON/HTML).
+- **Медиа и истории:**
+  - Сжатые WebP-изображения с ручной обрезкой перед отправкой, фотоальбомы, сжатые WebM-видео, голосовые сообщения, видеокружочки, документы, кеш OG-превью ссылок, 24-часовые истории.
+  - Все `/media/*` защищены строгой проверкой заголовков JWT + Site Gate (без утечек токенов в URL).
+- **Каналы и голосовые комнаты:**
+  - Каналы с постами, комментариями, просмотрами, реакциями, опросами/викторинами, live-уведомлениями через WebSocket и архивированием.
+  - Живые голосовые комнаты / аудиостримы.
+- **Звонки HD (WebRTC + LiveKit SFU):**
+  - Opus 48 kHz с шумоподавлением, веб-камера, демонстрация экрана 1080p60, приглашение участников напрямую в чат, автоматическая отправка записи звонка в «Избранное» организатора, VAD-индикатор голоса и Push-to-Talk.
+- **Безопасность, приватность и администрирование:**
+  - Секретные чаты **E2EE** (ECDH P-256 + AES-256-GCM + таймер самоуничтожения) и облачное шифрование **VProto AEAD**.
+  - **Обязательная 2FA по email и облачный пароль** на шаге `/setup` с защитой от обхода, Argon2id-хэширование паролей, TOTP / Passkeys, управление активными сессиями, приватность, чёрный список, антиспам-капча.
+  - Переключатель режима администратора / поддержки, единый механизм блокировки пользователей, ботов, групп и каналов в статус **«Удалённый аккаунт»**.
   - Site-Only HMAC API Gate, строгий CSP, XSS/SQLi-защита (PostgreSQL Extended Query `$1, $2`).
-- **Экосистема разработчиков:**
-  - **Public API v1** (`/public/v1/*`) по персональному `X-API-Key` и создание **OAuth 2.0** приложений прямо в настройках.
-  - **Bot Platform (`@BotFather`):** inline-кнопки, нижняя клавиатура, модальные формы, Bot Mini Apps (`initData`), SDK для Python (`aiogram`-стиль) и нативный PHP SDK.
-- **Интерфейс и PWA:** минималистичный дизайн с переключением светлой и тёмной темы (на главной и в `/web`), code-splitting фронтенда (`React.lazy`), установка как PWA, локальные уведомления и звуки.
+- **Экосистема разработчиков и клиенты:**
+  - **Public API v1** (`/public/v1/*`) по `X-API-Key`, **OAuth 2.0** приложения, **Bot Platform (`@BotFather`)** с Mini Apps, Python Bot SDK (`aiogram`-стиль) и PHP Bot SDK.
+  - Web-версия, **PWA** с Web Push (строго для авторизованных сессий), **Desktop-приложение (Tauri)**, глобальная кастомизация внешнего вида и экономия трафика (компактный транспорт + нативное Gzip-сжатие).
 
 ---
 
-## VPHP Compiler v1.1.0 (`vphpc`)
+## Компилятор VPHP `v1.6.0` (`vphpc`)
 
-- **Релиз компилятора:** [github.com/KnopMops/vondic-new/releases/tag/vphpc](https://github.com/KnopMops/vondic-new/releases/tag/vphpcomp)
+Бэкенд Vondic написан на PHP 8.x и компилируется в единый нативный C++20 бинарник собственным компилятором **VPHP `v1.6.0`** (исходный код компилятора находится в ветке [`vphp-compiler`](https://github.com/KnopMops/vondic-new/tree/vphp-compiler)).
+
+- **Скачать готовый компилятор и расширение VS Code:** [GitHub Releases (`vphpc`)](https://github.com/KnopMops/vondic-new/releases/tag/vphpc)
+- **Документация и бенчмарки VPHP:** [ветка `vphp-compiler` → README.md](https://github.com/KnopMops/vondic-new/blob/vphp-compiler/README.md)
 - **Гайд по установке и Public API:** [docs/VPHP_SETUP_GUIDE.md](docs/VPHP_SETUP_GUIDE.md)
 
-**VPHP v1.1.0** — самодостаточный компилятор PHP → C++20 на Rust. Превращает модульный PHP-бэкенд в один автономный нативный бинарник без PHP-интерпретатора и без внешней папки `runtime/`:
-- **Zero-External-Runtime & AST Tree-Shaking:** автоматически генерирует ровно те C++20 модули рантайма, которые реально используются (`core`, `log`, `crypto_cache_pg`, `store_net`, `ws`, `http`).
-- **Нативный TLS 1.2/1.3 SMTP-клиент + AsyncMailBroker:** отправка писем без `curl` и без временных файлов (Win32 Schannel на Windows / OpenSSL на Linux, фоновая очередь, авто-фолбэк `465 -> 587` STARTTLS).
-- **Монтирование `.env` в бинарник:** секреты из корневого `.env` маскируются и встраиваются в исполняемый файл по параметру `env_file = .env` в `vphp.cfg`.
-- **Автогенерация `.vphp_stubs.php`:** чистая подсветка в IDE без ложных ошибок на встроенных функциях VPHP.
-- **PHP 8 возможности:** `class`, `extends`, `interface`/`implements`, `trait`/`use`, `static`, `const`, стрелочные замыкания `fn($x) => ...`, `match`, `array_map`, `array_filter`, `switch`, `try/catch/throw`, `??`, `?:`, параметры по умолчанию, рекурсивный `require_once`.
-
-### Команды CLI `vphpc` v1.1.0
-
-```bash
-./vphpc init                                # создать стартовый проект
-./vphpc --version                           # проверить версию
-./vphpc build                               # сборка по vphp.cfg
-./vphpc build --prod                        # production-сборка (-O3 -DNDEBUG -s)
-./vphpc watch                               # горячая пересборка при сохранении .php
-./vphpc build --prod --target linux         # сборка под Linux (Rocky Linux 9)
-./vphpc run backend/index.php               # собрать и сразу запустить
-./vphpc emit backend/index.php -o out.cpp   # выгрузить сгенерированный C++20
-```
+### Что даёт VPHP `v1.6.0` проекту Vondic и внешним проектам:
+- **Одиночный бинарник без PHP-FPM и внешних библиотек:** AST tree-shaking включает только реально используемые модули рантайма.
+- **PHP 8.1–8.4 + KPHP-подход:** `declare(strict_types=1)`, `namespace`/`use` (PSR-4), `enum`, `match`, `readonly`, замыкания `use (...)`, `try/catch/finally`, `?->`, статический `typecheck`, параллельный Multi-TU FNV-1a кэш (пересборка из кэша за **~0.5 с**), 4 МБ Request Memory Arena, Futures (`fork`/`wait_all`), PHP-стектрейсы и graceful shutdown.
+- **Production HTTP & Драйверы (zero-deps):** нативное **HTTP Gzip-сжатие** (автоматически экономит 70–90% трафика JSON), **SSE/Chunked-стриминг**, встроенный **Prometheus `/metrics`** (`VPHP_METRICS=true`), пул PostgreSQL, Redis RESP2/RESP3, встроенный SQL/PDO, Kafka, Native TLS SMTP.
+- **DX CLI + IDE:** `vphpc check` (~36 мс на весь бэкенд), `vphpc test`, `vphpc fmt`, `vphpc watch`, шаблоны `vphpc init --template api|crud|ws|cli`, нативный **LSP-сервер (`vphpc lsp`)** и расширение для **VS Code / Antigravity**.
 
 ---
 
-## Локальный запуск (для ознакомления)
+## Локальный запуск
 
-### 1. Подготовка `.env` и PostgreSQL
+### 1. Скачайте компилятор `vphpc`
+Бинарники не хранятся в git-репозитории — скачайте свежий релиз со страницы [GitHub Releases](https://github.com/KnopMops/vondic-new/releases/tag/vphpc):
+- **Windows:** положите `vphpc.exe` в корень проекта (или добавьте в `PATH`).
+- **Linux:** положите `vphpc` в `/usr/local/bin/vphpc` (`chmod +x`).
+
+### 2. Подготовьте `.env` и PostgreSQL
 ```bash
 cp .env.example .env
 # Заполните PG_*, JWT_SECRET, VPROTO_MASTER_KEY, SMTP_*, ALLOWED_ORIGINS
+# Опционально: VPHP_HTTP_GZIP=true, VPHP_METRICS=true
 ```
 
 ```bash
@@ -71,13 +80,19 @@ docker run -d --name vondic-pg \
   postgres:16-alpine
 ```
 
-### 2. Сборка и запуск (Windows)
+### 3. Сборка и запуск
 ```powershell
+# Сборка фронтенда
 cd frontend; npm install; npm run build; cd ..
+
+# Проверка и продакшн-сборка бэкенда через VPHP v1.6.0
+.\vphpc.exe check
 .\vphpc.exe build --prod
+
+# Запуск сервера
 .\build\vondic-server.exe
 ```
-Сервер отдаёт главную страницу, SPA (`/web`) и API на **`http://127.0.0.1:8080`** (WebSocket на `ws://127.0.0.1:8081`).
+Сервер отдаёт интерфейс (`/web`) и API на **`http://127.0.0.1:8080`**, WebSocket на **`ws://127.0.0.1:8081`**.
 
 ---
 
@@ -85,22 +100,22 @@ cd frontend; npm install; npm run build; cd ..
 
 ```text
 ├── backend/
-│   ├── index.php               # Точка входа (подключает router.php и запускает HTTP + WS)
-│   ├── router.php              # Корневой роутер всех модулей
-│   ├── database/migrations.php # Версионированные миграции PostgreSQL (v1–v11)
+│   ├── index.php               # Точка входа (strict_types, Gzip, Prometheus, PG, WS, HTTP)
+│   ├── router.php              # Корневой роутер всех модулей + компактный gRPC-Web транспорт
+│   ├── database/migrations.php # Версионированные миграции PostgreSQL
 │   ├── lib/vphp_framework/     # Фреймворк (Request, Response, Router, Orm, Auth, Jwt, Pg)
 │   ├── models/                 # Модели сущностей
 │   └── modules/                # Модули NestJS-стиля (*.service.php, *.controller.php, *.routes.php)
-│       ├── auth/  oauth/  users/  friends/  chats/  channels/
-│       ├── calls/  keys/  bots/  search/  tracker/  public_api/
-│       └── polls/  folders/  privacy/  stories/
+│       ├── auth/  oauth/  users/  friends/  chats/  channels/  calls/
+│       ├── keys/  bots/  search/  tracker/  public_api/  polls/
+│       └── folders/  privacy/  stories/  push/  support/  stickers/
 ├── frontend/                   # React 19 + TypeScript + Tailwind CSS v4 + WebRTC + PWA
+├── desktop/                    # Нативное десктопное приложение (Tauri)
 ├── sdk/
 │   ├── python/vondic_bot/      # aiogram-style Python Bot SDK
 │   └── php/vondic_bot.php      # Компилируемый VPHP Bot SDK
 ├── vphp.cfg                    # Конфигурация компилятора VPHP
-├── LICENSE                     # Проприетарная лицензия (только просмотр кода)
-└── vphp-cli.bat                # Генератор модулей и моделей
+└── LICENSE                     # Раздельная лицензия (Vondic / VPHP)
 ```
 
 ---
@@ -109,14 +124,12 @@ cd frontend; npm install; npm run build; cd ..
 
 Проект использует раздельную лицензию ([LICENSE](LICENSE)):
 
-### 1. Мессенджер и проект Vondic — **Только просмотр исходного кода (All Rights Reserved)**
+### 1. Мессенджер Vondic — **Только просмотр исходного кода (All Rights Reserved)**
 - Исходный код мессенджера Vondic открыт **исключительно для просмотра и личного ознакомления**.
-- **Запрещено** продавать, перепродавать, сублицензировать или использовать проект Vondic в коммерческих целях.
-- **Запрещено** выкладывать, хостить, разворачивать или предоставлять сервис Vondic (в исходном или изменённом виде) в публичный / общий доступ.
-- **Запрещено** распространять исходный код или собранные бинарники проекта Vondic третьим лицам без письменного согласия правообладателя.
+- **Запрещено** продавать, перепродавать, сублицензировать, хостить в публичный доступ или распространять исходный код / бинарники проекта Vondic третьим лицам без письменного согласия правообладателя.
 
 ### 2. Компилятор VPHP (`vphpc`) — **Свободное использование для всех**
-- Компилятор **VPHP (`vphpc`)** и его автогенерируемый рантайм **разрешено бесплатно использовать всем** для сборки и запуска собственных личных и коммерческих проектов.
-- Нельзя продавать сам компилятор `vphpc` как отдельный продукт и выдавать его за свою разработку.
+- Компилятор **VPHP (`vphpc`)**, его автогенерируемый рантайм, LSP-сервер и расширение VS Code **разрешено бесплатно использовать всем** для личных и коммерческих проектов.
+- Запрещено продавать сам компилятор `vphpc` как отдельный продукт или выдавать его за свою разработку.
 
 Полный текст условий: [LICENSE](LICENSE).
