@@ -5,7 +5,8 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/backend-VPHP%20v1.6.0%20(C%2B%2B20)-6366f1?style=for-the-badge" alt="VPHP v1.6.0" />
+  <img src="https://img.shields.io/badge/backend-VPHP%20v1.6.1%20(C%2B%2B20)-6366f1?style=for-the-badge" alt="VPHP v1.6.1" />
+  <img src="https://img.shields.io/badge/framework-VPHP%20v2.0-ec4899?style=for-the-badge" alt="VPHP Framework v2.0" />
   <img src="https://img.shields.io/badge/frontend-React%2019%20%2B%20TypeScript-0ea5e9?style=for-the-badge" alt="React 19" />
   <img src="https://img.shields.io/badge/desktop-Tauri%20%2B%20PWA-8b5cf6?style=for-the-badge" alt="Tauri Desktop + PWA" />
   <img src="https://img.shields.io/badge/database-PostgreSQL%2016-336791?style=for-the-badge" alt="PostgreSQL 16" />
@@ -17,7 +18,8 @@
 ## Возможности Vondic
 
 - **Мессенджер и чаты:**
-  - Личные и групповые чаты, «Избранное» с напоминаниями, **Архив чатов** (над «Избранным», перенос через ПКМ или меню `⋯`), пользовательские папки, черновики в облаке, отложенная отправка, Date Jump календарь, быстрый поиск `Ctrl+K`, оффлайн-очередь (IndexedDB Outbox).
+  - Личные и групповые чаты, «Избранное» с напоминаниями, **Архив чатов** (над «Избранным», перенос через ПКМ или меню `⋯`), **закреплённые чаты (до 5)**, **Mute (1ч / 8ч / ∞)**, «Пометить непрочитанным», пользовательские папки, черновики в облаке, отложенная отправка, Date Jump календарь, быстрый поиск `Ctrl+K`, оффлайн-очередь (IndexedDB Outbox).
+  - Вкладки вложений **«Медиа / Файлы / Ссылки / Голосовые»**, **QR-коды** профилей и каналов, публичные страницы **`/@username`**, кнопка **«Пожаловаться»** в модерацию, статус-страница **`/status`** и правовой раздел **`/documents`**.
   - Ответы, пересылка, редактирование, множественные закреплённые сообщения (у себя или у всех), уникальные реакции, индикаторы набора/записи, статусы прочтения (`✓` / `✓✓`), счётчики непрочитанных и экспорт истории (JSON/HTML).
 - **Медиа и истории:**
   - Сжатые WebP-изображения с ручной обрезкой перед отправкой, фотоальбомы, сжатые WebM-видео, голосовые сообщения, видеокружочки, документы, кеш OG-превью ссылок, 24-часовые истории.
@@ -38,9 +40,9 @@
 
 ---
 
-## Компилятор VPHP `v1.6.0` (`vphpc`)
+## Компилятор VPHP `v1.6.1` (`vphpc`) и VPHP Framework `v2.0`
 
-Бэкенд Vondic написан на PHP 8.x и компилируется в единый нативный C++20 бинарник собственным компилятором **VPHP `v1.6.0`** (исходный код компилятора находится в ветке [`vphp-compiler`](https://github.com/KnopMops/vondic-new/tree/vphp-compiler)).
+Бэкенд Vondic написан на PHP 8.x с использованием **VPHP Framework v2.0** (параметризованный роутер, `Validator`, `Paginator`, `Middleware`, DI, Event Bus) и компилируется в единый нативный C++20 бинарник собственным компилятором **VPHP `v1.6.1`** (с Precompiled Header `vphp_common.hpp.gch` и Docker BuildKit-кэшем; исходники в ветке [`vphp-compiler`](https://github.com/KnopMops/vondic-new/tree/vphp-compiler)).
 
 - **Скачать готовый компилятор и расширение VS Code:** [GitHub Releases (`vphpc`)](https://github.com/KnopMops/vondic-new/releases/tag/vphpc)
 - **Документация и бенчмарки VPHP:** [ветка `vphp-compiler` → README.md](https://github.com/KnopMops/vondic-new/blob/vphp-compiler/README.md)
