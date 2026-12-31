@@ -131,7 +131,8 @@ export function SupportPage({ onNavigate }: { onNavigate: (path: string) => void
     users: Array<{ username: string; display_name: string; email: string; role: string; is_banned: string }>;
     bots: Array<{ username: string; display_name: string; owner: string; is_banned: string }>;
     groups: Array<{ id: string; title: string; public_slug: string; created_by: string; is_banned: string }>;
-  }>({ users: [], bots: [], groups: [] });
+    channels: Array<{ slug: string; title: string; owner: string; subscribers: string; is_banned: string }>;
+  }>({ users: [], bots: [], groups: [], channels: [] });
 
   async function runAdminSearch(q = banQuery) {
     if (!active?.token) return;
@@ -150,6 +151,7 @@ export function SupportPage({ onNavigate }: { onNavigate: (path: string) => void
           users: Array.isArray(d.users) ? d.users : [],
           bots: Array.isArray(d.bots) ? d.bots : [],
           groups: Array.isArray(d.groups) ? d.groups : [],
+          channels: Array.isArray(d.channels) ? d.channels : [],
         });
       }
     } finally {
@@ -157,7 +159,7 @@ export function SupportPage({ onNavigate }: { onNavigate: (path: string) => void
     }
   }
 
-  async function handleAdminBan(targetType: 'user' | 'bot' | 'group', targetId: string, label: string) {
+  async function handleAdminBan(targetType: 'user' | 'bot' | 'group' | 'channel', targetId: string, label: string) {
     if (!active?.token) return;
     const ok = window.confirm(
       `Заблокировать ${label}?\n\nПереписка будет удалена, сущность станет «Удаленный аккаунт», и вход в чат будет закрыт.`
@@ -1317,7 +1319,7 @@ export function SupportPage({ onNavigate }: { onNavigate: (path: string) => void
             <div className="mb-3 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Ban className="h-4 w-4 text-red-400" />
-                <h3 className="text-sm font-bold">Поиск и блокировка (Аккаунты · Боты · Группы)</h3>
+                <h3 className="text-sm font-bold">Поиск и блокировка (Аккаунты · Боты · Группы · Каналы)</h3>
               </div>
               <button type="button" onClick={() => setBanModalOpen(false)} className="rounded-full p-1 text-[#8A94A6] hover:text-white">
                 <X className="h-4 w-4" />
@@ -1333,7 +1335,7 @@ export function SupportPage({ onNavigate }: { onNavigate: (path: string) => void
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') void runAdminSearch(banQuery);
                   }}
-                  placeholder="Поиск по @username, названию группы, slug или email…"
+                  placeholder="Поиск по @username, названию группы/канала, slug или email…"
                   className={`flex-1 rounded-xl border px-3 py-2 text-xs focus:outline-none ${inputCls}`}
                 />
                 <button
@@ -1468,6 +1470,46 @@ export function SupportPage({ onNavigate }: { onNavigate: (path: string) => void
                             <button
                               type="button"
                               onClick={() => void handleAdminBan('group', g.id, `группу «${g.title}»`)}
+                              className="shrink-0 rounded-lg bg-red-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-red-500"
+                            >
+                              Заблокировать
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+              {/* Channels */}
+              <div>
+                <div className={`mb-1.5 flex items-center gap-1.5 font-semibold uppercase tracking-wider text-[11px] ${muted}`}>
+                  <MessageSquare className="h-3.5 w-3.5" />
+                  <span>Каналы ({banResults.channels.length})</span>
+                </div>
+                {banResults.channels.length === 0 ? (
+                  <div className={`py-2 text-[11px] ${muted}`}>Каналы не найдены</div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {banResults.channels.map((ch) => {
+                      const banned = ch.is_banned === 't' || ch.is_banned === 'true';
+                      return (
+                        <div key={ch.slug} className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-white/[0.03] px-3 py-2">
+                          <div className="min-w-0">
+                            <div className="truncate font-semibold">
+                              {banned ? 'Удаленный аккаунт' : ch.title}{' '}
+                              <span className={muted}>@{ch.slug}</span>
+                            </div>
+                            <div className={`text-[10px] ${muted}`}>Владелец: @{ch.owner} · Подписчиков: {ch.subscribers}</div>
+                          </div>
+                          {banned ? (
+                            <span className="shrink-0 rounded-lg bg-red-500/15 px-2.5 py-1 text-[10px] font-semibold text-red-400">
+                              Заблокирован
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => void handleAdminBan('channel', ch.slug, `канал «${ch.title}» (@${ch.slug})`)}
                               className="shrink-0 rounded-lg bg-red-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-red-500"
                             >
                               Заблокировать

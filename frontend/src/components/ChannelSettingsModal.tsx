@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, FormEvent, ChangeEvent } from 'react';
-import { X, Upload, Trash2, Loader2, Hash, Check, AlertTriangle, Lock, Globe, BarChart3, Clock, Bot, Send } from 'lucide-react';
+import { X, Upload, Trash2, Loader2, Hash, Check, AlertTriangle, Lock, Globe, BarChart3, Clock, Bot, Send, Ban } from 'lucide-react';
 import { toast } from 'sonner';
 import { API_BASE } from '../lib/config';
 import { useSecureMedia } from '../lib/mediaLoader';
@@ -13,6 +13,7 @@ export interface EditableChannel {
   owner?: string;
   subscribers: string;
   is_private?: string;
+  is_banned?: string;
   discussion_chat_id?: string;
 }
 
@@ -28,20 +29,25 @@ export function ChannelSettingsModal({
   token,
   dark,
   accentColor,
+  isGlobalAdmin = false,
   onClose,
   onUpdated,
   onDeleted,
+  onAdminBannedChannel,
 }: {
   channel: EditableChannel;
   myUsername: string;
   token: string;
   dark: boolean;
   accentColor: string;
+  isGlobalAdmin?: boolean;
   onClose: () => void;
   onUpdated: (updated: EditableChannel) => void;
   onDeleted: (slug: string) => void;
+  onAdminBannedChannel?: (slug: string) => void;
 }) {
   const isOwner = !channel.owner || channel.owner === myUsername;
+  const [banningChannel, setBanningChannel] = useState(false);
   const [title, setTitle] = useState(channel.title || '');
   const [description, setDescription] = useState(channel.description || '');
   const [avatarUrl, setAvatarUrl] = useState(channel.avatar_url || '');
@@ -530,6 +536,56 @@ export function ChannelSettingsModal({
                 {channel.discussion_chat_id ? 'Пересоздать группу обсуждений' : 'Создать и привязать чат обсуждений'}
               </button>
             </div>
+          </div>
+        )}
+
+        {/* Global Admin Moderation: Ban Channel -> Удаленный аккаунт */}
+        {isGlobalAdmin && (
+          <div className="mt-4 rounded-2xl border border-red-500/35 bg-red-500/10 p-3.5">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-red-400">
+              <Ban className="h-4 w-4" />
+              <span>Модерация администратора Vondic</span>
+            </div>
+            <p className="mt-1 text-[11px] opacity-80">
+              Заблокирует канал навсегда: название станет «Удаленный аккаунт», все посты и комментарии будут удалены, а вход в канал будет закрыт.
+            </p>
+            <button
+              type="button"
+              disabled={banningChannel}
+              onClick={async () => {
+                const ok = window.confirm(
+                  `Заблокировать канал «${channel.title}» (@${channel.slug})?\n\nВсе посты будут удалены, канал станет «Удаленный аккаунт» и вход в него будет закрыт.`
+                );
+                if (!ok) return;
+                setBanningChannel(true);
+                try {
+                  const res = await fetch(`${API_BASE}/api/admin/ban`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      token,
+                      target_type: 'channel',
+                      target_id: channel.slug,
+                      reason: 'Заблокировано администратором из инфо канала',
+                    }),
+                  });
+                  const d = await res.json();
+                  if (d.error) {
+                    toast.error(d.message || 'Не удалось заблокировать канал');
+                  } else {
+                    toast.success('Канал заблокирован → Удаленный аккаунт');
+                    onAdminBannedChannel?.(channel.slug);
+                    onClose();
+                  }
+                } finally {
+                  setBanningChannel(false);
+                }
+              }}
+              className="mt-2.5 inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-red-500 disabled:opacity-50"
+            >
+              {banningChannel ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Ban className="h-3.5 w-3.5" />}
+              <span>Заблокировать канал (Удаленный аккаунт)</span>
+            </button>
           </div>
         )}
 

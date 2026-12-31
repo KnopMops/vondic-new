@@ -45,7 +45,7 @@ function channels_service_create(string $token, string $slug, string $title, str
 
 function channels_service_list(): string {
     $q = orm_table("channels");
-    $q->select("slug, title, description, avatar_url, owner, subscribers, verified, is_private, discussion_chat_id");
+    $q->select("slug, title, description, avatar_url, owner, subscribers, verified, is_private, is_banned, discussion_chat_id");
     $q->orderBy("subscribers", "DESC");
     $q->limit(50);
     return $q->selectJson();
@@ -57,10 +57,43 @@ function channels_service_my_subscriptions(string $token): string {
         return json_error("unauthorized", "Требуется авторизация");
     }
     $q = orm_table("channel_subscriptions");
-    $q->select("channel_slug");
+    $q->select("channel_slug, archived");
     $q->where("username", $me);
     $q->limit(200);
     return $q->selectJson();
+}
+
+function channels_service_archive(string $token, string $slugRaw, string $archivedRaw): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $slug = pg_ident($slugRaw);
+    if ($slug === "") {
+        return json_error("validation_error", "Укажите slug канала");
+    }
+    $flag = ($archivedRaw === "true" || $archivedRaw === "1") ? "true" : "false";
+    $subId = "sub_" . $slug . "_" . $me;
+    $sq = orm_table("channel_subscriptions");
+    $sq->select("id");
+    $sq->where("id", $subId);
+    $sq->limit(1);
+    $existing = pg_first_row($sq->selectJson());
+    if ($existing["id"] !== "") {
+        $u = orm_table("channel_subscriptions");
+        $u->where("id", $subId);
+        $u->update(["archived" => $flag]);
+    } else {
+        $ins = orm_table("channel_subscriptions");
+        $ins->insert([
+            "id" => $subId,
+            "channel_slug" => $slug,
+            "username" => $me,
+            "archived" => $flag,
+            "created_at" => now_ms()
+        ]);
+    }
+    return json_ok(["slug" => $slug, "archived" => $flag]);
 }
 
 function channels_service_my_requests(string $token): string {
@@ -97,11 +130,14 @@ function channels_service_cancel_request(string $token, string $slugRaw): string
 
 function channels_user_can_read(string $slug, string $me): bool {
     $cq = orm_table("channels");
-    $cq->select("slug, owner, is_private");
+    $cq->select("slug, owner, is_private, is_banned");
     $cq->where("slug", $slug);
     $cq->limit(1);
     $ch = pg_first_row($cq->selectJson());
     if ($ch["slug"] === "") {
+        return false;
+    }
+    if ($ch["is_banned"] === "t" || $ch["is_banned"] === "true") {
         return false;
     }
     $isPriv = ($ch["is_private"] === "t" || $ch["is_private"] === "true");
@@ -222,6 +258,9 @@ function channels_service_subscribe(string $token, string $slugRaw): string {
     $ch = pg_first_row($cq->selectJson());
     if ($ch["slug"] === "") {
         return json_error("not_found", "Канал не найден");
+    }
+    if ($ch["is_banned"] === "t" || $ch["is_banned"] === "true") {
+        return json_error("account_deleted", "Удаленный аккаунт — канал заблокирован");
     }
     $subId = "sub_" . $slug . "_" . $me;
     $sq = orm_table("channel_subscriptions");
@@ -388,6 +427,9 @@ function channels_service_publish(string $token, string $slug, string $text, int
     if ($ch["slug"] === "") {
         return json_error("not_found", "Канал не найден");
     }
+    if ($ch["is_banned"] === "t" || $ch["is_banned"] === "true") {
+        return json_error("account_deleted", "Удаленный аккаунт — канал заблокирован");
+    }
     if ($ch["owner"] !== "" && $ch["owner"] !== $me) {
         return json_error("forbidden", "Публиковать посты может только владелец канала");
     }
@@ -430,6 +472,14 @@ function channels_service_publish(string $token, string $slug, string $text, int
 
 function channels_service_posts(string $slug, int $beforeTs = 0, int $limit = 25, string $token = ""): string {
     $me = ($token !== "") ? auth_get_user($token) : "";
+    $bcq = orm_table("channels");
+    $bcq->select("slug, is_banned");
+    $bcq->where("slug", $slug);
+    $bcq->limit(1);
+    $bch = pg_first_row($bcq->selectJson());
+    if ($bch["slug"] !== "" && ($bch["is_banned"] === "t" || $bch["is_banned"] === "true")) {
+        return json_error("account_deleted", "Удаленный аккаунт — канал заблокирован");
+    }
     if (!channels_user_can_read($slug, $me)) {
         return json_error("private_channel", "Это приватный канал. Подайте заявку на вступление, чтобы читать посты.");
     }
@@ -538,6 +588,9 @@ function channels_service_update(
     if ($ch["slug"] === "") {
         return json_error("not_found", "Канал не найден");
     }
+    if ($ch["is_banned"] === "t" || $ch["is_banned"] === "true") {
+        return json_error("account_deleted", "Удаленный аккаунт — канал заблокирован");
+    }
     if ($ch["owner"] !== "" && $ch["owner"] !== $me) {
         return json_error("forbidden", "Редактировать канал может только его владелец");
     }
@@ -581,6 +634,9 @@ function channels_service_delete(string $token, string $slug): string {
     $ch = pg_first_row($cq->selectJson());
     if ($ch["slug"] === "") {
         return json_error("not_found", "Канал не найден");
+    }
+    if ($ch["is_banned"] === "t" || $ch["is_banned"] === "true") {
+        return json_error("account_deleted", "Удаленный аккаунт — канал заблокирован");
     }
     if ($ch["owner"] !== "" && $ch["owner"] !== $me) {
         return json_error("forbidden", "Удалить канал может только его владелец");
@@ -790,6 +846,16 @@ function channels_service_add_comment(string $token, string $postId, string $slu
     $safeText = sanitize_text($text);
     if ($postId === "" || $safeText === "") {
         return json_error("validation_error", "Укажите post_id и текст комментария");
+    }
+    if ($slug !== "") {
+        $bcq = orm_table("channels");
+        $bcq->select("is_banned");
+        $bcq->where("slug", $slug);
+        $bcq->limit(1);
+        $bch = pg_first_row($bcq->selectJson());
+        if ($bch["is_banned"] === "t" || $bch["is_banned"] === "true") {
+            return json_error("account_deleted", "Удаленный аккаунт — канал заблокирован");
+        }
     }
     $cid = gen_id("cmt");
     $now = now_ms();

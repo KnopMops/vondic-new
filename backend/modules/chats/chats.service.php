@@ -8,7 +8,7 @@ function chats_user_can_access(string $me, string $chatId): bool {
         return false;
     }
     $cq = orm_table("chats");
-    $cq->select("id, members, is_banned");
+    $cq->select("id, members, is_banned, is_group");
     $cq->where("id", $chatId);
     $cq->limit(1);
     $row = pg_first_row($cq->selectJson());
@@ -18,7 +18,31 @@ function chats_user_can_access(string $me, string $chatId): bool {
     if ($row["is_banned"] === "t" || $row["is_banned"] === "true") {
         return false;
     }
-    return str_contains($row["members"], "," . $me . ",");
+    if (!str_contains($row["members"], "," . $me . ",")) {
+        return false;
+    }
+    $isGrp = ($row["is_group"] === "t" || $row["is_group"] === "true");
+    if (!$isGrp) {
+        $peer = str_replace("," . $me . ",", ",", $row["members"]);
+        $peer = trim(str_replace(",", "", $peer));
+        if ($peer !== "" && strtolower($peer) !== "vondic" && strtolower($peer) !== "botfather") {
+            $pu = pg_first_row(pg_exec_params(
+                "SELECT username, is_banned FROM users WHERE lower(username) = lower($1) LIMIT 1",
+                [$peer]
+            ));
+            if ($pu["username"] === "" || $pu["is_banned"] === "t" || $pu["is_banned"] === "true") {
+                return false;
+            }
+            $pb = pg_first_row(pg_exec_params(
+                "SELECT is_banned FROM bots WHERE lower(username) = lower($1) LIMIT 1",
+                [$peer]
+            ));
+            if ($pb["is_banned"] === "t" || $pb["is_banned"] === "true") {
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 function chats_service_create(
@@ -168,12 +192,30 @@ function chats_service_list(string $token): string {
     if ($me === "") {
         return json_error("unauthorized", "Требуется авторизация");
     }
-    $q = orm_table("chats");
-    $q->select("id, title, description, avatar_url, wallpaper, accent_color, pinned, muted, archived, marked_unread, permissions_json, antispam_json, is_banned, is_group, members, created_by, created_at, invite_code, public_slug, admins, banned, slow_mode_sec, is_secret, ttl_seconds");
-    $q->whereLike("members", "," . $me . ",");
-    $q->orderByRaw("pinned DESC, created_at DESC");
-    $q->limit(80);
-    return $q->selectJson();
+    $like = "%," . $me . ",%";
+    return pg_exec_params(
+        "SELECT c.id, "
+        . "CASE WHEN c.is_banned = TRUE OR (c.is_group = FALSE AND c.id NOT LIKE 'saved_%' AND EXISTS ("
+        . "  SELECT 1 FROM unnest(string_to_array(trim(both ',' from c.members), ',')) AS m "
+        . "  WHERE m <> '' AND lower(m) <> lower($1) AND lower(m) NOT IN ('vondic','botfather') "
+        . "  AND (NOT EXISTS (SELECT 1 FROM users u WHERE lower(u.username) = lower(m)) "
+        . "       OR EXISTS (SELECT 1 FROM users u WHERE lower(u.username) = lower(m) AND u.is_banned = TRUE) "
+        . "       OR EXISTS (SELECT 1 FROM bots b WHERE lower(b.username) = lower(m) AND b.is_banned = TRUE))"
+        . ")) THEN 'Удаленный аккаунт' ELSE c.title END AS title, "
+        . "c.description, "
+        . "CASE WHEN c.is_banned = TRUE THEN '' ELSE c.avatar_url END AS avatar_url, "
+        . "c.wallpaper, c.accent_color, c.pinned, c.muted, c.archived, c.marked_unread, c.permissions_json, c.antispam_json, "
+        . "CASE WHEN c.is_banned = TRUE OR (c.is_group = FALSE AND c.id NOT LIKE 'saved_%' AND EXISTS ("
+        . "  SELECT 1 FROM unnest(string_to_array(trim(both ',' from c.members), ',')) AS m "
+        . "  WHERE m <> '' AND lower(m) <> lower($1) AND lower(m) NOT IN ('vondic','botfather') "
+        . "  AND (NOT EXISTS (SELECT 1 FROM users u WHERE lower(u.username) = lower(m)) "
+        . "       OR EXISTS (SELECT 1 FROM users u WHERE lower(u.username) = lower(m) AND u.is_banned = TRUE) "
+        . "       OR EXISTS (SELECT 1 FROM bots b WHERE lower(b.username) = lower(m) AND b.is_banned = TRUE))"
+        . ")) THEN TRUE ELSE FALSE END AS is_banned, "
+        . "c.is_group, c.members, c.created_by, c.created_at, c.invite_code, c.public_slug, c.admins, c.banned, c.slow_mode_sec, c.is_secret, c.ttl_seconds "
+        . "FROM chats c WHERE c.members LIKE $2 ORDER BY c.pinned DESC, c.created_at DESC LIMIT 80",
+        [$me, $like]
+    );
 }
 
 function chats_service_update(

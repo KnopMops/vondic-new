@@ -112,7 +112,7 @@ export function CommandPaletteModal({
         out.push({
           key: `chat_${c.id}`,
           label,
-          sub: c.isBanned ? 'Переписка удалена · вход недоступен' : c.isGroup ? 'Группа' : 'Личный чат',
+          sub: c.isBanned ? '' : c.isGroup ? 'Группа' : 'Личный чат',
           kind: 'chat',
           disabled: !!c.isBanned,
           icon: c.isBanned ? 'banned' : 'chat',
@@ -236,7 +236,7 @@ export function CommandPaletteModal({
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-xs font-semibold">{it.label}</div>
-                  <div className="truncate text-[11px] text-[#8A94A6]">{it.sub}</div>
+                  {it.sub && <div className="truncate text-[11px] text-[#8A94A6]">{it.sub}</div>}
                 </div>
               </button>
             ))

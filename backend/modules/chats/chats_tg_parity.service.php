@@ -28,7 +28,16 @@ function chats_service_archive(string $token, string $chatId, string $archivedRa
     if ($me === "") {
         return json_error("unauthorized", "Требуется авторизация");
     }
-    if ($chatId === "" || !chats_user_can_access($me, $chatId)) {
+    if ($chatId === "") {
+        return json_error("validation_error", "Укажите chat_id");
+    }
+    // Allow archiving/unarchiving even banned/deleted chats as long as the user is in members!
+    $cq = orm_table("chats");
+    $cq->select("id, members");
+    $cq->where("id", $chatId);
+    $cq->limit(1);
+    $row = pg_first_row($cq->selectJson());
+    if ($row["id"] === "" || !str_contains($row["members"], "," . $me . ",")) {
         return json_error("forbidden", "Нет доступа к чату");
     }
     $flag = ($archivedRaw === "true" || $archivedRaw === "1") ? "true" : "false";

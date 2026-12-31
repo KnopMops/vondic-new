@@ -118,3 +118,11 @@ function channels_controller_set_discussion(Request $req): string {
         trim($req->param("auto_create"))
     );
 }
+
+function channels_controller_archive(Request $req): string {
+    return channels_service_archive(
+        $req->token(),
+        trim($req->param("slug")),
+        trim($req->param("archived"))
+    );
+}

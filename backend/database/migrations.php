@@ -330,5 +330,20 @@ function db_migrate(): void {
         log_info("Миграция v25_ux_rooms_moderation_bans применена");
     }
 
+    if (!db_migration_applied("v26_channel_ban_and_deleted_bots")) {
+        pg_sql("ALTER TABLE channels ADD COLUMN IF NOT EXISTS is_banned BOOLEAN NOT NULL DEFAULT FALSE");
+        pg_sql("ALTER TABLE channels ADD COLUMN IF NOT EXISTS banned_reason TEXT NOT NULL DEFAULT ''");
+        pg_sql("UPDATE chats c SET is_banned = TRUE, title = 'Удаленный аккаунт', avatar_url = '', description = '' WHERE c.is_group = FALSE AND c.id NOT LIKE 'saved_%' AND EXISTS (SELECT 1 FROM unnest(string_to_array(trim(both ',' from c.members), ',')) AS m WHERE m <> '' AND lower(m) NOT IN ('vondic','botfather') AND (NOT EXISTS (SELECT 1 FROM users u WHERE lower(u.username) = lower(m)) OR EXISTS (SELECT 1 FROM users u WHERE lower(u.username) = lower(m) AND u.is_banned = TRUE) OR EXISTS (SELECT 1 FROM bots b WHERE lower(b.username) = lower(m) AND b.is_banned = TRUE)))");
+        pg_sql("DELETE FROM messages WHERE chat_id IN (SELECT id FROM chats WHERE is_banned = TRUE)");
+        db_migration_mark("v26_channel_ban_and_deleted_bots");
+        log_info("Миграция v26_channel_ban_and_deleted_bots применена");
+    }
+
+    if (!db_migration_applied("v27_channel_archive")) {
+        pg_sql("ALTER TABLE channel_subscriptions ADD COLUMN IF NOT EXISTS archived BOOLEAN NOT NULL DEFAULT FALSE");
+        db_migration_mark("v27_channel_archive");
+        log_info("Миграция v27_channel_archive применена");
+    }
+
     log_info("Схема PostgreSQL актуальна (versioned migrations)");
 }

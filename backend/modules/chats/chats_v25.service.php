@@ -736,13 +736,19 @@ function admin_service_search(string $token, string $queryRaw): string {
         . "ORDER BY is_banned ASC, created_at DESC LIMIT 30",
         [$q, $like]
     );
-    return "{\"users\":" . $usersJson . ",\"bots\":" . $botsJson . ",\"groups\":" . $groupsJson . "}";
+    $channelsJson = pg_exec_params(
+        "SELECT slug, title, owner, subscribers, is_banned, banned_reason FROM channels "
+        . "WHERE ($1 = '' OR slug ILIKE $2 OR title ILIKE $2 OR owner ILIKE $2) "
+        . "ORDER BY is_banned ASC, created_at DESC LIMIT 30",
+        [$q, $like]
+    );
+    return "{\"users\":" . $usersJson . ",\"bots\":" . $botsJson . ",\"groups\":" . $groupsJson . ",\"channels\":" . $channelsJson . "}";
 }
 
 function admin_wipe_dm_chats_for_account(string $targetUsername, string $reason): int {
     $like = "%," . $targetUsername . ",%";
     $rowsJson = pg_exec_params(
-        "SELECT id FROM chats WHERE is_group = FALSE AND members LIKE $1 LIMIT 200",
+        "SELECT id FROM chats WHERE is_group = FALSE AND members ILIKE $1 LIMIT 200",
         [$like]
     );
     $wiped = 0;
@@ -905,5 +911,39 @@ function admin_service_ban_entity(string $token, string $targetTypeRaw, string $
         ]);
     }
 
-    return json_error("validation_error", "Неизвестный тип target_type (user | bot | group)");
+    if ($tType === "channel") {
+        $slug = pg_ident($tId);
+        $chq = orm_table("channels");
+        $chq->select("slug, title");
+        $chq->where("slug", $slug);
+        $chq->limit(1);
+        $chRow = pg_first_row($chq->selectJson());
+        if ($chRow["slug"] === "") {
+            return json_error("not_found", "Канал @{$slug} не найден");
+        }
+        pg_exec_params(
+            "UPDATE channels SET is_banned = TRUE, banned_reason = $1, title = 'Удаленный аккаунт', description = '', avatar_url = '' WHERE slug = $2",
+            [$reason, $slug]
+        );
+        pg_exec_params("DELETE FROM channel_posts WHERE channel_slug = $1", [$slug]);
+        pg_exec_params("DELETE FROM channel_comments WHERE channel_slug = $1", [$slug]);
+        pg_exec_params("DELETE FROM channel_join_requests WHERE channel_slug = $1", [$slug]);
+        pg_exec_params("UPDATE live_rooms SET status = 'ended', ended_at = $1 WHERE target_type = 'channel' AND target_id = $2 AND status = 'live'", [to_string($now), $slug]);
+        cache_del("ch_posts:" . $slug);
+
+        ws_broadcast("{\"event\":\"channel.banned\",\"data\":" . json_ok([
+            "slug" => $slug,
+            "title" => "Удаленный аккаунт",
+            "is_banned" => "true"
+        ]) . "}");
+        log_security("Админ @{$admin} заблокировал канал @{$slug} (все посты удалены)");
+        return json_ok([
+            "banned" => "true",
+            "target_type" => "channel",
+            "target_id" => $slug,
+            "title" => "Удаленный аккаунт"
+        ]);
+    }
+
+    return json_error("validation_error", "Неизвестный тип target_type (user | bot | group | channel)");
 }

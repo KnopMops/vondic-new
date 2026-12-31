@@ -437,6 +437,8 @@ function botfather_handle_callback(string $chatId, string $user, string $data): 
         $du->where("password_hash", "bot_locked");
         $du->delete();
 
+        admin_wipe_dm_chats_for_account($uname, "Бот удалён владельцем");
+        cache_set("user_banned:" . $uname, "1", 86400 * 365);
         cache_del("bf_state:" . $user);
         bots_push_message_to_chat($chatId, "BotFather", "🗑 Бот @" . $uname . " удалён.");
         botfather_send_bot_picker($chatId, $user);
@@ -588,6 +590,12 @@ function bots_handle_botfather(string $chatId, string $user, string $text): void
         $d->where("username", $botName);
         $d->where("owner", $user);
         $d->delete();
+        $du = orm_table("users");
+        $du->where("username", $botName);
+        $du->where("password_hash", "bot_locked");
+        $du->delete();
+        admin_wipe_dm_chats_for_account($botName, "Бот удалён владельцем");
+        cache_set("user_banned:" . $botName, "1", 86400 * 365);
         bots_push_message_to_chat($chatId, "BotFather", "Бот @" . $botName . " удалён.");
         return;
     }

@@ -64,6 +64,8 @@ import {
   Code,
   EyeOff,
   UserX,
+  Archive,
+  MoreVertical,
   Eraser,
   ChevronRight,
   Newspaper,
@@ -244,6 +246,7 @@ interface ChannelItem {
   owner?: string;
   subscribers: string;
   is_private?: string;
+  is_banned?: string;
   discussion_chat_id?: string;
 }
 
@@ -469,6 +472,10 @@ function isChatBanned(chat: ChatItem): boolean {
   return chat.is_banned === 't' || chat.is_banned === 'true';
 }
 
+function isChannelBanned(ch: ChannelItem): boolean {
+  return ch.is_banned === 't' || ch.is_banned === 'true';
+}
+
 function getChatDisplayTitle(chat: ChatItem, myUsername: string): string {
   if (isChatBanned(chat)) return 'Удаленный аккаунт';
   if (chat.id.startsWith('saved_')) return 'Избранное';
@@ -667,6 +674,9 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   const [appLocked, setAppLocked] = useState<boolean>(() => isAppLocked());
   const [globalAudio, setGlobalAudio] = useState<GlobalAudioTrack | null>(null);
   const [showArchive, setShowArchive] = useState(false);
+  const [archivedChannelSlugs, setArchivedChannelSlugs] = useState<string[]>([]);
+  const [chatListMenu, setChatListMenu] = useState<{ chat: ChatItem; x: number; y: number } | null>(null);
+  const [channelListMenu, setChannelListMenu] = useState<{ channel: ChannelItem; x: number; y: number } | null>(null);
   const [selectedMsgIds, setSelectedMsgIds] = useState<string[]>([]);
   const [photoEditorFile, setPhotoEditorFile] = useState<File | null>(null);
   const [albumFiles, setAlbumFiles] = useState<File[] | null>(null);
@@ -1055,6 +1065,12 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       .then((d) => {
         if (Array.isArray(d)) {
           setSubscribedChannels(d.map((x: { channel_slug?: string }) => x.channel_slug || '').filter(Boolean));
+          setArchivedChannelSlugs(
+            d
+              .filter((x: { archived?: string | boolean }) => x.archived === 't' || x.archived === 'true' || x.archived === true)
+              .map((x: { channel_slug?: string }) => x.channel_slug || '')
+              .filter(Boolean)
+          );
         }
       })
       .catch(() => {});
@@ -1742,6 +1758,24 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               toast.error('Ваш аккаунт был заблокирован администратором');
               removeAccount(active.username);
               onNavigate('/login');
+            }
+          }
+          if (parsed.event === 'channel.banned' && parsed.data) {
+            const bSlug = String(parsed.data.slug || '');
+            if (bSlug) {
+              setChannels((prev) =>
+                prev.map((ch) =>
+                  ch.slug === bSlug
+                    ? { ...ch, is_banned: 'true', title: 'Удаленный аккаунт', avatar_url: '', description: '' }
+                    : ch
+                )
+              );
+              if (selectedChannelRef.current?.slug === bSlug) {
+                setSelectedChannel(null);
+                setChannelPosts([]);
+                setChannelSettingsOpen(false);
+                toast.error('Удаленный аккаунт — канал заблокирован, вход закрыт');
+              }
             }
           }
           if ((parsed.event === 'live.started' || parsed.event === 'live.updated') && parsed.data) {
@@ -4526,29 +4560,42 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             </div>
             {searchResults.channels.map((ch) => {
               const isPriv = ch.is_private === 't' || ch.is_private === 'true';
+              const chBanned = isChannelBanned(ch);
               return (
                 <button
                   key={ch.slug}
                   type="button"
                   onClick={() => {
+                    if (chBanned) {
+                      toast.error('Удаленный аккаунт — канал заблокирован, вход недоступен');
+                      return;
+                    }
                     setSection('chats');
                     setSelectedChat(null);
                     setSelectedChannel(ch);
                     setSearchQ('');
                   }}
-                  className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left ${bgItem}`}
+                  className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left ${chBanned ? 'cursor-not-allowed opacity-60' : bgItem}`}
                 >
-                  {isPriv ? <Lock className="h-4 w-4 shrink-0 text-amber-400" /> : <Hash className="h-4 w-4 shrink-0 text-[#0077FF]" />}
+                  {chBanned ? (
+                    <UserX className="h-4 w-4 shrink-0 text-[#8B9EB0]" />
+                  ) : isPriv ? (
+                    <Lock className="h-4 w-4 shrink-0 text-amber-400" />
+                  ) : (
+                    <Hash className="h-4 w-4 shrink-0 text-[#0077FF]" />
+                  )}
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5 text-xs font-semibold">
-                      <span className="truncate">{ch.title}</span>
-                      {isPriv && (
+                      <span className="truncate">{chBanned ? 'Удаленный аккаунт' : ch.title}</span>
+                      {!chBanned && isPriv && (
                         <span className="rounded bg-amber-500/15 px-1.5 py-0.2 text-[9px] font-semibold text-amber-400">
                           Приватный
                         </span>
                       )}
                     </div>
-                    <div className={`text-[11px] ${muted}`}>{ch.subscribers} подписчиков</div>
+                    {!chBanned && (
+                      <div className={`text-[11px] ${muted}`}>{ch.subscribers} подписчиков</div>
+                    )}
                   </div>
                 </button>
               );
@@ -4656,118 +4703,155 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             <div className="scroll-contain min-h-0 flex-1 overflow-y-auto px-2 pb-3 space-y-0.5">
               {section === 'chats' && folder !== 'channels' && (
                 <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const existingSaved = chats.find((c) => c.id === `saved_${active.username}`);
-                      setSelectedChannel(null);
-                      setSelectedChat(
-                        existingSaved || { id: `saved_${active.username}`, title: 'Избранное', is_group: 'false' }
-                      );
-                    }}
-                    className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ${
-                      selectedChat?.id === `saved_${active.username}` ? bgActive : bgItem
-                    }`}
-                  >
-                    <div
-                      style={{ backgroundColor: accentColor }}
-                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white"
-                    >
-                      <Bookmark className="h-5 w-5" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-semibold">Избранное</div>
-                      <div className={`truncate text-xs ${muted}`}>Личные заметки и медиа</div>
-                    </div>
-                  </button>
-
+                  {/* Archive Row ALWAYS positioned directly ABOVE Saved Messages ("Избранное") */}
                   {(() => {
-                    const vondicChat = chats.find(
-                      (c) => (getDmPeer(c, active.username) || '').toLowerCase() === 'vondic'
-                    );
-                    const vondicUnread = vondicChat ? unreadCounts[vondicChat.id] || 0 : 0;
-                    const isVondicSelected = Boolean(
-                      selectedChat && (getDmPeer(selectedChat, active.username) || '').toLowerCase() === 'vondic'
-                    );
-                    return (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedChannel(null);
-                          if (vondicChat) setSelectedChat(vondicChat);
-                          else handleOpenDirectChat('Vondic');
-                        }}
-                        className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ${
-                          isVondicSelected ? bgActive : bgItem
-                        }`}
-                      >
-                        <div className="relative flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full">
-                          <VondicLogo size={44} />
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center justify-between gap-1.5">
-                            <div className="flex min-w-0 items-center gap-1.5">
-                              <span className="truncate text-sm font-semibold">Вондик</span>
-                              <span className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[9px] font-bold ${dark ? 'bg-[#2AABEE]/20 text-[#2AABEE]' : 'bg-[#E8F6FE] text-[#0088CC]'}`}>
-                                <ShieldCheck className="h-2.5 w-2.5" />
-                                СИСТЕМА
-                              </span>
-                            </div>
-                            {vondicUnread > 0 && (
-                              <span
-                                style={{ backgroundColor: accentColor }}
-                                className="inline-flex min-w-[18px] items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-bold text-white"
-                              >
-                                {vondicUnread > 99 ? '99+' : vondicUnread}
-                              </span>
-                            )}
-                          </div>
-                          <div className={`truncate text-xs ${muted}`}>Коды входа, безопасность и заявки</div>
-                        </div>
-                      </button>
-                    );
-                  })()}
-
-                  <button
-                    type="button"
-                    onClick={() => handleOpenDirectChat('BotFather')}
-                    className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ${
-                      selectedChat && getChatDisplayTitle(selectedChat, active.username).toLowerCase() === 'botfather'
-                        ? bgActive
-                        : bgItem
-                    }`}
-                  >
-                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#2AABEE] text-white">
-                      <BotIcon className="h-5 w-5" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span className="truncate text-sm font-semibold">BotFather</span>
-                        <span className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${dark ? 'bg-[#2AABEE]/20 text-[#2AABEE]' : 'bg-[#E8F6FE] text-[#0088CC]'}`}>
-                          BOT
-                        </span>
-                      </div>
-                      <div className={`truncate text-xs ${muted}`}>Создание и управление ботами</div>
-                    </div>
-                  </button>
-
-                  {/* Collapsible Archive Row (Telegram-style) */}
-                  {(() => {
-                    const archivedList = filteredChats.filter((c) => c.archived === 't' || c.archived === 'true');
-                    if (archivedList.length === 0) return null;
+                    const archivedChatsCount = filteredChats.filter((c) => c.archived === 't' || c.archived === 'true').length;
+                    const archivedChannelsCount = myChannels.filter((ch) => archivedChannelSlugs.includes(ch.slug)).length;
+                    const totalArchived = archivedChatsCount + archivedChannelsCount;
                     return (
                       <button
                         type="button"
                         onClick={() => setShowArchive((v) => !v)}
-                        className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs font-medium ${
-                          dark ? 'bg-white/[0.04] text-[#9EB0C3] hover:bg-white/[0.08]' : 'bg-[#F2F4F7] text-[#555] hover:bg-[#E8ECF2]'
+                        className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ${
+                          showArchive ? bgActive : bgItem
                         }`}
                       >
-                        <span>📦 Архив чатов ({archivedList.length})</span>
-                        <span>{showArchive ? 'Свернуть ▲' : 'Показать ▼'}</span>
+                        <div className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white ${showArchive ? 'bg-[#0088CC]' : 'bg-[#64748B]'}`}>
+                          <Archive className="h-5 w-5" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="truncate text-sm font-semibold">Архив чатов</span>
+                            <span
+                              className={`inline-flex min-w-[20px] items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                                totalArchived > 0
+                                  ? dark
+                                    ? 'bg-white/15 text-white'
+                                    : 'bg-[#DCE1E6] text-[#333]'
+                                  : muted
+                              }`}
+                            >
+                              {totalArchived}
+                            </span>
+                          </div>
+                          <div className={`truncate text-xs ${muted}`}>
+                            {showArchive
+                              ? 'Нажмите, чтобы вернуться ко всем чатам'
+                              : totalArchived > 0
+                                ? `Скрытых чатов и каналов: ${totalArchived}`
+                                : 'ПКМ или ⋮ по чату/каналу, чтобы убрать в архив'}
+                          </div>
+                        </div>
                       </button>
                     );
                   })()}
+
+                  {!showArchive && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const existingSaved = chats.find((c) => c.id === `saved_${active.username}`);
+                          setSelectedChannel(null);
+                          setSelectedChat(
+                            existingSaved || { id: `saved_${active.username}`, title: 'Избранное', is_group: 'false' }
+                          );
+                        }}
+                        className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ${
+                          selectedChat?.id === `saved_${active.username}` ? bgActive : bgItem
+                        }`}
+                      >
+                        <div
+                          style={{ backgroundColor: accentColor }}
+                          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white"
+                        >
+                          <Bookmark className="h-5 w-5" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-sm font-semibold">Избранное</div>
+                          <div className={`truncate text-xs ${muted}`}>Личные заметки и напоминания</div>
+                        </div>
+                      </button>
+
+                      {(() => {
+                        const vondicChat = chats.find(
+                          (c) => (getDmPeer(c, active.username) || '').toLowerCase() === 'vondic'
+                        );
+                        const vondicUnread = vondicChat ? unreadCounts[vondicChat.id] || 0 : 0;
+                        const isVondicSelected = Boolean(
+                          selectedChat && (getDmPeer(selectedChat, active.username) || '').toLowerCase() === 'vondic'
+                        );
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedChannel(null);
+                              if (vondicChat) setSelectedChat(vondicChat);
+                              else handleOpenDirectChat('Vondic');
+                            }}
+                            className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ${
+                              isVondicSelected ? bgActive : bgItem
+                            }`}
+                          >
+                            <div className="relative flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full">
+                              <VondicLogo size={44} />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center justify-between gap-1.5">
+                                <div className="flex min-w-0 items-center gap-1.5">
+                                  <span className="truncate text-sm font-semibold">Вондик</span>
+                                  <span className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[9px] font-bold ${dark ? 'bg-[#2AABEE]/20 text-[#2AABEE]' : 'bg-[#E8F6FE] text-[#0088CC]'}`}>
+                                    <ShieldCheck className="h-2.5 w-2.5" />
+                                    СИСТЕМА
+                                  </span>
+                                </div>
+                                {vondicUnread > 0 && (
+                                  <span
+                                    style={{ backgroundColor: accentColor }}
+                                    className="inline-flex min-w-[18px] items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-bold text-white"
+                                  >
+                                    {vondicUnread > 99 ? '99+' : vondicUnread}
+                                  </span>
+                                )}
+                              </div>
+                              <div className={`truncate text-xs ${muted}`}>Коды входа, безопасность и заявки</div>
+                            </div>
+                          </button>
+                        );
+                      })()}
+
+                      <button
+                        type="button"
+                        onClick={() => handleOpenDirectChat('BotFather')}
+                        className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ${
+                          selectedChat && getChatDisplayTitle(selectedChat, active.username).toLowerCase() === 'botfather'
+                            ? bgActive
+                            : bgItem
+                        }`}
+                      >
+                        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#2AABEE] text-white">
+                          <BotIcon className="h-5 w-5" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate text-sm font-semibold">BotFather</span>
+                            <span className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${dark ? 'bg-[#2AABEE]/20 text-[#2AABEE]' : 'bg-[#E8F6FE] text-[#0088CC]'}`}>
+                              BOT
+                            </span>
+                          </div>
+                          <div className={`truncate text-xs ${muted}`}>Создание и управление ботами</div>
+                        </div>
+                      </button>
+                    </>
+                  )}
+
+                  {showArchive &&
+                    filteredChats.filter((c) => c.archived === 't' || c.archived === 'true').length === 0 &&
+                    myChannels.filter((ch) => archivedChannelSlugs.includes(ch.slug)).length === 0 && (
+                    <div className={`px-4 py-8 text-center text-xs ${muted}`}>
+                      Архив пуст. Нажмите правой кнопкой мыши или ⋮ по любому чату или каналу, чтобы перенести его в архив.
+                    </div>
+                  )}
 
                   {filteredChats
                     .filter((c) => {
@@ -4776,17 +4860,31 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                     })
                     .map((c) => {
                     const displayTitle = getChatDisplayTitle(c, active.username);
+                    const bannedChat = isChatBanned(c);
                     const peer = getDmPeer(c, active.username);
-                    const isBot = peer ? isBotUsername(peer) : false;
-                    const isOnline = peer && !isBot ? onlineUsers.includes(peer) : false;
+                    const isBot = !bannedChat && peer ? isBotUsername(peer) : false;
+                    const isOnline = !bannedChat && peer && !isBot ? onlineUsers.includes(peer) : false;
                     const isGroup = c.is_group === 't' || c.is_group === 'true';
-                    const unread = unreadCounts[c.id] || 0;
-                    const markedUnread = c.marked_unread === 't' || c.marked_unread === 'true';
-                    const typingInfo = typingMap[c.id];
-                    const draftText = drafts[c.id];
+                    const unread = bannedChat ? 0 : unreadCounts[c.id] || 0;
+                    const markedUnread = !bannedChat && (c.marked_unread === 't' || c.marked_unread === 'true');
+                    const typingInfo = bannedChat ? undefined : typingMap[c.id];
+                    const draftText = bannedChat ? '' : drafts[c.id];
+                    const openRowMenu = (clientX: number, clientY: number) => {
+                      const x = Math.min(clientX, window.innerWidth - 220);
+                      const y = Math.min(clientY, window.innerHeight - 200);
+                      setChatListMenu({ chat: c, x: Math.max(8, x), y: Math.max(8, y) });
+                    };
                     return (
-                      <button
+                      <div
                         key={c.id}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          openRowMenu(e.clientX, e.clientY);
+                        }}
+                        className="group relative flex items-center"
+                      >
+                      <button
                         type="button"
                         onTouchStart={(e) => {
                           swipeTouchXRef.current = e.touches[0]?.clientX ?? null;
@@ -4808,7 +4906,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                           }
                         }}
                         onClick={() => {
-                          if (isChatBanned(c)) {
+                          if (bannedChat) {
                             toast.error('Удаленный аккаунт — переписка удалена, вход в чат недоступен');
                             return;
                           }
@@ -4823,16 +4921,16 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                             }).catch(() => {});
                           }
                         }}
-                        className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ${
-                          isChatBanned(c)
-                            ? 'cursor-not-allowed opacity-60'
+                        className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 pr-9 text-left transition-colors ${
+                          bannedChat
+                            ? 'opacity-65 hover:bg-white/[0.04]'
                             : selectedChat?.id === c.id
                               ? bgActive
                               : bgItem
                         }`}
                       >
-                        <div className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-sm font-semibold text-white ${isChatBanned(c) ? 'bg-[#5A6572]' : isBot ? 'bg-[#2AABEE]' : 'bg-[#54A9EB]'}`}>
-                          {isChatBanned(c) ? (
+                        <div className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-sm font-semibold text-white ${bannedChat ? 'bg-[#5A6572]' : isBot ? 'bg-[#2AABEE]' : 'bg-[#54A9EB]'}`}>
+                          {bannedChat ? (
                             <UserX className="h-5 w-5" />
                           ) : c.avatar_url ? (
                             <SecureAvatarImg url={c.avatar_url} alt={displayTitle} className="h-11 w-11 rounded-full object-cover" />
@@ -4841,7 +4939,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                           ) : (
                             displayTitle[0]?.toUpperCase()
                           )}
-                          {peer && !isBot && !isChatBanned(c) && (
+                          {peer && !isBot && !bannedChat && (
                             <span
                               className={`absolute right-0 bottom-0 h-3 w-3 rounded-full border-2 ${dotRing} ${
                                 isOnline ? 'bg-[#22A06B]' : 'bg-[#9CA6B2]'
@@ -4853,16 +4951,16 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                           <div className="flex items-center justify-between gap-1.5">
                             <div className="flex min-w-0 items-center gap-1.5">
                               <span className="truncate text-sm font-semibold">{displayTitle}</span>
-                              {isBot && (
+                              {isBot && !bannedChat && (
                                 <span className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${dark ? 'bg-[#2AABEE]/20 text-[#2AABEE]' : 'bg-[#E8F6FE] text-[#0088CC]'}`}>
                                   BOT
                                 </span>
                               )}
                             </div>
                             <div className="flex shrink-0 items-center gap-1">
-                              {(c.muted === 't' || c.muted === 'true') && <BellOff className="h-3 w-3 text-amber-400" />}
-                              {(c.pinned === 't' || c.pinned === 'true') && <Pin className={`h-3 w-3 ${brandText}`} />}
-                              {(mentionCounts[c.id] || 0) > 0 && (
+                              {!bannedChat && (c.muted === 't' || c.muted === 'true') && <BellOff className="h-3 w-3 text-amber-400" />}
+                              {!bannedChat && (c.pinned === 't' || c.pinned === 'true') && <Pin className={`h-3 w-3 ${brandText}`} />}
+                              {!bannedChat && (mentionCounts[c.id] || 0) > 0 && (
                                 <span
                                   title={`Непрочитанных упоминаний: ${mentionCounts[c.id]}`}
                                   className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[#F59E0B] px-1 text-[10px] font-bold text-white"
@@ -4887,38 +4985,53 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                               )}
                             </div>
                           </div>
-                          <div
-                            className={`truncate text-xs ${
-                              typingInfo
-                                ? `${brandText} animate-pulse`
+                          {!bannedChat && (
+                            <div
+                              className={`truncate text-xs ${
+                                typingInfo
+                                  ? `${brandText} animate-pulse`
+                                  : draftText
+                                    ? 'text-rose-500'
+                                    : isOnline
+                                      ? 'text-[#22A06B]'
+                                      : muted
+                              }`}
+                            >
+                              {typingInfo
+                                ? formatTypingLabel(typingInfo.action, typingInfo.username, isGroup)
                                 : draftText
-                                  ? 'text-rose-500'
-                                  : isOnline
-                                    ? 'text-[#22A06B]'
-                                    : muted
-                            }`}
-                          >
-                            {typingInfo
-                              ? formatTypingLabel(typingInfo.action, typingInfo.username, isGroup)
-                              : draftText
-                                ? `Черновик: ${draftText}`
-                                : isBot
-                                  ? 'бот'
-                                  : peer
-                                    ? isOnline
-                                      ? 'Онлайн'
-                                      : lastSeenMap[peer]
-                                        ? `был(а) в ${fmtTime(lastSeenMap[peer])}`
-                                        : 'Не в сети'
-                                    : 'Групповой чат'}
-                          </div>
+                                  ? `Черновик: ${draftText}`
+                                  : isBot
+                                    ? 'бот'
+                                    : peer
+                                      ? isOnline
+                                        ? 'Онлайн'
+                                        : lastSeenMap[peer]
+                                          ? `был(а) в ${fmtTime(lastSeenMap[peer])}`
+                                          : 'Не в сети'
+                                      : 'Групповой чат'}
+                            </div>
+                          )}
                         </div>
                       </button>
+                      <button
+                        type="button"
+                        title="Действия с чатом (Архив и др.)"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          openRowMenu(rect.right - 180, rect.bottom + 4);
+                        }}
+                        className={`absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full opacity-75 transition-opacity hover:bg-white/10 group-hover:opacity-100 ${muted}`}
+                      >
+                        <MoreVertical className="h-4 w-4" />
+                      </button>
+                      </div>
                     );
                   })}
 
                   {/* Accepted contacts always appear in the chat list even before the first message */}
-                  {folder !== 'groups' &&
+                  {!showArchive && folder !== 'groups' &&
                     friends
                       .filter((f) => f.status === 'accepted')
                       .map((f) => (f.user_name === active.username ? f.friend_name : f.user_name))
@@ -4966,9 +5079,13 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 </>
               )}
 
-              {section === 'chats' && !activeCustomFolderId && (folder === 'all' || folder === 'channels') && (
-                myChannels.length === 0 ? (
-                  folder === 'channels' ? (
+              {section === 'chats' && !activeCustomFolderId && (folder === 'all' || folder === 'channels') && (() => {
+                const visibleChannels = myChannels.filter((ch) => {
+                  const isArch = archivedChannelSlugs.includes(ch.slug);
+                  return showArchive ? isArch : !isArch;
+                });
+                if (visibleChannels.length === 0) {
+                  return folder === 'channels' && !showArchive ? (
                     <div className={`px-4 py-8 text-center text-xs ${muted}`}>
                       <Megaphone className="mx-auto mb-2 h-7 w-7 opacity-40" />
                       <div className="font-medium">У вас пока нет каналов</div>
@@ -4976,18 +5093,36 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                         Найдите канал через поиск или создайте свой кнопкой «+».
                       </p>
                     </div>
-                  ) : null
-                ) : (
-                  myChannels.map((ch) => {
+                  ) : null;
+                }
+                return visibleChannels.map((ch) => {
                     const isOwner = ch.owner === active.username;
                     const isSub = isOwner || subscribedChannels.includes(ch.slug);
                     const isPriv = ch.is_private === 't' || ch.is_private === 'true';
-                    const isPendingLocked = !isSub && pendingChannelSlugs.includes(ch.slug);
+                    const chBanned = isChannelBanned(ch);
+                    const isPendingLocked = !chBanned && !isSub && pendingChannelSlugs.includes(ch.slug);
+                    const openChannelMenu = (clientX: number, clientY: number) => {
+                      const x = Math.min(clientX, window.innerWidth - 230);
+                      const y = Math.min(clientY, window.innerHeight - 210);
+                      setChannelListMenu({ channel: ch, x: Math.max(8, x), y: Math.max(8, y) });
+                    };
                     return (
-                      <button
+                      <div
                         key={`ch_${ch.slug}`}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          openChannelMenu(e.clientX, e.clientY);
+                        }}
+                        className="group relative flex items-center"
+                      >
+                      <button
                         type="button"
                         onClick={() => {
+                          if (chBanned) {
+                            toast.error('Удаленный аккаунт — канал заблокирован, вход недоступен');
+                            return;
+                          }
                           if (isPendingLocked) {
                             toast.info(`Заявка в канал «${ch.title}» на рассмотрении у владельца`);
                             return;
@@ -4995,16 +5130,20 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                           setSelectedChat(null);
                           setSelectedChannel(ch);
                         }}
-                        className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ${
-                          isPendingLocked
-                            ? 'cursor-not-allowed opacity-45 grayscale-[35%]'
-                            : selectedChannel?.slug === ch.slug
-                              ? bgActive
-                              : bgItem
+                        className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 pr-9 text-left transition-colors ${
+                          chBanned
+                            ? 'opacity-65 hover:bg-white/[0.04]'
+                            : isPendingLocked
+                              ? 'cursor-not-allowed opacity-45 grayscale-[35%]'
+                              : selectedChannel?.slug === ch.slug
+                                ? bgActive
+                                : bgItem
                         }`}
                       >
-                        <div className={`relative flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full text-white ${isPendingLocked ? 'bg-[#64748B]' : 'bg-[#0088CC]'}`}>
-                          {ch.avatar_url ? (
+                        <div className={`relative flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full text-white ${chBanned ? 'bg-[#5A6572]' : isPendingLocked ? 'bg-[#64748B]' : 'bg-[#0088CC]'}`}>
+                          {chBanned ? (
+                            <UserX className="h-5 w-5" />
+                          ) : ch.avatar_url ? (
                             <SecureAvatarImg url={ch.avatar_url} alt={ch.title} className="h-11 w-11 rounded-full object-cover" />
                           ) : isPriv ? (
                             <Lock className="h-4 w-4" />
@@ -5014,21 +5153,35 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                         </div>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
-                            <Megaphone className={`h-3.5 w-3.5 shrink-0 ${isPendingLocked ? muted : brandText}`} />
-                            <span className="truncate text-sm font-semibold">{ch.title}</span>
-                            {isPriv && <Lock className={`h-3 w-3 shrink-0 ${isPendingLocked ? 'text-amber-400' : muted}`} />}
+                            {!chBanned && <Megaphone className={`h-3.5 w-3.5 shrink-0 ${isPendingLocked ? muted : brandText}`} />}
+                            <span className="truncate text-sm font-semibold">{chBanned ? 'Удаленный аккаунт' : ch.title}</span>
+                            {!chBanned && isPriv && <Lock className={`h-3 w-3 shrink-0 ${isPendingLocked ? 'text-amber-400' : muted}`} />}
                           </div>
-                          <div className={`truncate text-xs ${isPendingLocked ? 'text-amber-400' : muted}`}>
-                            {isPendingLocked
-                              ? 'Заявка на рассмотрении · недоступен'
-                              : `${ch.subscribers} подписчиков`}
-                          </div>
+                          {!chBanned && (
+                            <div className={`truncate text-xs ${isPendingLocked ? 'text-amber-400' : muted}`}>
+                              {isPendingLocked
+                                ? 'Заявка на рассмотрении · недоступен'
+                                : `${ch.subscribers} подписчиков`}
+                            </div>
+                          )}
                         </div>
                       </button>
+                      <button
+                        type="button"
+                        title="Действия с каналом (Архив и др.)"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          openChannelMenu(rect.right - 190, rect.bottom + 4);
+                        }}
+                        className={`absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full opacity-75 transition-opacity hover:bg-white/10 group-hover:opacity-100 ${muted}`}
+                      >
+                        <MoreVertical className="h-4 w-4" />
+                      </button>
+                      </div>
                     );
-                  })
-                )
-              )}
+                  });
+              })()}
 
               {section === 'calls' && (
                 <div className="mb-2 px-1">
@@ -8250,7 +8403,19 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
           token={active.token}
           dark={dark}
           accentColor={accentColor}
+          isGlobalAdmin={userRole === 'admin'}
           onClose={() => setChannelSettingsOpen(false)}
+          onAdminBannedChannel={(bannedSlug) => {
+            setChannels((prev) =>
+              prev.map((ch) =>
+                ch.slug === bannedSlug
+                  ? { ...ch, is_banned: 'true', title: 'Удаленный аккаунт', avatar_url: '', description: '' }
+                  : ch
+              )
+            );
+            setSelectedChannel(null);
+            setChannelPosts([]);
+          }}
           onUpdated={(upd) => {
             setSelectedChannel(upd);
             setChannels((prev) => prev.map((c) => (c.slug === upd.slug ? { ...c, ...upd } : c)));
@@ -8852,6 +9017,269 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
         dark={dark}
         onClose={() => setRemindersOpen(false)}
       />
+
+      {/* Right-click / Three-dots Context Menu for Channel List (works on Deleted Channels too!) */}
+      {channelListMenu && (() => {
+        const mch = channelListMenu.channel;
+        const isArch = archivedChannelSlugs.includes(mch.slug);
+        const isBan = isChannelBanned(mch);
+        const isOwner = mch.owner === active.username;
+        const titleLabel = isBan ? 'Удаленный аккаунт' : mch.title;
+        return (
+          <div
+            className="fixed inset-0 z-[95]"
+            onClick={() => setChannelListMenu(null)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setChannelListMenu(null);
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{ left: channelListMenu.x, top: channelListMenu.y }}
+              className={`fixed w-56 overflow-hidden rounded-2xl border p-1.5 text-xs shadow-2xl ${bgSurface}`}
+            >
+              <button
+                type="button"
+                onClick={async () => {
+                  const nextArch = !isArch;
+                  setChannelListMenu(null);
+                  const r = await fetch(`${API_BASE}/api/channels/archive`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ token: active.token, slug: mch.slug, archived: nextArch ? 'true' : 'false' }),
+                  });
+                  const d = await r.json();
+                  if (d.error) {
+                    toast.error(d.message || 'Не удалось обновить архив');
+                    return;
+                  }
+                  setArchivedChannelSlugs((prev) =>
+                    nextArch ? (prev.includes(mch.slug) ? prev : [...prev, mch.slug]) : prev.filter((s) => s !== mch.slug)
+                  );
+                  toast.success(nextArch ? `«${titleLabel}» убран в архив` : `«${titleLabel}» возвращён из архива`);
+                }}
+                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left font-medium hover:bg-white/[0.08]"
+              >
+                <Archive className="h-4 w-4 text-[#2AABEE]" />
+                <span>{isArch ? 'Вернуть из архива' : 'Убрать в архив'}</span>
+              </button>
+
+              {!isBan && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChannelListMenu(null);
+                    setSelectedChat(null);
+                    setSelectedChannel(mch);
+                    setChannelSettingsOpen(true);
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left font-medium hover:bg-white/[0.08]"
+                >
+                  <SlidersHorizontal className="h-4 w-4 text-[#4F9EFF]" />
+                  <span>Настройки канала</span>
+                </button>
+              )}
+
+              {!isOwner && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setChannelListMenu(null);
+                    await fetch(`${API_BASE}/api/channels/unsubscribe`, {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ token: active.token, slug: mch.slug }),
+                    }).catch(() => {});
+                    setSubscribedChannels((prev) => prev.filter((s) => s !== mch.slug));
+                    setArchivedChannelSlugs((prev) => prev.filter((s) => s !== mch.slug));
+                    if (selectedChannel?.slug === mch.slug) {
+                      setSelectedChannel(null);
+                      setChannelPosts([]);
+                    }
+                    toast.info(isBan ? 'Канал убран из списка' : `Вы отписались от «${mch.title}»`);
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left font-medium text-amber-400 hover:bg-amber-500/10"
+                >
+                  <LogOut className="h-4 w-4" />
+                  <span>{isBan ? 'Убрать из списка' : 'Отписаться от канала'}</span>
+                </button>
+              )}
+
+              {userRole === 'admin' && !isBan && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setChannelListMenu(null);
+                    const ok = window.confirm(
+                      `Заблокировать канал «${mch.title}» (@${mch.slug})?\n\nВсе посты будут удалены, канал станет «Удаленный аккаунт» и вход в него будет закрыт.`
+                    );
+                    if (!ok) return;
+                    const r = await fetch(`${API_BASE}/api/admin/ban`, {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        token: active.token,
+                        target_type: 'channel',
+                        target_id: mch.slug,
+                        reason: 'Заблокировано администратором',
+                      }),
+                    });
+                    const d = await r.json();
+                    if (d.error) toast.error(d.message || 'Не удалось заблокировать канал');
+                    else {
+                      setChannels((prev) =>
+                        prev.map((x) =>
+                          x.slug === mch.slug
+                            ? { ...x, is_banned: 'true', title: 'Удаленный аккаунт', avatar_url: '', description: '' }
+                            : x
+                        )
+                      );
+                      if (selectedChannel?.slug === mch.slug) {
+                        setSelectedChannel(null);
+                        setChannelPosts([]);
+                      }
+                      toast.success('Канал заблокирован → Удаленный аккаунт');
+                    }
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left font-medium text-red-400 hover:bg-red-500/15"
+                >
+                  <UserX className="h-4 w-4" />
+                  <span>Заблокировать канал</span>
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Right-click / Three-dots Context Menu for Chat List (works on Deleted Accounts too!) */}
+      {chatListMenu && (() => {
+        const mc = chatListMenu.chat;
+        const isArch = mc.archived === 't' || mc.archived === 'true';
+        const isBan = isChatBanned(mc);
+        const titleLabel = getChatDisplayTitle(mc, active.username);
+        return (
+          <div
+            className="fixed inset-0 z-[95]"
+            onClick={() => setChatListMenu(null)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setChatListMenu(null);
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{ left: chatListMenu.x, top: chatListMenu.y }}
+              className={`fixed w-52 overflow-hidden rounded-2xl border p-1.5 text-xs shadow-2xl ${bgSurface}`}
+            >
+              <button
+                type="button"
+                onClick={async () => {
+                  const nextArch = !isArch;
+                  setChatListMenu(null);
+                  const r = await fetch(`${API_BASE}/api/chats/archive`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ token: active.token, chat_id: mc.id, archived: nextArch ? 'true' : 'false' }),
+                  });
+                  const d = await r.json();
+                  if (d.error) {
+                    toast.error(d.message || 'Не удалось обновить архив');
+                    return;
+                  }
+                  setChats((prev) => prev.map((x) => (x.id === mc.id ? { ...x, archived: nextArch ? 'true' : 'false' } : x)));
+                  toast.success(nextArch ? `«${titleLabel}» убран в архив` : `«${titleLabel}» возвращён из архива`);
+                }}
+                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left font-medium hover:bg-white/[0.08]"
+              >
+                <Archive className="h-4 w-4 text-[#2AABEE]" />
+                <span>{isArch ? 'Вернуть из архива' : 'Убрать в архив'}</span>
+              </button>
+
+              {!isBan && (
+                <>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const nextPin = !(mc.pinned === 't' || mc.pinned === 'true');
+                      setChatListMenu(null);
+                      await fetch(`${API_BASE}/api/chats/update`, {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          token: active.token,
+                          chat_id: mc.id,
+                          title: mc.title,
+                          description: mc.description || '',
+                          avatar_url: mc.avatar_url || '',
+                          wallpaper: mc.wallpaper || 'default',
+                          accent_color: mc.accent_color || '',
+                          pinned: nextPin ? 'true' : 'false',
+                          muted: mc.muted || 'false',
+                        }),
+                      }).catch(() => {});
+                      setChats((prev) => prev.map((x) => (x.id === mc.id ? { ...x, pinned: nextPin ? 'true' : 'false' } : x)));
+                      toast.info(nextPin ? 'Чат закреплён' : 'Чат откреплён');
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left font-medium hover:bg-white/[0.08]"
+                  >
+                    <Pin className="h-4 w-4 text-[#4F9EFF]" />
+                    <span>{mc.pinned === 't' || mc.pinned === 'true' ? 'Открепить' : 'Закрепить'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const nextMute = !(mc.muted === 't' || mc.muted === 'true');
+                      setChatListMenu(null);
+                      await fetch(`${API_BASE}/api/chats/update`, {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          token: active.token,
+                          chat_id: mc.id,
+                          title: mc.title,
+                          description: mc.description || '',
+                          avatar_url: mc.avatar_url || '',
+                          wallpaper: mc.wallpaper || 'default',
+                          accent_color: mc.accent_color || '',
+                          pinned: mc.pinned || 'false',
+                          muted: nextMute ? 'true' : 'false',
+                        }),
+                      }).catch(() => {});
+                      setChats((prev) => prev.map((x) => (x.id === mc.id ? { ...x, muted: nextMute ? 'true' : 'false' } : x)));
+                      toast.info(nextMute ? 'Уведомления выключены' : 'Уведомления включены');
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left font-medium hover:bg-white/[0.08]"
+                  >
+                    <BellOff className="h-4 w-4 text-amber-400" />
+                    <span>{mc.muted === 't' || mc.muted === 'true' ? 'Включить звук' : 'Выключить звук'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const nextUnread = !(mc.marked_unread === 't' || mc.marked_unread === 'true');
+                      setChatListMenu(null);
+                      await fetch(`${API_BASE}/api/chats/mark-unread`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ token: active.token, chat_id: mc.id, unread: nextUnread ? 'true' : 'false' }),
+                      }).catch(() => {});
+                      setChats((prev) => prev.map((x) => (x.id === mc.id ? { ...x, marked_unread: nextUnread ? 'true' : 'false' } : x)));
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left font-medium hover:bg-white/[0.08]"
+                  >
+                    <MessageCircle className="h-4 w-4 text-emerald-400" />
+                    <span>{mc.marked_unread === 't' || mc.marked_unread === 'true' ? 'Пометить прочитанным' : 'Пометить непрочитанным'}</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {activeCall && callCollapsed && (
         <CallMiniPiPWindow
