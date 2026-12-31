@@ -4,6 +4,7 @@ import { API_BASE } from './lib/config';
 import { syncGlobalPresence } from './lib/presence';
 import { cleanupStalePushIfLoggedOut } from './lib/push';
 import { applyGlobalAppearance } from './lib/appearance';
+import { CookieBanner } from './components/CookieBanner';
 
 // Code-splitting: every page loads lazily in its own JS chunk
 const LandingPage = lazy(() => import('./pages/LandingPage').then((m) => ({ default: m.LandingPage })));
@@ -219,5 +220,10 @@ export default function App() {
   else if (isDocumentsRoute) content = <DocumentsPage pathname={pathname} onNavigate={navigate} />;
   else content = <WebAppPage onNavigate={navigate} />;
 
-  return <Suspense fallback={<PageFallback />}>{content}</Suspense>;
+  return (
+    <Suspense fallback={<PageFallback />}>
+      {content}
+      <CookieBanner onNavigate={navigate} />
+    </Suspense>
+  );
 }

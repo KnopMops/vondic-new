@@ -511,6 +511,26 @@ export function LoginPage({ onNavigate }: LoginPageProps) {
               </button>
             </div>
           </div>
+
+          <p className={`mt-5 text-center text-[11px] leading-relaxed ${muted}`}>
+            Входя в аккаунт, вы принимаете{' '}
+            <button
+              type="button"
+              onClick={() => onNavigate('/documents/terms-of-use')}
+              className={`underline underline-offset-2 ${brand}`}
+            >
+              Пользовательское соглашение
+            </button>{' '}
+            и{' '}
+            <button
+              type="button"
+              onClick={() => onNavigate('/documents/privacy-policy')}
+              className={`underline underline-offset-2 ${brand}`}
+            >
+              Политику конфиденциальности
+            </button>
+            .
+          </p>
         </div>
       </main>
     </div>

@@ -235,6 +235,34 @@ export function RegisterPage({ onNavigate }: RegisterPageProps) {
               <span>Техподдержка</span>
             </button>
           </div>
+
+          <p className={`mt-5 text-center text-[11px] leading-relaxed ${muted}`}>
+            Создавая аккаунт, вы принимаете{' '}
+            <button
+              type="button"
+              onClick={() => onNavigate('/documents/terms-of-use')}
+              className={`underline underline-offset-2 ${brand}`}
+            >
+              Пользовательское соглашение
+            </button>
+            ,{' '}
+            <button
+              type="button"
+              onClick={() => onNavigate('/documents/privacy-policy')}
+              className={`underline underline-offset-2 ${brand}`}
+            >
+              Политику конфиденциальности
+            </button>{' '}
+            и даёте{' '}
+            <button
+              type="button"
+              onClick={() => onNavigate('/documents/personal-data-consent')}
+              className={`underline underline-offset-2 ${brand}`}
+            >
+              Согласие на обработку ПДн
+            </button>
+            .
+          </p>
         </div>
       </main>
     </div>
