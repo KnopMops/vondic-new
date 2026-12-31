@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Fingerprint, QrCode, ShieldCheck, Trash2, Copy, Check, Loader2, Smartphone } from 'lucide-react';
+import { Fingerprint, ShieldCheck, Trash2, Copy, Check, Loader2, Smartphone } from 'lucide-react';
 import { toast } from 'sonner';
 import { API_BASE } from '../lib/config';
 import { isPasskeySupported, registerPasskey } from '../lib/passkeys';
@@ -28,9 +28,6 @@ export function SecurityV2Panel({
   const [passkeys, setPasskeys] = useState<PasskeyItem[]>([]);
   const [pkName, setPkName] = useState('');
   const [pkBusy, setPkBusy] = useState(false);
-
-  const [qrInput, setQrInput] = useState('');
-  const [qrBusy, setQrBusy] = useState(false);
 
   const boxCls = isLight
     ? 'rounded-2xl border border-[#DCE1E6] bg-[#F8FAFC] p-4'
@@ -154,29 +151,9 @@ export function SecurityV2Panel({
     toast.info('Passkey удалён');
   }
 
-  async function handleApproveQr() {
-    if (!qrInput.trim()) return;
-    setQrBusy(true);
-    try {
-      const res = await fetch(`${API_BASE}/api/auth/qr/approve`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token, qr_code: qrInput.trim() }),
-      });
-      const d = await res.json();
-      if (d.error) toast.error(d.message);
-      else {
-        toast.success(`Вход подтверждён (${d.device_info || 'новое устройство'})!`);
-        setQrInput('');
-      }
-    } finally {
-      setQrBusy(false);
-    }
-  }
-
   return (
     <div className="space-y-4 border-t border-white/10 pt-5">
-      <h3 className="text-sm font-semibold">Продвинутая безопасность (TOTP · Passkeys · QR-вход)</h3>
+      <h3 className="text-sm font-semibold">Продвинутая безопасность (TOTP · Passkeys)</h3>
 
       {/* 1. TOTP Authenticator */}
       <div className={boxCls}>
@@ -309,34 +286,6 @@ export function SecurityV2Panel({
             ))}
           </div>
         )}
-      </div>
-
-      {/* 3. QR-Code Login Approval */}
-      <div className={boxCls}>
-        <div className="flex items-center gap-2">
-          <QrCode className="h-4 w-4 text-[#A78BFA]" />
-          <div>
-            <div className="text-xs font-semibold">Авторизовать новое устройство по QR-коду</div>
-            <div className="text-[11px] text-[#8A94A6]">Вставьте строку `vondic://qr/...` со страницы входа другого устройства</div>
-          </div>
-        </div>
-        <div className="mt-3 flex gap-2">
-          <input
-            type="text"
-            value={qrInput}
-            onChange={(e) => setQrInput(e.target.value)}
-            placeholder="vondic://qr/qr_..."
-            className={inputCls}
-          />
-          <button
-            type="button"
-            disabled={qrBusy || !qrInput.trim()}
-            onClick={handleApproveQr}
-            className="shrink-0 rounded-xl bg-[#7C3AED] px-3.5 py-2 text-xs font-medium text-white disabled:opacity-50"
-          >
-            {qrBusy ? 'Вход…' : 'Подтвердить'}
-          </button>
-        </div>
       </div>
     </div>
   );

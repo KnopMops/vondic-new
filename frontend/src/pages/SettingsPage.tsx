@@ -1167,8 +1167,6 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
                     })
                   )}
                 </div>
-
-                <SecurityV2Panel token={active.token} isLight={isLight} />
               </div>
             )}
           </section>

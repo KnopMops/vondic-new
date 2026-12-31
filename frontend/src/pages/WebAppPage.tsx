@@ -5311,16 +5311,8 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 </button>
                 {!selectedChat.id.startsWith('saved_') && !selectedChatIsBot && (
                   <>
-                    {(selectedChat.is_group === 't' || selectedChat.is_group === 'true') ? (
-                      <button
-                        type="button"
-                        title="Создать опрос / викторину"
-                        onClick={() => setCreatePollTarget({ id: selectedChat.id, type: 'chat' })}
-                        className={`btn-tactile flex h-9 w-9 items-center justify-center rounded-xl ${muted} ${bgItem} hover:text-[#4F9EFF]`}
-                      >
-                        <BarChart3 className="h-4 w-4" />
-                      </button>
-                    ) : !(selectedChat.is_secret === 't' || selectedChat.is_secret === 'true' || selectedChat.id.startsWith('sec_')) ? (
+                    {!(selectedChat.is_group === 't' || selectedChat.is_group === 'true') &&
+                    !(selectedChat.is_secret === 't' || selectedChat.is_secret === 'true' || selectedChat.id.startsWith('sec_')) ? (
                       <button
                         type="button"
                         title="Открыть Секретный чат (клиентский E2EE + самоуничтожение)"
