@@ -14,7 +14,6 @@ import {
   Phone,
   Rocket,
   Search,
-  Server,
   ShieldCheck,
   Sun,
 } from 'lucide-react';
@@ -332,45 +331,6 @@ function handle(string $method, string $path, string $body): string {
 
     return res_not_found("Маршрут не найден");
 }`,
-      },
-    ],
-  },
-  {
-    id: 'deploy-ops',
-    group: 'VPHP & Инфраструктура',
-    title: '10. Деплой, мониторинг и эксплуатация',
-    subtitle: 'Docker BuildKit, почта, статус-страница и правовые требования',
-    icon: Server,
-    intro: [
-      'Vondic разворачивается в одном многоступенчатом Docker-контейнере (React SPA + нативный Linux бинарник vondic-server) вместе с PostgreSQL 16, LiveKit SFU и docker-mailserver.',
-    ],
-    steps: [
-      {
-        title: 'Шаг 1. Быстрое обновление на сервере',
-        text: 'В backend/Dockerfile включён BuildKit-кэш (--mount=type=cache,target=/src/build/.vphp_cache) и PCH, поэтому повторные сборки после правок .php занимают всего ~3–5 секунд.',
-      },
-      {
-        title: 'Шаг 2. Мониторинг и метрики',
-        text: 'Публичный статус доступен на https://vondic.ru/status (и /public/v1/status). Для подключения Prometheus/Grafana достаточно добавить VPHP_METRICS=true в .env — откроется /metrics.',
-      },
-      {
-        title: 'Шаг 3. Почта и доставляемость',
-        text: 'В docker-mailserver настроен TLS 1.3 + OpenDKIM + OpenDMARC. Пропишите PTR-запись mail.vondic.ru для IP сервера у VPS-провайдера, чтобы письма 2FA и поддержки всегда попадали во «Входящие».',
-      },
-      {
-        title: 'Шаг 4. Правовая база',
-        text: 'Все 5 правовых документов (Политика ПДн 152-ФЗ, Пользовательское соглашение, Согласие на ПДн, Политика Cookie, Правила сообщества) опубликованы на https://vondic.ru/documents и привязаны к формам входа/регистрации.',
-      },
-    ],
-    codeBlocks: [
-      {
-        label: 'Обновление продакшн-контейнера на сервере',
-        code: `git pull
-docker compose up -d --build --no-deps app
-
-# Проверка статуса и логов:
-curl -s https://vondic.ru/public/v1/status
-docker compose logs -f --tail=50 app`,
       },
     ],
   },
