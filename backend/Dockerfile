@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 # Unified Multi-stage Production Dockerfile for Vondic (Frontend SPA + Native VPHP Backend in ONE container)
 # Build context: repository root (..)
 
@@ -25,7 +26,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Build latest VPHP compiler (v1.6.0+) directly from the vphp-compiler branch (cached across backend rebuilds)
 ARG VPHP_REPO="https://github.com/KnopMops/vondic-new.git"
 ARG VPHP_BRANCH="vphp-compiler"
-ARG VPHP_VERSION="1.6.0"
+ARG VPHP_VERSION="1.6.1"
 RUN git clone --depth 1 --branch "${VPHP_BRANCH}" "${VPHP_REPO}" /tmp/vphp-src && \
     cd /tmp/vphp-src && \
     cargo build --release && \
@@ -38,7 +39,9 @@ COPY vphp.cfg ./
 COPY backend/ ./backend/
 
 # Empty placeholder .env at build time; real secrets come from docker-compose env_file at runtime
-RUN touch /src/.env && \
+# BuildKit cache mount preserves Multi-TU .o and PCH (.gch) cache across Docker builds!
+RUN --mount=type=cache,target=/src/build/.vphp_cache \
+    touch /src/.env && \
     vphpc build --prod --target linux -o /src/build/vondic-server
 
 # Stage 3: Unified Minimal Production Runtime (vondic-server serves frontend/dist + API + WebSocket)
