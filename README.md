@@ -1,142 +1,128 @@
 <p align="center">
-  <img src="./assets/vphp-logo.jpg" alt="VPHP Compiler Logo" width="680" />
+  <img src="./assets/vphp-logo.jpg" alt="VPHP Compiler Logo" width="700" />
 </p>
 
-<h1 align="center">VPHP Compiler (<code>vphpc</code> v1.6.0)</h1>
+<h1 align="center">VPHP</h1>
 
 <p align="center">
-  <strong>Нативный AOT-компилятор PHP 8.x → C++20 → одиночный исполняемый бинарник (Windows x64 / Linux x64)</strong><br/>
-  Встроенный HTTP/WebSocket-сервер · Gzip · SSE-стриминг · Prometheus <code>/metrics</code> · PostgreSQL · Redis · Embedded SQL/PDO · Kafka · Native TLS SMTP · Argon2/JWT/AEAD · <strong>Нативный LSP-сервер + VS Code расширение</strong><br/>
-  <strong>Ноль внешних зависимостей в рантайме.</strong>
+  <strong>Пишите на современном PHP 8.x — деплойте одиночный нативный C++20 бинарник без PHP-FPM, Nginx и сторонних библиотек.</strong>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v1.6.0-6366f1?style=flat-square" alt="Version v1.6.0" />
-  <img src="https://img.shields.io/badge/PHP-8.1--8.4-8B5CF6?style=flat-square" alt="PHP 8.x" />
-  <img src="https://img.shields.io/badge/target-C%2B%2B20%20Native-22D3EE?style=flat-square" alt="C++20 Native" />
-  <img src="https://img.shields.io/badge/IDE-Native%20LSP%20%2B%20VS%20Code-a855f7?style=flat-square" alt="Native LSP" />
-  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20x64-0ea5e9?style=flat-square" alt="Platforms" />
-  <img src="https://img.shields.io/badge/dependencies-Zero%20Runtime%20Deps-10b981?style=flat-square" alt="Zero Dependencies" />
+  <img src="https://img.shields.io/badge/release-v1.6.0-6366f1?style=for-the-badge" alt="Release v1.6.0" />
+  <img src="https://img.shields.io/badge/PHP-8.1--8.4-8b5cf6?style=for-the-badge" alt="PHP 8.x" />
+  <img src="https://img.shields.io/badge/backend-C%2B%2B20%20AOT-22d3ee?style=for-the-badge" alt="C++20 AOT" />
+  <img src="https://img.shields.io/badge/IDE-Native%20LSP%20%2B%20VS%20Code-a855f7?style=for-the-badge" alt="LSP + VS Code" />
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20x64-0ea5e9?style=for-the-badge" alt="Windows & Linux x64" />
+  <img src="https://img.shields.io/badge/runtime%20deps-Zero-10b981?style=for-the-badge" alt="Zero Runtime Dependencies" />
+</p>
+
+<p align="center">
+  <a href="#почему-vphp">Почему VPHP</a> ·
+  <a href="#сравнение-с-аналогами">Сравнение</a> ·
+  <a href="#бенчмарки">Бенчмарки</a> ·
+  <a href="#быстрый-старт">Быстрый старт</a> ·
+  <a href="#примеры-кода">Примеры</a> ·
+  <a href="#ide-и-lsp">IDE &amp; LSP</a> ·
+  <a href="#cli-команды">CLI</a> ·
+  <a href="#установка-и-сборка">Сборка</a>
 </p>
 
 ---
 
-## Зачем VPHP?
+## Почему VPHP?
 
-VPHP берёт привычный код на **PHP 8.x**, проверяет синтаксис и типы на лету (`vphpc check`), транспилирует в чистый **C++20** и собирает **один автономный нативный бинарник** с автогенерируемым рантаймом (tree-shaking включает только те модули, которые реально использует ваш код).
+Классический PHP требует PHP-FPM, Nginx, десятки расширений (`pdo_pgsql`, `phpredis`, `swoole`, `zlib`) и тяжёлый Docker-образ. **VPHP** компилирует ваш PHP 8.x проект напрямую в **один автономный нативный бинарник (`.exe` / Linux ELF)** со встроенным продакшн-рантаймом:
 
-| Возможность | VPHP `v1.6.0` | PHP-FPM 8.x | KPHP (VK) | Go |
-|---|:---:|:---:|:---:|:---:|
-| Одиночный нативный бинарник (0 зависимостей) | ✅ | ❌ | ⚠️ (требует Linux-сервисы) | ✅ |
-| Поддержка Windows x64 + Linux x64 | ✅ | ✅ | ❌ (только Linux) | ✅ |
-| Встроенный HTTP + WebSocket + Gzip + SSE + `/metrics` | ✅ | ❌ (нужен Nginx) | ⚠️ | ⚠️ (библиотеки) |
-| Встроенные драйверы (PostgreSQL, Redis, SQLite/PDO, Kafka, SMTP) | ✅ (zero-deps) | ⚠️ (extensions) | ⚠️ | ⚠️ (пакеты) |
-| PHP 8.x синтаксис (`enum`, `match`, `readonly`, closures, PSR-4) | ✅ | ✅ | ⚠️ (частично) | — |
-| Встроенный `check`, `test`, `fmt`, `watch`, `lsp`, шаблоны `init` | ✅ | ❌ | ❌ | ✅ |
+```text
+  PHP 8.x (PSR-4, Enums, Closures)
+            │
+            ▼
+  ┌──────────────────────────┐
+  │  vphpc (Rust Frontend)   │  Lexer → Parser → Static Type & OOP Checker (~36 ms)
+  └─────────┬────────────────┘
+            │  Tree-Shaking Runtime + Multi-TU FNV-1a Cache
+            ▼
+  ┌──────────────────────────┐
+  │  Parallel C++20 (-O3)    │  g++ компилирует только изменённые модули
+  └─────────┬────────────────┘
+            │
+            ▼
+  🚀 Single Native Binary (HTTP + WS + Gzip + SSE + Prometheus + DB/Redis/Kafka/SMTP)
+```
+
+### Ключевые преимущества
+- **Один бинарник — ноль зависимостей:** не нужны `php-fpm`, `libpq`, `hiredis`, `libsqlite3` или `zlib`. Tree-shaking автоматически включает в бинарник только те модули рантайма, которые реально вызывает ваш код.
+- **Современный PHP 8.1–8.4:** `declare(strict_types=1)`, `namespace`/`use` с автозагрузкой **PSR-4** из `composer.json`, чистые и backed **`enum`**, `match`, constructor property promotion + `readonly`, полноценные замыкания `function(...) use (...)`, `try/catch/finally`, null-safe `?->`, nullable `?T` и union-типы `T1|T2|null`.
+- **Production-сервер из коробки:** многопоточный Keep-Alive HTTP/1.1, WebSocket, нативное **Gzip-сжатие** (RFC 1951/1952), **SSE/Chunked-стриминг**, встроенный **Prometheus `/metrics`**, 4 МБ thread-local Request Arena, PHP-стектрейсы, HTTP 500 guard и graceful shutdown (`SIGINT`/`SIGTERM`).
+- **Встроенные драйверы (zero-deps):** пул PostgreSQL (Extended Query v3), Redis RESP2/RESP3 TCP-клиент, встроенный локальный SQL-движок + единый **PDO API** (`sqlite::memory:`, `sqlite:app.db`, `pgsql:...`), универсальный HTTP/HTTPS клиент (`http_request`, `http_request_async`), Apache Kafka, Native TLS SMTP, Argon2/JWT/AEAD.
+- **Полный Developer Experience (DX) в одном бинарнике:** `vphpc init --template`, `vphpc check`, `vphpc test`, `vphpc fmt`, `vphpc watch`, `vphpc lsp` + готовое расширение для VS Code / Antigravity без `npm install`.
 
 ---
 
-## Производительность (реальные замеры `vphpc v1.5.0 --prod`)
+## Сравнение с аналогами
 
-Запуск [benchmarks/bench_vphp.php](./benchmarks/bench_vphp.php) (`-O3`, нативный Windows x64 бинарник):
+| Критерий | VPHP `v1.6.0` | PHP-FPM 8.x | FrankenPHP | KPHP (VK) | Go |
+|---|:---:|:---:|:---:|:---:|:---:|
+| Нативная компиляция в машинный код (AOT) | ✅ C++20 | ❌ Интерпретатор | ❌ Zend VM | ✅ C++ | ✅ |
+| Одиночный бинарник с 0 внешними библиотеками | ✅ | ❌ | ⚠️ (встроенный PHP) | ❌ | ✅ |
+| Работает на Windows x64 и Linux x64 | ✅ | ✅ | ⚠️ (Linux/macOS) | ❌ (только Linux) | ✅ |
+| Встроенный HTTP + WS + Gzip + SSE + `/metrics` | ✅ | ❌ | ⚠️ (без WS) | ❌ | ⚠️ (библиотеки) |
+| Встроенные PostgreSQL + Redis + SQL/PDO + SMTP | ✅ (zero-deps) | ⚠️ (extensions) | ⚠️ (extensions) | ⚠️ | ⚠️ (пакеты) |
+| PHP 8.x (`enum`, `match`, `readonly`, PSR-4) | ✅ | ✅ | ✅ | ⚠️ | — |
+| Встроенные `check`, `test`, `fmt`, `lsp` + VS Code | ✅ | ❌ | ❌ | ❌ | ✅ |
 
-| Тест | Результат | Скорость / Эффективность |
+---
+
+## Бенчмарки
+
+Реальные замеры на [benchmarks/bench_vphp.php](./benchmarks/bench_vphp.php) (`vphpc build --prod`, `-O3`, Windows x64):
+
+| Сценарий | Время | Пропускная способность / Эффект |
 |---|---|---|
-| **JSON `json_encode` × 10 000 объектов** (638 КБ) | **7 мс** | ~1.4 млн объектов/сек |
-| **Встроенный SQL/PDO** (500 `INSERT` + `ORDER BY DESC LIMIT 1`) | **2 мс** | 250 000 ops/sec in-memory |
-| **Нативный Gzip × 20** (83.9 КБ → 4.5 КБ JSON) | **5 мс** | **~335 МБ/с**, сжатие **в 18.5×** (95% экономии) |
-| **CPU `fib(36)`** (29.8 млн рекурсивных вызовов с PHP-стектрейсом) | **1 009 мс** | Нативный C++20 код |
-| **Статическая проверка крупного проекта** (473 функции, 10 классов) | **36.3 мс** | Мгновенно, без вызова `g++` |
+| **JSON `json_encode` × 10 000 объектов** (638 КБ) | **7 мс** | **~1.4 млн объектов/сек** |
+| **Встроенный SQL/PDO** (500 `INSERT` + `ORDER BY DESC LIMIT 1`) | **2 мс** | **250 000 ops/sec** (in-memory) |
+| **Нативный zero-dep Gzip × 20** (83.9 КБ → 4.5 КБ JSON) | **5 мс** | **~335 МБ/с**, сжатие **в 18.5×** (−95% трафика) |
+| **CPU `fib(36)`** (29.8 млн рекурсивных вызовов + PHP stacktrace) | **1 009 мс** | Нативный C++20 код |
+| **`vphpc check` на реальном проекте** (473 функции, 10 классов) | **36 мс** | Мгновенно, без запуска `g++` |
+| **Инкрементальная Multi-TU пересборка** (62 модуля из кэша) | **0.54 с** | FNV-1a хэш-кэш по модулям |
 
 ---
 
-## Быстрый старт (за 30 секунд)
+## Быстрый старт
 
-### 1. Сборка компилятора из исходников
-Требуется Rust (`cargo`) и компилятор C++20 (`g++` / MinGW-w64 на Windows, `g++` + `libssl-dev` на Linux):
+### 1. Скачать готовый релиз
+Загрузите готовый бинарник или стартовый архив со страницы релизов:
+**https://github.com/KnopMops/vondic-new/releases/tag/vphpc**
 
+### 2. Создать проект из шаблона
 ```bash
-cargo build --release
-```
-Готовый компилятор появится в `target/release/vphpc` (`target\release\vphpc.exe` на Windows).
-Готовые релизные бинарники: https://github.com/KnopMops/vondic-new/releases/tag/vphpc
-
-### 2. Создание проекта из шаблона
-
-```bash
-# REST API с Gzip, SSE (/events) и Prometheus (/metrics)
-vphpc init my-api --template api
-
-# Автономный CRUD-сервис со встроенной SQL-БД (без установки Postgres/MySQL)
-vphpc init my-crud --template crud
-
-# Realtime HTTP + WebSocket сервер
-vphpc init my-ws --template ws
-
-# Лёгкая нативная CLI-утилита (минимальный бинарник без HTTP)
-vphpc init my-cli --template cli
+vphpc init my-api  --template api    # REST API + Gzip + SSE (/events) + Prometheus (/metrics)
+vphpc init my-crud --template crud   # Автономный CRUD API со встроенной SQLite/PDO БД
+vphpc init my-ws   --template ws     # Realtime HTTP + WebSocket сервер
+vphpc init my-cli  --template cli    # Минимальная нативная CLI-утилита (без HTTP)
 ```
 
-### 3. Проверка, тесты и продакшн-сборка
-
+### 3. Проверить, протестировать и собрать
 ```bash
-vphpc check                     # Мгновенная проверка синтаксиса и типов (без g++)
-vphpc test tests/               # Запуск юнит-тестов test_*() в нативном коде
-vphpc fmt index.php             # Автоформатирование исходников
-vphpc lsp                       # Запуск нативного Language Server (JSON-RPC stdio)
-vphpc watch                     # Горячая пересборка при сохранении .php
-vphpc build --prod              # Продакшн-сборка с -O3, strip и Multi-TU кэшем
-vphpc build --prod --target linux -o build/server
+cd my-api
+vphpc check              # Проверка синтаксиса и типов за миллисекунды
+vphpc build --prod       # Сборка одиночного нативного бинарника (-O3 + strip)
+./build/app-server       # Запуск!
 ```
 
 ---
 
-## Возможности по версиям
+## Примеры кода
 
-### v1.6.0 — Нативный LSP-сервер (`vphpc lsp`) и расширение VS Code / Antigravity
-- **Встроенный Language Server (`vphpc lsp`):** чистый zero-dependency JSON-RPC 2.0 / LSP 3.17 сервер по stdio прямо внутри бинарника `vphpc`.
-- **Возможности IDE в реальном времени:**
-  - Живые диагностики (`textDocument/publishDiagnostics`) — ошибки лексера, парсера и статического typecheck подсвечиваются при наборе кода за ~2 мс (без запуска `g++`).
-  - Автодополнение (`textDocument/completion`) — все встроенные функции рантайма (автоматически индексируются из `vphp_stubs.php`), ключевые слова PHP 8.x и символы текущего файла.
-  - Документация при наведении (`textDocument/hover`), Go-to-Definition (`textDocument/definition`), Outline (`textDocument/documentSymbol`) и форматирование (`textDocument/formatting`).
-- **Готовое расширение для VS Code / Antigravity ([editors/vscode-vphp](./editors/vscode-vphp)):** не требует `npm install`, включает подсветку `vphp.cfg`, автозапуск `vphpc lsp` и команды `VPHP: Check / Build / Test`.
-
-### v1.5.0 — Production-сервер: Gzip, SSE/Стриминг, Prometheus `/metrics` и шаблоны
-- **Нативное HTTP Gzip-сжатие (zero-dependency RFC 1951/1952):** LZ77 + Huffman DEFLATE + CRC32 прямо в C++20 рантайме (`gzip_compress()`, `gzip_decompress()`, `http_set_gzip(bool)`). Автоматически сжимает текстовые/JSON-ответы ≥ 1 КБ при наличии `Accept-Encoding: gzip` с заголовками `Content-Encoding: gzip` и `Vary: Accept-Encoding`.
-- **SSE (Server-Sent Events) и Chunked-стриминг:** `sse_event()`, `sse_response()`, `stream_response()` (`text/event-stream`, `X-Accel-Buffering: no`, `Transfer-Encoding: chunked`) + произвольные HTTP-статусы и MIME через `http_response($status, $contentType, $body)`.
-- **Встроенный мониторинг Prometheus `/metrics`:** атомарные счётчики `vphp_uptime_seconds`, `vphp_http_requests_total`, `vphp_http_errors_total`, `vphp_http_active_connections`, `vphp_http_request_duration_ms_sum`, `vphp_http_gzip_saved_bytes_total` + пользовательские метрики `metrics_inc()`, `metrics_gauge()`, `metrics_observe_ms()`, `metrics_export_prometheus()` и `http_enable_metrics(true)`.
-- **Шаблоны проектов и бенчмарки:** `vphpc init [dir] --template api|crud|ws|cli` и воспроизводимый [benchmarks/bench_vphp.php](./benchmarks/bench_vphp.php).
-
-### v1.4.0 — Драйверы и стандартный I/O (с полным tree-shaking)
-- **Нативный Redis RESP2/RESP3 TCP-клиент:** `redis_connect()`, `redis_cmd()`, `redis_get/set/del/exists/incr/expire()`, `redis_hget/hset()`, `redis_lpush/rpop()`, `redis_publish()` — авто-реконнект, `AUTH`, `SELECT`, ноль внешних зависимостей.
-- **Встроенный локальный SQL-движок + единый PDO API:** `pdo_connect("sqlite::memory:" | "sqlite:app.db" | "pgsql:...")`, `pdo_exec()`, `pdo_query()`, `pdo_query_one()`, `pdo_close()` с параметрами `?` / `$1`, `CREATE TABLE` / `INSERT` / `SELECT` (`WHERE`/`AND`/`ORDER BY`/`LIMIT`) / `UPDATE` / `DELETE`, атомарным сохранением на диск и прозрачным роутингом `pgsql:` в пул PostgreSQL.
-- **Универсальный HTTP-клиент:** `http_request($method, $url, $headers, $body, $timeoutMs)` и `http_request_async(...)` для всех методов (`GET/POST/PUT/PATCH/DELETE/HEAD/OPTIONS`).
-- **Стандартный файловый I/O:** `file_exists()`, `is_dir()`, `mkdir_p()`, `unlink()`, `file_get_contents()`, `file_put_contents()`.
-
-### v1.3.0 — PHP 8.x совместимость и DX CLI
-- **PHP 8.1–8.4:** `declare(strict_types=1)`, `namespace` / `use` + автозагрузка **PSR-4** из `composer.json`, чистые и backed **`enum`** (`Role::Admin->value`, `Role::cases()`), `match`, constructor property promotion + `readonly`, полноценные замыкания `function(...) use (...) { ... }`, `try / catch / finally`, null-safe `?->`, nullable `?T` и union-типы `T1|T2|null`.
-- **Stdlib:** `array_map`, `array_filter`, `array_reduce`, `array_key_exists`, `preg_match`, `preg_replace`, `strval/intval/floatval/boolval/intdiv`, `assert_eq`, `assert_true`.
-- **DX CLI:** `vphpc check` (с rustc-подобной подсветкой строки ошибки), `vphpc test`, `vphpc fmt`.
-
-### v1.2.0 — Архитектура по мотивам KPHP
-- **Pre-C++ статический type/semantic checker** (`src/typecheck.rs`) до запуска `g++`.
-- **Параллельная инкрементальная Multi-TU сборка** с FNV-1a хэш-кэшем (`--no-cache` для полной пересборки).
-- **Thread-local Request Memory Arena** (4 МБ slab + O(1) сброс на каждый запрос).
-- **Асинхронные Futures:** `fork()`, `wait()`, `wait_all()`, `http_get_async()`, `http_post_json_async()`.
-- **Рекурсивный `mixed` (`vphp::Value`)**, `json_parse()` / `json_stringify()`, битовые операторы, крипто/байтовые хелперы (`ord`, `chr`, `bin2hex`, `hex2bin`, `base64*`, `sha1_hex`, `hmac_sha1_hex`).
-- **PHP стектрейсы** (`php_backtrace()`), HTTP 500 guard и graceful shutdown (`SIGINT`/`SIGTERM`).
-
----
-
-## Пример Production-сервера на VPHP
-
+### REST API + Gzip + SSE + Prometheus `/metrics`
 ```php
 <?php
 declare(strict_types=1);
 
 enum Role: string {
     case Admin = "admin";
-    case User = "user";
+    case Member = "member";
 }
 
 function handle(string $method, string $path, string $body): string {
@@ -147,27 +133,108 @@ function handle(string $method, string $path, string $body): string {
     }
 
     if ($method === "GET" && $clean === "/events") {
-        $stream = sse_event("message", json_encode(["text" => "Hello via SSE!"]), "1");
+        $stream = sse_event("token", json_encode(["delta" => "Hello"]), "1")
+                . sse_event("token", json_encode(["delta" => " VPHP!"]), "2");
         return sse_response($stream);
     }
 
     metrics_inc("api_requests_total");
     return http_response(200, "application/json; charset=utf-8", json_encode([
-        "engine" => "VPHP v1.5.0",
+        "engine" => "VPHP v1.6.0",
         "path" => $clean,
     ]));
 }
 
 env_load(".env");
-http_set_gzip(true);
-http_enable_metrics(true); // Автоматически отдаёт Prometheus на GET /metrics
+http_set_gzip(true);          // Автосжатие JSON/текста >= 1 КБ
+http_enable_metrics(true);    // Включает GET /metrics для Prometheus
 vphp_http_serve(8080, "handle");
+```
+
+### Встроенный SQL/PDO + Redis + Async Futures
+```php
+<?php
+declare(strict_types=1);
+
+// 1. Встроенный SQL без установки SQLite/Postgres (или "pgsql:host=...;dbname=...")
+$db = pdo_connect("sqlite:app.vdb");
+pdo_exec($db, "CREATE TABLE IF NOT EXISTS users (id INT, name TEXT, score INT)");
+pdo_exec($db, "INSERT INTO users (id, name, score) VALUES (?, ?, ?)", ["1", "Alice", "150"]);
+$top = pdo_query_one($db, "SELECT name, score FROM users ORDER BY score DESC LIMIT 1");
+pdo_close($db);
+
+// 2. Нативный Redis RESP2/RESP3 клиент (0 внешних библиотек)
+if (redis_connect("127.0.0.1", 6379)) {
+    redis_set("top_user", $top["name"], 60);
+    echo "Cached: " . redis_get("top_user") . "\n";
+    redis_close();
+}
+
+// 3. Параллельные HTTP-запросы через Futures
+$f1 = http_request_async("GET", "https://api.example.com/a");
+$f2 = http_request_async("GET", "https://api.example.com/b");
+$results = wait_all([$f1, $f2]);
 ```
 
 ---
 
-## Документация и сборка релиза
+## IDE и LSP
 
-- **Подробное руководство по установке и запуску:** [SETUP_GUIDE.md](./SETUP_GUIDE.md)
-- **Релизные архивы:** `./package-release.ps1` (Windows) / `./package-release.sh` (Linux)
-- **Лицензия:** [LICENSE](./LICENSE) (Часть B — компилятор VPHP бесплатен и свободен для личного и коммерческого использования)
+VPHP поставляется со **встроенным Language Server (`vphpc lsp`)** и готовым расширением для **VS Code / Antigravity** в папке [editors/vscode-vphp](./editors/vscode-vphp) (**без `npm install`**):
+
+- **Живые диагностики** — ошибки лексера, парсера и typecheck подсвечиваются при наборе за ~2 мс.
+- **Автодополнение (180+ элементов)** — все встроенные функции рантайма (`pdo_*`, `redis_*`, `http_request*`, `gzip_*`, `sse_*`, `metrics_*`, `pg_*`, `ws_*`, `jwt_*`, `argon2_*`), ключевые слова PHP 8.x и символы документа.
+- **Hover-документация, Go-to-Definition (`F12`), Outline (`Ctrl+Shift+O`), форматирование (`Shift+Alt+F`)** и подсветка `vphp.cfg`.
+
+**Установка расширения:** скопируйте [editors/vscode-vphp](./editors/vscode-vphp) в `%USERPROFILE%\.vscode\extensions\vscode-vphp` (Windows) или `~/.vscode/extensions/vscode-vphp` (Linux/macOS) и перезагрузите редактор.
+
+---
+
+## CLI-команды
+
+| Команда | Описание |
+|---|---|
+| `vphpc init [dir] [--template api\|crud\|ws\|cli]` | Создать готовый стартовый проект |
+| `vphpc check [file.php]` | Мгновенная проверка синтаксиса, типов и ООП (без `g++`) |
+| `vphpc test [file.php\|dir]` | Нативный запуск всех юнит-тестов `test_*()` |
+| `vphpc fmt <file.php>` | Автоформатирование PHP-файла |
+| `vphpc lsp` | Запуск встроенного Language Server (JSON-RPC 2.0 stdio) |
+| `vphpc build [file.php] [--prod] [--target linux\|windows] [--no-cache]` | Инкрементальная Multi-TU сборка нативного бинарника |
+| `vphpc watch [file.php]` | Горячая пересборка при изменении `.php` / `vphp.cfg` / `.env` |
+| `vphpc run [file.php]` | Сборка и немедленный запуск |
+| `vphpc emit [file.php] [-o out.cpp]` | Генерация standalone C++20 исходника |
+
+---
+
+## Установка и сборка
+
+### Сборка из исходников
+Требуется **Rust (`cargo`)** и компилятор **C++20** (`g++` / MinGW-w64 на Windows; `g++` + `libssl-dev` на Linux):
+
+```bash
+cargo build --release
+```
+
+Готовый компилятор: `target/release/vphpc` (`target\release\vphpc.exe` на Windows).
+
+### Сборка релизных архивов для GitHub Releases
+- **Windows x64:** `./package-release.ps1` → создаёт `dist/vphp-v1.6.0-windows-x64.zip`, `dist/vphpc-v1.6.0-windows-x64.exe`, `dist/vscode-vphp-v1.6.0.zip`
+- **Linux x64:** `./package-release.sh` → создаёт `dist/vphp-v1.6.0-linux-x64.tar.gz`, `dist/vphpc-v1.6.0-linux-x64`, `dist/vscode-vphp-v1.6.0.zip`
+
+---
+
+## История версий
+
+- **`v1.6.0`** — Нативный LSP-сервер (`vphpc lsp`), готовое расширение VS Code / Antigravity (`editors/vscode-vphp`), подсветка `vphp.cfg`.
+- **`v1.5.0`** — Нативное zero-dep HTTP Gzip-сжатие, SSE и Chunked-стриминг, Prometheus `/metrics`, `http_response()`, шаблоны `vphpc init --template`, бенчмарки и логотип.
+- **`v1.4.0`** — Zero-dep Redis RESP2/RESP3 клиент, встроенный локальный SQL-движок + единый PDO API (`sqlite:` / `pgsql:`), универсальный `http_request()`/`http_request_async()`, стандартный файловый I/O.
+- **`v1.3.0`** — Совместимость с PHP 8.1–8.4 (`enum`, `namespace`/`use` + PSR-4, `readonly`, замыкания `use (...)`, `try/catch/finally`, `?->`, union/nullable типы), `vphpc check`, `vphpc test`, `vphpc fmt`.
+- **`v1.2.0`** — Архитектура по мотивам KPHP: статический `typecheck.rs`, параллельный Multi-TU кэш, 4 МБ Request Memory Arena, Futures (`fork`/`wait`/`wait_all`), рекурсивный `mixed`, PHP stacktrace, graceful shutdown.
+
+---
+
+## Документация и лицензия
+
+- **Подробное руководство:** [SETUP_GUIDE.md](./SETUP_GUIDE.md)
+- **Релизы:** https://github.com/KnopMops/vondic-new/releases/tag/vphpc
+- **Лицензия:** [LICENSE](./LICENSE) (Часть B — компилятор VPHP полностью бесплатен и свободен для личного и коммерческого использования)
