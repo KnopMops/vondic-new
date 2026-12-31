@@ -150,6 +150,7 @@ async function handlePushJob(job, offset) {
   if (subs.length === 0) return;
 
   const pushPayload = JSON.stringify({
+    username: job.username || '',
     title: job.title || 'Vondic',
     body: job.body || 'Новое сообщение',
     url: job.url || '/web',

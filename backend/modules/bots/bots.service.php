@@ -629,7 +629,7 @@ function bots_enqueue_update(string $botUsername, string $kind, string $chatId, 
         $sig = sha256_hex($rawObj . ":" . $sec);
         $envelope = "{\"update\":" . $rawObj . ",\"signature\":\"" . $sig . "\"}";
         kafka_publish("vondic.bot.webhooks", $botUsername, $envelope);
-        http_post_json($whUrl, $envelope);
+        http_post_json_async($whUrl, $envelope);
     }
 }
 

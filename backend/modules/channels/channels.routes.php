@@ -63,5 +63,8 @@ function channels_routes(Request $req): string {
     if (route_is($req, "POST", "/api/channels/analytics")) {
         return channels_controller_analytics($req);
     }
+    if (route_is($req, "POST", "/api/channels/discussion")) {
+        return channels_controller_set_discussion($req);
+    }
     return "";
 }

@@ -1,7 +1,8 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
-import { getActiveAccount } from './lib/accounts';
+import { getAccounts, getActiveAccount } from './lib/accounts';
 import { API_BASE } from './lib/config';
 import { syncGlobalPresence } from './lib/presence';
+import { cleanupStalePushIfLoggedOut } from './lib/push';
 
 // Code-splitting: every page loads lazily in its own JS chunk
 const LandingPage = lazy(() => import('./pages/LandingPage').then((m) => ({ default: m.LandingPage })));
@@ -105,6 +106,7 @@ export default function App() {
   // Keep user "Online" on ANY Vondic page (/, /settings, /setup, etc.), not only on /web!
   useEffect(() => {
     syncGlobalPresence(isWebAppRoute || pathname === '/support');
+    void cleanupStalePushIfLoggedOut(getAccounts().map((a) => a.username));
   }, [isWebAppRoute, pathname]);
 
   let content: ReactNode;

@@ -45,7 +45,7 @@ function channels_service_create(string $token, string $slug, string $title, str
 
 function channels_service_list(): string {
     $q = orm_table("channels");
-    $q->select("slug, title, description, avatar_url, owner, subscribers, verified, is_private");
+    $q->select("slug, title, description, avatar_url, owner, subscribers, verified, is_private, discussion_chat_id");
     $q->orderBy("subscribers", "DESC");
     $q->limit(50);
     return $q->selectJson();
@@ -976,4 +976,46 @@ function channels_service_analytics(string $token, string $slugRaw): string {
         . "\"total_comments\":" . to_string($comments) . ","
         . "\"er_percent\":" . to_string($erPct) . ","
         . "\"daily\":" . $daily . "}";
+}
+
+function channels_service_set_discussion(string $token, string $slugRaw, string $chatIdRaw, string $autoCreateRaw = "false"): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $slug = pg_ident($slugRaw);
+    $cq = orm_table("channels");
+    $cq->where("slug", $slug);
+    $cq->limit(1);
+    $ch = pg_first_row($cq->selectJson());
+    if ($ch["slug"] === "" || $ch["owner"] !== $me) {
+        return json_error("forbidden", "Только владелец канала может привязать чат обсуждений");
+    }
+    $cid = trim($chatIdRaw);
+    if ($autoCreateRaw === "true" || $autoCreateRaw === "1") {
+        $cid = gen_id("chat");
+        $ins = orm_table("chats");
+        $ins->insert([
+            "id" => $cid,
+            "title" => "Обсуждение: " . $ch["title"],
+            "description" => "Чат обсуждений канала @" . $slug,
+            "avatar_url" => $ch["avatar_url"],
+            "is_group" => "true",
+            "members" => "," . $me . ",",
+            "created_by" => $me,
+            "public_slug" => $slug . "_chat",
+            "created_at" => now_ms()
+        ]);
+        ws_broadcast("{\"event\":\"chat.new\",\"data\":" . json_ok([
+            "id" => $cid,
+            "title" => "Обсуждение: " . $ch["title"],
+            "is_group" => "true",
+            "members" => "," . $me . ",",
+            "created_by" => $me
+        ]) . "}");
+    }
+    $u = orm_table("channels");
+    $u->where("slug", $slug);
+    $u->update(["discussion_chat_id" => $cid]);
+    return json_ok(["slug" => $slug, "discussion_chat_id" => $cid]);
 }

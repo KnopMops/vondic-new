@@ -152,10 +152,10 @@ function chats_service_list(string $token): string {
         return json_error("unauthorized", "Требуется авторизация");
     }
     $q = orm_table("chats");
-    $q->select("id, title, description, avatar_url, wallpaper, accent_color, pinned, muted, is_group, members, created_by, created_at, invite_code, public_slug, admins, banned, slow_mode_sec, is_secret, ttl_seconds");
+    $q->select("id, title, description, avatar_url, wallpaper, accent_color, pinned, muted, archived, marked_unread, permissions_json, is_group, members, created_by, created_at, invite_code, public_slug, admins, banned, slow_mode_sec, is_secret, ttl_seconds");
     $q->whereLike("members", "," . $me . ",");
     $q->orderByRaw("pinned DESC, created_at DESC");
-    $q->limit(50);
+    $q->limit(80);
     return $q->selectJson();
 }
 
@@ -368,7 +368,8 @@ function chats_service_send_message(
     string $forwardedFrom = "",
     string $isE2ee = "false",
     int $scheduledAt = 0,
-    string $topicId = ""
+    string $topicId = "",
+    string $silentRaw = "false"
 ): string {
     $me = auth_get_user($token);
     if ($me === "") {
@@ -394,6 +395,12 @@ function chats_service_send_message(
                 return json_error("forbidden", "Вы заблокированы в этой группе");
             }
             $isGrp = ($chatRow["is_group"] === "t" || $chatRow["is_group"] === "true");
+            if ($isGrp) {
+                $grpErr = chats_check_group_restrictions($chatRow, $me, $text);
+                if ($grpErr !== "") {
+                    return json_error("forbidden", $grpErr);
+                }
+            }
             $slowSec = to_int($chatRow["slow_mode_sec"]);
             if ($isGrp && $slowSec > 0 && $chatRow["created_by"] !== $me && !str_contains($chatRow["admins"], "," . $me . ",")) {
                 $sk = "slow:" . $chatId . ":" . $me;
@@ -417,6 +424,7 @@ function chats_service_send_message(
     }
 
     $e2eeFlag = ($isE2ee === "true" || $isE2ee === "1") ? "true" : "false";
+    $silentFlag = ($silentRaw === "true" || $silentRaw === "1") ? "true" : "false";
     $safeText = ($e2eeFlag === "true") ? $text : sanitize_text($text);
     $safeTopicId = pg_ident(trim($topicId));
     $mentionsCsv = ($e2eeFlag === "true") ? "" : chats_extract_mentions($safeText);
@@ -424,6 +432,12 @@ function chats_service_send_message(
     $safeReplyAuthor = sanitize_text($replyAuthor);
     $safeReplyPreview = sanitize_text($replyPreview);
     $safeForwarded = sanitize_text($forwardedFrom);
+    if ($safeForwarded !== "") {
+        $fwdTarget = str_replace("@", "", $safeForwarded);
+        if (!privacy_can_forward_link($me, $fwdTarget)) {
+            $safeForwarded = "Скрытый автор";
+        }
+    }
     $mid = gen_id("msg");
     $ts = ($scheduledAt > now_ms()) ? $scheduledAt : now_ms();
     $expAt = ($chatTtl > 0) ? ($ts + ($chatTtl * 1000)) : 0;
@@ -441,6 +455,7 @@ function chats_service_send_message(
         "reply_preview" => $safeReplyPreview,
         "forwarded_from" => $safeForwarded,
         "pinned" => "false",
+        "silent" => $silentFlag,
         "read_by" => "," . $me . ",",
         "is_e2ee" => $e2eeFlag,
         "expires_at" => $expAt,
@@ -461,6 +476,7 @@ function chats_service_send_message(
         "reply_preview" => $safeReplyPreview,
         "forwarded_from" => $safeForwarded,
         "pinned" => "false",
+        "silent" => $silentFlag,
         "read_by" => "," . $me . ",",
         "is_e2ee" => $e2eeFlag,
         "expires_at" => $expAt,
@@ -472,7 +488,7 @@ function chats_service_send_message(
         kafka_publish("vondic.messages", $chatId, $json);
 
         // Mention alerts (@username)
-        if ($mentionsCsv !== "") {
+        if ($mentionsCsv !== "" && $silentFlag !== "true") {
             $mList = explode(",", $mentionsCsv);
             foreach ($mList as $mu) {
                 $muClean = trim($mu);
@@ -489,8 +505,8 @@ function chats_service_send_message(
             }
         }
 
-        // Отправляем VAPID Web Push всем участникам чата, кроме отправителя
-        if (!str_starts_with($chatId, "saved_")) {
+        // Отправляем VAPID Web Push всем участникам чата, кроме отправителя (если не Send Silently!)
+        if (!str_starts_with($chatId, "saved_") && $silentFlag !== "true") {
             $pq = orm_table("chats");
             $pq->select("members, title, is_group");
             $pq->where("id", $chatId);

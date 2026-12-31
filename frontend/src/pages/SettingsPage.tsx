@@ -944,7 +944,9 @@ export function SettingsPage({ onNavigate }: SettingsPageProps) {
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
+                      onClick={async () => {
+                        const remaining = getAccounts().filter((a) => a.username !== acc.username).map((a) => a.username);
+                        await unsubscribeWebPush(acc.token, remaining);
                         trpc.auth.logout.mutate({ token: acc.token }).catch(() => {});
                         removeAccount(acc.username);
                         setTick((t) => t + 1);

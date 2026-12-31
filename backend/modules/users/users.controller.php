@@ -38,3 +38,11 @@ function users_controller_setup(Request $req): string {
         trim($req->param("accent_color"))
     );
 }
+
+function users_controller_set_status(Request $req): string {
+    return users_service_set_emoji_status(
+        $req->token(),
+        trim($req->param("emoji_status")),
+        to_int($req->param("ttl_hours"))
+    );
+}

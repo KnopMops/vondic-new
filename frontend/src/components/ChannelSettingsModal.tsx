@@ -13,6 +13,7 @@ export interface EditableChannel {
   owner?: string;
   subscribers: string;
   is_private?: string;
+  discussion_chat_id?: string;
 }
 
 function SecureChannelPreview({ url, alt }: { url: string; alt: string }) {
@@ -502,6 +503,31 @@ export function ChannelSettingsModal({
                 className="rounded-xl bg-[#0077FF] px-3 py-1.5 text-xs font-medium text-white"
               >
                 Добавить
+              </button>
+            </div>
+
+            <div className="mt-3.5 border-t border-white/10 pt-3">
+              <div className={`mb-1.5 text-xs font-medium ${muted}`}>
+                Чат обсуждений канала: {channel.discussion_chat_id ? `привязан (${channel.discussion_chat_id})` : 'не привязан'}
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await fetch(`${API_BASE}/api/channels/discussion`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ token, slug: channel.slug, auto_create: 'true' }),
+                  });
+                  const d = await res.json();
+                  if (d.error) toast.error(d.message);
+                  else {
+                    onUpdated({ ...channel, discussion_chat_id: d.discussion_chat_id });
+                    toast.success('Группа обсуждений создана и привязана к каналу!');
+                  }
+                }}
+                className="w-full rounded-xl bg-[#10B981]/20 py-2 text-xs font-semibold text-[#34D399] hover:bg-[#10B981]/30"
+              >
+                {channel.discussion_chat_id ? 'Пересоздать группу обсуждений' : 'Создать и привязать чат обсуждений'}
               </button>
             </div>
           </div>

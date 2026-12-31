@@ -14,7 +14,10 @@ function privacy_routes(Request $req): string {
             trim($req->param("privacy_calls")),
             trim($req->param("privacy_avatar")),
             trim($req->param("notif_sound")),
-            trim($req->param("notif_mute_until"))
+            trim($req->param("notif_mute_until")),
+            trim($req->param("privacy_forward")),
+            trim($req->param("privacy_exceptions_json")),
+            trim($req->param("inactivity_months"))
         );
     }
     if (route_is($req, "POST", "/api/privacy/block")) {

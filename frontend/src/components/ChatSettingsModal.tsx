@@ -45,6 +45,9 @@ export interface EditableChat {
   accent_color?: string;
   pinned?: string;
   muted?: string;
+  archived?: string;
+  marked_unread?: string;
+  permissions_json?: string;
   is_group: string;
   members?: string;
   created_by?: string;
@@ -162,6 +165,21 @@ export function ChatSettingsModal({
   const [botUsername, setBotUsername] = useState('');
   const [botAsAdmin, setBotAsAdmin] = useState(true);
   const [safetyFp, setSafetyFp] = useState<{ emojis: string[]; hexBlocks: string[]; qrSvg: string } | null>(null);
+  const [perms, setPerms] = useState<{ allow_media: boolean; allow_stickers: boolean; allow_links: boolean }>(() => {
+    try {
+      const p = JSON.parse(chat.permissions_json || '{}');
+      return {
+        allow_media: p.allow_media !== 'false',
+        allow_stickers: p.allow_stickers !== 'false',
+        allow_links: p.allow_links !== 'false',
+      };
+    } catch {
+      return { allow_media: true, allow_stickers: true, allow_links: true };
+    }
+  });
+  const [auditLogs, setAuditLogs] = useState<Array<{ id: string; actor: string; action: string; target: string; details: string; created_at: string }>>([]);
+  const [muteTarget, setMuteTarget] = useState('');
+  const [muteHours, setMuteHours] = useState(1);
   const [saving, setSaving] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
@@ -170,6 +188,21 @@ export function ChatSettingsModal({
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
+
+  useEffect(() => {
+    if (tab === 'members' && isGroup) {
+      fetch(`${API_BASE}/api/chats/audit`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token, chat_id: chat.id }),
+      })
+        .then((r) => r.json())
+        .then((d) => {
+          if (Array.isArray(d)) setAuditLogs(d);
+        })
+        .catch(() => {});
+    }
+  }, [tab, isGroup, chat.id, token]);
 
   useEffect(() => {
     if (!isSecret) return;
@@ -687,29 +720,50 @@ export function ChatSettingsModal({
                 {mediaSubTab === 'media' && (
                   imgs.length === 0 ? (
                     <div className={`py-8 text-center text-xs ${mutedTxt}`}>Нет фото и видео</div>
-                  ) : (
-                    <div className="grid grid-cols-3 gap-1.5">
-                      {imgs.map((m) => {
-                        const raw = m.text.startsWith('[image:')
-                          ? m.text.slice(7, -1)
-                          : m.text.startsWith('[album:')
-                            ? m.text.slice(7, -1).split(',')[0]
-                            : '';
-                        return raw ? (
-                          <button
-                            key={m.id}
-                            type="button"
-                            onClick={() => downloadSecureMedia(raw)}
-                            className="block overflow-hidden rounded-xl bg-black/30"
-                          >
-                            <SecureThumb rawUrl={raw} className="h-24 w-full object-cover" />
-                          </button>
-                        ) : (
-                          <div key={m.id} className="flex h-24 items-center justify-center rounded-xl bg-white/5 text-[11px]">🎬 Видео</div>
-                        );
-                      })}
-                    </div>
-                  )
+                  ) : (() => {
+                    const groups = new Map<string, typeof imgs>();
+                    for (const m of imgs) {
+                      const d = new Date(Number(m.ts || 0));
+                      const label = Number.isFinite(d.getTime())
+                        ? d.toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })
+                        : 'Медиа';
+                      const arr = groups.get(label) || [];
+                      arr.push(m);
+                      groups.set(label, arr);
+                    }
+                    return (
+                      <div className="space-y-3">
+                        {Array.from(groups.entries()).map(([monthLabel, list]) => (
+                          <div key={monthLabel}>
+                            <div className={`mb-1.5 text-[10px] font-semibold uppercase tracking-wider ${mutedTxt}`}>
+                              {monthLabel} ({list.length})
+                            </div>
+                            <div className="grid grid-cols-3 gap-1.5">
+                              {list.map((m) => {
+                                const raw = m.text.startsWith('[image:')
+                                  ? m.text.slice(7, -1).split('|')[0]
+                                  : m.text.startsWith('[album:')
+                                    ? m.text.slice(7, -1).split('|')[0].split(',')[0]
+                                    : '';
+                                return raw ? (
+                                  <button
+                                    key={m.id}
+                                    type="button"
+                                    onClick={() => downloadSecureMedia(raw)}
+                                    className="block overflow-hidden rounded-xl bg-black/30"
+                                  >
+                                    <SecureThumb rawUrl={raw} className="h-24 w-full object-cover" />
+                                  </button>
+                                ) : (
+                                  <div key={m.id} className="flex h-24 items-center justify-center rounded-xl bg-white/5 text-[11px]">🎬 Видео</div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })()
                 )}
 
                 {mediaSubTab === 'files' && (
@@ -1040,9 +1094,188 @@ export function ChatSettingsModal({
                     <input type="checkbox" checked={botAsAdmin} onChange={(e) => setBotAsAdmin(e.target.checked)} />
                     <span>Выдать права модератора (удаление сообщений / кик)</span>
                   </label>
+
+                  {/* Granular Group Permissions */}
+                  <div className="mt-3.5 space-y-1.5 border-t border-white/10 pt-3">
+                    <div className="text-xs font-semibold">Права участников группы</div>
+                    {(
+                      [
+                        ['allow_media', 'Отправка медиа и файлов'],
+                        ['allow_stickers', 'Стикеры и GIF'],
+                        ['allow_links', 'Отправка ссылок'],
+                      ] as const
+                    ).map(([k, lbl]) => (
+                      <label key={k} className="flex items-center justify-between text-[11px]">
+                        <span>{lbl}</span>
+                        <input
+                          type="checkbox"
+                          checked={perms[k]}
+                          onChange={async (e) => {
+                            const next = { ...perms, [k]: e.target.checked };
+                            setPerms(next);
+                            const payloadJson = JSON.stringify({
+                              allow_media: next.allow_media ? 'true' : 'false',
+                              allow_stickers: next.allow_stickers ? 'true' : 'false',
+                              allow_links: next.allow_links ? 'true' : 'false',
+                            });
+                            await fetch(`${API_BASE}/api/chats/permissions`, {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ token, chat_id: chat.id, permissions_json: payloadJson }),
+                            });
+                            onUpdated({ ...chat, permissions_json: payloadJson });
+                            toast.success('Права участников обновлены');
+                          }}
+                        />
+                      </label>
+                    ))}
+                  </div>
+
+                  {/* Temporary Mute */}
+                  <div className="mt-3.5 space-y-2 border-t border-white/10 pt-3">
+                    <div className="text-xs font-semibold">Временный мут участника</div>
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        value={muteTarget}
+                        onChange={(e) => setMuteTarget(e.target.value)}
+                        placeholder="@username"
+                        className={`flex-1 rounded-xl border px-2.5 py-1.5 text-xs ${inputCls}`}
+                      />
+                      <select
+                        value={muteHours}
+                        onChange={(e) => setMuteHours(Number(e.target.value))}
+                        className={`rounded-xl border px-2 py-1.5 text-xs ${inputCls}`}
+                      >
+                        <option value={1}>1 час</option>
+                        <option value={24}>24 часа</option>
+                        <option value={168}>7 дней</option>
+                        <option value={0}>Снять мут</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!muteTarget.trim()) return;
+                          const r = await fetch(`${API_BASE}/api/chats/mute`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                              token,
+                              chat_id: chat.id,
+                              username: muteTarget.trim(),
+                              duration_sec: String(muteHours * 3600),
+                            }),
+                          });
+                          const d = await r.json();
+                          if (d.error) toast.error(d.message);
+                          else {
+                            toast.success(muteHours > 0 ? `@${d.username} в муте на ${muteHours} ч.` : `Мут снят с @${d.username}`);
+                            setMuteTarget('');
+                          }
+                        }}
+                        className="rounded-xl bg-amber-500/20 px-2.5 py-1.5 text-xs font-medium text-amber-300"
+                      >
+                        OK
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Recent Actions Audit Log */}
+                  {auditLogs.length > 0 && (
+                    <div className="mt-3.5 space-y-1.5 border-t border-white/10 pt-3">
+                      <div className="text-xs font-semibold">Журнал действий админов (Recent Actions)</div>
+                      <div className="max-h-32 space-y-1 overflow-y-auto text-[11px]">
+                        {auditLogs.slice(0, 12).map((a) => (
+                          <div key={a.id} className="rounded-lg bg-white/[0.04] px-2 py-1">
+                            <span className="font-semibold text-[#4F9EFF]">@{a.actor}</span> · {a.action}
+                            {a.target ? ` (@${a.target})` : ''} {a.details ? `— ${a.details}` : ''}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </>
+          )}
+
+          {tab === 'info' && !isSaved && (
+            <div className="mt-3 space-y-2.5 rounded-2xl border border-white/[0.08] bg-black/15 p-3">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-medium">
+                  <Clock className="h-3.5 w-3.5 text-[#4F9EFF]" />
+                  <span>Автоудаление сообщений</span>
+                </span>
+                <select
+                  value={ttlSec}
+                  onChange={async (e) => {
+                    const sec = Number(e.target.value);
+                    setTtlSec(sec);
+                    await fetch(`${API_BASE}/api/chats/ttl`, {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ token, chat_id: chat.id, ttl_seconds: String(sec) }),
+                    });
+                    onUpdated({ ...chat, ttl_seconds: String(sec) });
+                    toast.success(sec > 0 ? 'Таймер автоудаления обновлён' : 'Автоудаление выключено');
+                  }}
+                  className={`rounded-lg border px-2 py-1 text-xs ${inputCls}`}
+                >
+                  <option value={0}>Выкл</option>
+                  <option value={60}>1 мин (секрет)</option>
+                  <option value={86400}>24 часа</option>
+                  <option value={604800}>7 дней</option>
+                  <option value={2592000}>30 дней</option>
+                </select>
+              </div>
+              <div className="flex flex-wrap gap-1.5 pt-1 text-[11px]">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const nextArch = !(chat.archived === 't' || chat.archived === 'true');
+                    await fetch(`${API_BASE}/api/chats/archive`, {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ token, chat_id: chat.id, archived: nextArch ? 'true' : 'false' }),
+                    });
+                    onUpdated({ ...chat, archived: nextArch ? 'true' : 'false' });
+                    toast.success(nextArch ? 'Чат перенесён в Архив' : 'Чат возвращён из Архива');
+                  }}
+                  className="rounded-lg bg-white/[0.07] px-2.5 py-1.5 hover:bg-white/[0.12]"
+                >
+                  {chat.archived === 't' || chat.archived === 'true' ? 'Разархивировать' : 'В архив'}
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await fetch(`${API_BASE}/api/chats/mark-unread`, {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ token, chat_id: chat.id, unread: 'true' }),
+                    });
+                    onUpdated({ ...chat, marked_unread: 'true' });
+                    toast.info('Помечено как непрочитанное');
+                  }}
+                  className="rounded-lg bg-white/[0.07] px-2.5 py-1.5 hover:bg-white/[0.12]"
+                >
+                  Пометить непрочитанным
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await fetch(`${API_BASE}/api/chats/clear-history`, {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ token, chat_id: chat.id }),
+                    });
+                    toast.success('История сообщений очищена');
+                  }}
+                  className="rounded-lg bg-red-500/15 px-2.5 py-1.5 text-red-400 hover:bg-red-500/25"
+                >
+                  Очистить историю
+                </button>
+              </div>
+            </div>
           )}
 
           {tab === 'info' && isSecret && safetyFp && (

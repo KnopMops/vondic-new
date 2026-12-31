@@ -60,21 +60,26 @@ function push_service_subscribe(string $token, string $endpoint, string $p256dh,
 }
 
 function push_service_unsubscribe(string $token, string $endpoint): string {
-    $me = auth_get_user($token);
+    $me = ($token !== "") ? auth_get_user($token) : "";
+    $cleanEndpoint = trim($endpoint);
+
+    // Allow unsubscribing a specific cryptographic push endpoint even after logout / session expiry
+    if ($cleanEndpoint !== "" && str_starts_with($cleanEndpoint, "https://")) {
+        $d = orm_table("push_subscriptions");
+        if ($me !== "") {
+            $d->where("username", $me);
+        }
+        $d->where("endpoint", $cleanEndpoint);
+        $d->delete();
+        return json_ok(["unsubscribed" => "true"]);
+    }
+
     if ($me === "") {
         return json_error("unauthorized", "Требуется авторизация");
     }
-    $cleanEndpoint = trim($endpoint);
-    if ($cleanEndpoint !== "") {
-        $d = orm_table("push_subscriptions");
-        $d->where("username", $me);
-        $d->where("endpoint", $cleanEndpoint);
-        $d->delete();
-    } else {
-        $d = orm_table("push_subscriptions");
-        $d->where("username", $me);
-        $d->delete();
-    }
+    $d = orm_table("push_subscriptions");
+    $d->where("username", $me);
+    $d->delete();
     return json_ok(["unsubscribed" => "true"]);
 }
 
@@ -82,6 +87,19 @@ function push_service_unsubscribe(string $token, string $endpoint): string {
 function push_notify_user(string $targetUsername, string $title, string $body, string $url = "/web", string $tag = "vondic-msg"): int {
     $user = trim($targetUsername);
     if ($user === "" || env_get("VAPID_PUBLIC_KEY") === "") {
+        return 0;
+    }
+
+    // Never push to a user who has zero active authenticated sessions!
+    $sq = orm_table("sessions");
+    $sq->select("token");
+    $sq->where("username", $user);
+    $sq->limit(1);
+    $sess = pg_first_row($sq->selectJson());
+    if ($sess["token"] === "") {
+        $cleanSub = orm_table("push_subscriptions");
+        $cleanSub->where("username", $user);
+        $cleanSub->delete();
         return 0;
     }
 

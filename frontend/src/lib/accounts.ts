@@ -1,3 +1,5 @@
+import { cleanupStalePushIfLoggedOut, syncSwAuthState } from './push';
+
 export interface VondicAccount {
   id: string;
   username: string;
@@ -43,6 +45,7 @@ export function addAccount(acc: VondicAccount): { ok: boolean; error?: string } 
   }
   localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(list));
   localStorage.setItem(ACTIVE_KEY, acc.username);
+  void syncSwAuthState(list.map((a) => a.username));
   return { ok: true };
 }
 
@@ -63,4 +66,5 @@ export function removeAccount(username: string): void {
       localStorage.removeItem(ACTIVE_KEY);
     }
   }
+  void cleanupStalePushIfLoggedOut(list.map((a) => a.username));
 }

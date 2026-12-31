@@ -1,5 +1,57 @@
 import { API_BASE } from './config';
 
+const AUTH_META_CACHE = 'vondic-sw-meta';
+const AUTH_META_KEY = '/__vondic_auth_state__';
+
+export async function syncSwAuthState(usernames: string[]): Promise<void> {
+  const clean = usernames.filter((u) => typeof u === 'string' && u.trim().length > 0);
+  try {
+    if (typeof caches !== 'undefined') {
+      const cache = await caches.open(AUTH_META_CACHE);
+      await cache.put(
+        AUTH_META_KEY,
+        new Response(JSON.stringify({ users: clean, updatedAt: Date.now() }), {
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+    }
+  } catch {
+    // ignore
+  }
+  try {
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && navigator.serviceWorker.controller) {
+      navigator.serviceWorker.controller.postMessage({ type: 'VONDIC_AUTH_SYNC', users: clean });
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export async function cleanupStalePushIfLoggedOut(usernames: string[]): Promise<void> {
+  await syncSwAuthState(usernames);
+  if (usernames.length > 0) return;
+  try {
+    if (typeof navigator !== 'undefined' && 'clearAppBadge' in navigator) {
+      await (navigator as unknown as { clearAppBadge: () => Promise<void> }).clearAppBadge().catch(() => {});
+    }
+    if (!isWebPushSupported()) return;
+    const reg = await navigator.serviceWorker.getRegistration();
+    const sub = await reg?.pushManager.getSubscription();
+    if (!sub) return;
+    const endpoint = sub.endpoint || '';
+    await sub.unsubscribe().catch(() => {});
+    if (endpoint) {
+      await fetch(`${API_BASE}/api/push/unsubscribe`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ endpoint }),
+      }).catch(() => {});
+    }
+  } catch {
+    // ignore
+  }
+}
+
 function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
   const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
@@ -136,12 +188,19 @@ export async function syncExistingWebPush(token: string): Promise<boolean> {
   }
 }
 
-export async function unsubscribeWebPush(token: string): Promise<void> {
+export async function unsubscribeWebPush(token: string, remainingUsernames: string[] = []): Promise<void> {
+  await syncSwAuthState(remainingUsernames);
   try {
+    if (remainingUsernames.length === 0 && typeof navigator !== 'undefined' && 'clearAppBadge' in navigator) {
+      await (navigator as unknown as { clearAppBadge: () => Promise<void> }).clearAppBadge().catch(() => {});
+    }
     const reg = await getSwRegistration();
     const sub = await reg?.pushManager.getSubscription();
     const endpoint = sub?.endpoint || '';
-    if (sub) await sub.unsubscribe().catch(() => {});
+    // Always delete this user+endpoint from backend; if no logged-in accounts remain, also drop browser PushManager sub
+    if (sub && remainingUsernames.length === 0) {
+      await sub.unsubscribe().catch(() => {});
+    }
     await fetch(`${API_BASE}/api/push/unsubscribe`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

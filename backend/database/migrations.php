@@ -289,5 +289,25 @@ function db_migrate(): void {
         log_info("Миграция v23_security_e2ee_totp_passkeys_qr применена");
     }
 
+    if (!db_migration_applied("v24_telegram_parity")) {
+        pg_sql("ALTER TABLE chats ADD COLUMN IF NOT EXISTS archived BOOLEAN NOT NULL DEFAULT FALSE");
+        pg_sql("ALTER TABLE chats ADD COLUMN IF NOT EXISTS marked_unread BOOLEAN NOT NULL DEFAULT FALSE");
+        pg_sql("ALTER TABLE chats ADD COLUMN IF NOT EXISTS permissions_json TEXT NOT NULL DEFAULT '{}'");
+        pg_sql("ALTER TABLE messages ADD COLUMN IF NOT EXISTS silent BOOLEAN NOT NULL DEFAULT FALSE");
+        pg_sql("CREATE TABLE IF NOT EXISTS chat_mutes (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, username TEXT NOT NULL, muted_until BIGINT NOT NULL, reason TEXT NOT NULL DEFAULT '', muted_by TEXT NOT NULL, created_at BIGINT NOT NULL)");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_chat_mutes_lookup ON chat_mutes (chat_id, username)");
+        pg_sql("CREATE TABLE IF NOT EXISTS chat_audit_log (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL DEFAULT '', details TEXT NOT NULL DEFAULT '', created_at BIGINT NOT NULL)");
+        pg_sql("CREATE INDEX IF NOT EXISTS idx_chat_audit_chat ON chat_audit_log (chat_id, created_at DESC)");
+        pg_sql("ALTER TABLE channels ADD COLUMN IF NOT EXISTS discussion_chat_id TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE chat_folders ADD COLUMN IF NOT EXISTS share_code TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS emoji_status TEXT NOT NULL DEFAULT ''");
+        pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS emoji_status_until BIGINT NOT NULL DEFAULT 0");
+        pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS inactivity_months INT NOT NULL DEFAULT 0");
+        pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS privacy_forward TEXT NOT NULL DEFAULT 'everyone'");
+        pg_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS privacy_exceptions_json TEXT NOT NULL DEFAULT '{}'");
+        db_migration_mark("v24_telegram_parity");
+        log_info("Миграция v24_telegram_parity применена");
+    }
+
     log_info("Схема PostgreSQL актуальна (versioned migrations)");
 }

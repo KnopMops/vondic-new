@@ -93,5 +93,32 @@ function chats_routes(Request $req): string {
     if (route_is($req, "DELETE", "/api/chats/topics") || route_is($req, "POST", "/api/chats/topics/delete")) {
         return chats_controller_delete_topic($req);
     }
+    if (route_is($req, "POST", "/api/chats/archive")) {
+        return chats_controller_archive($req);
+    }
+    if (route_is($req, "POST", "/api/chats/mark-unread")) {
+        return chats_controller_mark_unread($req);
+    }
+    if (route_is($req, "POST", "/api/chats/clear-history")) {
+        return chats_controller_clear_history($req);
+    }
+    if (route_is($req, "POST", "/api/chats/messages/bulk-delete")) {
+        return chats_controller_bulk_delete($req);
+    }
+    if (route_is($req, "POST", "/api/chats/messages/checklist-toggle")) {
+        return chats_controller_checklist_toggle($req);
+    }
+    if (route_is($req, "POST", "/api/chats/permissions")) {
+        return chats_controller_set_permissions($req);
+    }
+    if (route_is($req, "POST", "/api/chats/mute")) {
+        return chats_controller_mute_member($req);
+    }
+    if (route_is($req, "POST", "/api/chats/mutes")) {
+        return chats_controller_list_mutes($req);
+    }
+    if (route_is($req, "POST", "/api/chats/audit")) {
+        return chats_controller_audit_log($req);
+    }
     return "";
 }

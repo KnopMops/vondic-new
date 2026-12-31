@@ -12,5 +12,11 @@ function folders_routes(Request $req): string {
     if (route_is($req, "DELETE", "/api/folders")) {
         return folders_service_delete($req->token(), trim($req->param("id")));
     }
+    if (route_is($req, "POST", "/api/folders/share")) {
+        return folders_service_share($req->token(), trim($req->param("id")));
+    }
+    if (route_is($req, "POST", "/api/folders/import")) {
+        return folders_service_import($req->token(), trim($req->param("code")));
+    }
     return "";
 }

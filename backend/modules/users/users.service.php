@@ -46,6 +46,12 @@ function users_service_get_profile(string $username, bool $includePrivate = fals
     $hideOnline = (!$includePrivate && !privacy_can_see_online($viewer, $u["username"])) ? "true" : "false";
     $roleOut = ($u["role"] === "admin") ? "admin" : "user";
 
+    $emojiStatus = $u["emoji_status"];
+    $emojiUntil = to_int($u["emoji_status_until"]);
+    if ($emojiUntil > 0 && $emojiUntil < now_ms()) {
+        $emojiStatus = "";
+    }
+
     return json_ok([
         "id" => $u["id"],
         "username" => $u["username"],
@@ -54,6 +60,9 @@ function users_service_get_profile(string $username, bool $includePrivate = fals
         "avatar_url" => $avatarOut,
         "email" => $emailOut,
         "role" => $roleOut,
+        "emoji_status" => $emojiStatus,
+        "emoji_status_until" => to_string($emojiUntil),
+        "inactivity_months" => ($u["inactivity_months"] !== "") ? $u["inactivity_months"] : "0",
         "theme" => $u["theme"],
         "accent_color" => $u["accent_color"],
         "two_fa_enabled" => $u["two_fa_enabled"],
@@ -109,4 +118,25 @@ function users_service_complete_setup(
         "setup_complete" => "true"
     ]);
     return users_service_get_profile($username, true);
+}
+
+function users_service_set_emoji_status(string $token, string $emojiRaw, int $ttlHours = 0): string {
+    $me = auth_get_user($token);
+    if ($me === "") {
+        return json_error("unauthorized", "Требуется авторизация");
+    }
+    $emoji = trim($emojiRaw);
+    if (strlen($emoji) > 16) {
+        $emoji = substr($emoji, 0, 16);
+    }
+    $until = ($emoji !== "" && $ttlHours > 0) ? (now_ms() + ($ttlHours * 3600000)) : 0;
+    $u = orm_table("users");
+    $u->where("username", $me);
+    $u->update([
+        "emoji_status" => $emoji,
+        "emoji_status_until" => to_string($until)
+    ]);
+    $out = json_ok(["username" => $me, "emoji_status" => $emoji, "emoji_status_until" => to_string($until)]);
+    ws_broadcast("{\"event\":\"user.status_updated\",\"data\":" . $out . "}");
+    return $out;
 }

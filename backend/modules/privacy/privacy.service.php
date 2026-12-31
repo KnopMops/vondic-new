@@ -34,6 +34,42 @@ function privacy_are_contacts(string $a, string $b): bool {
     return $r2["id"] !== "";
 }
 
+function privacy_check_exception(string $exceptionsJson, string $key, string $viewer): string {
+    if ($exceptionsJson === "" || $exceptionsJson === "{}" || $viewer === "") {
+        return "";
+    }
+    $ex = json_decode($exceptionsJson);
+    $allowCsv = "," . str_replace(" ", "", str_replace("@", "", $ex[$key . "_allow"])) . ",";
+    if (str_contains($allowCsv, "," . $viewer . ",")) {
+        return "allow";
+    }
+    $denyCsv = "," . str_replace(" ", "", str_replace("@", "", $ex[$key . "_deny"])) . ",";
+    if (str_contains($denyCsv, "," . $viewer . ",")) {
+        return "deny";
+    }
+    return "";
+}
+
+function privacy_can_forward_link(string $viewer, string $target): bool {
+    if ($target === "" || $viewer === $target) {
+        return true;
+    }
+    $uq = orm_table("users");
+    $uq->select("privacy_forward, privacy_exceptions_json");
+    $uq->where("username", $target);
+    $uq->limit(1);
+    $u = pg_first_row($uq->selectJson());
+    if ($u["privacy_forward"] === "") {
+        return true;
+    }
+    $ov = privacy_check_exception($u["privacy_exceptions_json"], "forward", $viewer);
+    if ($ov === "allow") { return true; }
+    if ($ov === "deny") { return false; }
+    if ($u["privacy_forward"] === "nobody") { return false; }
+    if ($u["privacy_forward"] === "contacts") { return privacy_are_contacts($viewer, $target); }
+    return true;
+}
+
 function privacy_can_see_online(string $viewer, string $target): bool {
     if ($target === "") {
         return false;
@@ -45,10 +81,13 @@ function privacy_can_see_online(string $viewer, string $target): bool {
         return false;
     }
     $uq = orm_table("users");
-    $uq->select("privacy_last_seen");
+    $uq->select("privacy_last_seen, privacy_exceptions_json");
     $uq->where("username", $target);
     $uq->limit(1);
     $u = pg_first_row($uq->selectJson());
+    $ov = privacy_check_exception($u["privacy_exceptions_json"], "last_seen", $viewer);
+    if ($ov === "allow") { return true; }
+    if ($ov === "deny") { return false; }
     $rule = $u["privacy_last_seen"];
     if ($rule === "nobody") {
         return false;
@@ -129,10 +168,16 @@ function privacy_can_interact(string $sender, string $target, string $kind): str
         return "Пользователь ограничил взаимодействие с вами";
     }
     $uq = orm_table("users");
-    $uq->select("privacy_messages, privacy_calls");
+    $uq->select("privacy_messages, privacy_calls, privacy_exceptions_json");
     $uq->where("username", $target);
     $uq->limit(1);
     $u = pg_first_row($uq->selectJson());
+    $exKey = ($kind === "call") ? "calls" : "messages";
+    $ov = privacy_check_exception($u["privacy_exceptions_json"], $exKey, $sender);
+    if ($ov === "allow") { return ""; }
+    if ($ov === "deny") {
+        return ($kind === "call") ? "Пользователь ограничил вам звонки" : "Пользователь ограничил вам отправку сообщений";
+    }
     $rule = ($kind === "call") ? $u["privacy_calls"] : $u["privacy_messages"];
     if ($rule === "nobody") {
         return ($kind === "call") ? "Пользователь запретил входящие звонки" : "Пользователь запретил личные сообщения";
@@ -149,7 +194,7 @@ function privacy_service_get(string $token): string {
         return json_error("unauthorized", "Требуется авторизация");
     }
     $q = orm_table("users");
-    $q->select("privacy_last_seen, privacy_messages, privacy_calls, privacy_avatar, notif_sound, notif_mute_until");
+    $q->select("privacy_last_seen, privacy_messages, privacy_calls, privacy_avatar, privacy_forward, privacy_exceptions_json, inactivity_months, notif_sound, notif_mute_until");
     $q->where("username", $me);
     $q->limit(1);
     $u = pg_first_row($q->selectJson());
@@ -165,6 +210,9 @@ function privacy_service_get(string $token): string {
         "privacy_messages" => ($u["privacy_messages"] !== "") ? $u["privacy_messages"] : "everyone",
         "privacy_calls" => ($u["privacy_calls"] !== "") ? $u["privacy_calls"] : "everyone",
         "privacy_avatar" => ($u["privacy_avatar"] !== "") ? $u["privacy_avatar"] : "everyone",
+        "privacy_forward" => ($u["privacy_forward"] !== "") ? $u["privacy_forward"] : "everyone",
+        "privacy_exceptions_json" => ($u["privacy_exceptions_json"] !== "") ? $u["privacy_exceptions_json"] : "{}",
+        "inactivity_months" => ($u["inactivity_months"] !== "") ? $u["inactivity_months"] : "0",
         "notif_sound" => ($u["notif_sound"] === "f" || $u["notif_sound"] === "false") ? "false" : "true",
         "notif_mute_until" => ($u["notif_mute_until"] !== "") ? $u["notif_mute_until"] : "0"
     ]) . ",\"blocked\":" . $blockedJson . "}";
@@ -177,7 +225,10 @@ function privacy_service_update(
     string $calls,
     string $avatar,
     string $notifSound,
-    string $muteUntil
+    string $muteUntil,
+    string $forward = "everyone",
+    string $exceptionsJson = "",
+    string $inactivityMonths = ""
 ): string {
     $me = auth_get_user($token);
     if ($me === "") {
@@ -187,25 +238,41 @@ function privacy_service_update(
     $ms = ($messages === "contacts" || $messages === "nobody") ? $messages : "everyone";
     $cs = ($calls === "contacts" || $calls === "nobody") ? $calls : "everyone";
     $av = ($avatar === "contacts" || $avatar === "nobody") ? $avatar : "everyone";
+    $fw = ($forward === "contacts" || $forward === "nobody") ? $forward : "everyone";
     $snd = ($notifSound === "false" || $notifSound === "0") ? "false" : "true";
     $mu = ($muteUntil !== "") ? to_int($muteUntil) : 0;
+    $inact = ($inactivityMonths !== "") ? to_int($inactivityMonths) : 0;
+    if ($inact !== 3 && $inact !== 6 && $inact !== 12) {
+        $inact = 0;
+    }
 
-    $u = orm_table("users");
-    $u->where("username", $me);
-    $u->update([
+    $upd = [
         "privacy_last_seen" => $ls,
         "privacy_messages" => $ms,
         "privacy_calls" => $cs,
         "privacy_avatar" => $av,
+        "privacy_forward" => $fw,
         "notif_sound" => $snd,
         "notif_mute_until" => $mu
-    ]);
+    ];
+    if (trim($exceptionsJson) !== "") {
+        $upd["privacy_exceptions_json"] = trim($exceptionsJson);
+    }
+    if ($inactivityMonths !== "") {
+        $upd["inactivity_months"] = to_string($inact);
+    }
+
+    $u = orm_table("users");
+    $u->where("username", $me);
+    $u->update($upd);
     ws_broadcast("{\"event\":\"presence.refresh\",\"data\":{\"username\":\"" . $me . "\"}}");
     return json_ok([
         "privacy_last_seen" => $ls,
         "privacy_messages" => $ms,
         "privacy_calls" => $cs,
         "privacy_avatar" => $av,
+        "privacy_forward" => $fw,
+        "inactivity_months" => to_string($inact),
         "notif_sound" => $snd,
         "notif_mute_until" => $mu
     ]);

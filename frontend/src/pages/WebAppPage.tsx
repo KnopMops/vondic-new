@@ -132,7 +132,21 @@ import {
 } from '../components/VondicV2Overlays';
 import { createVideoBackgroundProcessor, type ProcessedVideoTrack, type VideoBgMode } from '../lib/videoEffects';
 import { VondicCallRecorder } from '../lib/callRecorder';
-import { syncExistingWebPush } from '../lib/push';
+import {
+  PhotoEditorModal,
+  GlobalAudioPlayerBar,
+  CreateChecklistModal,
+  ShareContactModal,
+  AppPasscodeLockOverlay,
+  type GlobalAudioTrack,
+} from '../components/TelegramParityModals';
+import {
+  getPasscodeTimeoutMin,
+  isAppLocked,
+  isPasscodeEnabled,
+  lockAppNow,
+} from '../lib/appPasscode';
+import { syncExistingWebPush, unsubscribeWebPush } from '../lib/push';
 import {
   notifyIncomingMessage,
   notifyIncomingCall,
@@ -187,6 +201,9 @@ interface ChatItem {
   accent_color?: string;
   pinned?: string;
   muted?: string;
+  archived?: string;
+  marked_unread?: string;
+  permissions_json?: string;
   is_group: string;
   members?: string;
   created_by?: string;
@@ -207,6 +224,7 @@ interface ChannelItem {
   owner?: string;
   subscribers: string;
   is_private?: string;
+  discussion_chat_id?: string;
 }
 
 interface ChannelPostItem {
@@ -240,6 +258,7 @@ interface MessageItem {
   reply_preview?: string;
   forwarded_from?: string;
   pinned?: string;
+  silent?: string;
   read_by?: string;
   is_e2ee?: string;
   expires_at?: string;
@@ -620,6 +639,15 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     loading: boolean;
   } | null>(null);
   const [channelScheduleAt, setChannelScheduleAt] = useState<string>('');
+  const [appLocked, setAppLocked] = useState<boolean>(() => isAppLocked());
+  const [globalAudio, setGlobalAudio] = useState<GlobalAudioTrack | null>(null);
+  const [showArchive, setShowArchive] = useState(false);
+  const [selectedMsgIds, setSelectedMsgIds] = useState<string[]>([]);
+  const [photoEditorFile, setPhotoEditorFile] = useState<File | null>(null);
+  const [checklistModalOpen, setChecklistModalOpen] = useState(false);
+  const [contactModalOpen, setContactModalOpen] = useState(false);
+  const [sendSilent, setSendSilent] = useState(false);
+  const swipeTouchXRef = useRef<number | null>(null);
   const [typingMap, setTypingMap] = useState<Record<string, { username: string; action: string; until: number }>>({});
   const lastTypingSentRef = useRef<number>(0);
   const [forwardMsg, setForwardMsg] = useState<MessageItem | null>(null);
@@ -1187,6 +1215,8 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               .then((d) => {
                 if (d && d.error) {
                   toast.error('Эта сессия была закрыта владельцем аккаунта');
+                  const remaining = getAccounts().filter((a) => a.username !== active.username).map((a) => a.username);
+                  void unsubscribeWebPush(active.token, remaining);
                   removeAccount(active.username);
                   setTick((t) => t + 1);
                 }
@@ -1630,6 +1660,12 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
               if (parsed.data.by && parsed.data.by !== active.username) {
                 toast.info(on ? `● @${parsed.data.by} начал(а) запись звонка` : `Запись звонка остановлена`);
               }
+            }
+          }
+          if (parsed.event === 'chat.cleared' && parsed.data) {
+            if (selectedChatRef.current?.id === parsed.data.chat_id) {
+              setMessages([]);
+              toast.info('История чата очищена');
             }
           }
           if (parsed.event?.startsWith('webrtc.') && rtcRef.current) {
@@ -2108,6 +2144,20 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
             if (!d.error) toast.success(`Стикерпак «${arg}» добавлен!`);
           })
           .catch(() => {});
+      } else if (kind === 'folder' && arg) {
+        fetch(`${API_BASE}/api/folders/import`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: active.token, code: arg }),
+        })
+          .then((r) => r.json())
+          .then((d) => {
+            if (d.id) {
+              setCustomFolders((prev) => (prev.some((f) => f.id === d.id) ? prev : [...prev, d]));
+              toast.success(`Папка «${d.title}» импортирована!`);
+            }
+          })
+          .catch(() => {});
       } else if (kind === 'qr' && arg) {
         fetch(`${API_BASE}/api/auth/qr/approve`, {
           method: 'POST',
@@ -2122,6 +2172,25 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
           .catch(() => {});
       }
     }
+    // Auto-lock inactivity timer for App Passcode Lock
+    let lockTimer: number | null = null;
+    const resetLockTimer = () => {
+      if (lockTimer) window.clearTimeout(lockTimer);
+      if (!isPasscodeEnabled()) return;
+      const mins = getPasscodeTimeoutMin();
+      if (mins <= 0) return;
+      lockTimer = window.setTimeout(() => {
+        lockAppNow();
+        setAppLocked(true);
+      }, mins * 60_000);
+    };
+    resetLockTimer();
+    const evs = ['mousemove', 'keydown', 'touchstart', 'click'] as const;
+    evs.forEach((ev) => window.addEventListener(ev, resetLockTimer, { passive: true }));
+    return () => {
+      if (lockTimer) window.clearTimeout(lockTimer);
+      evs.forEach((ev) => window.removeEventListener(ev, resetLockTimer));
+    };
   }, [active?.token, chats.length, channels.length]);
 
   // Reload messages when switching group forum topic
@@ -2243,8 +2312,10 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     opts?: {
       chatId?: string;
       replyTo?: MessageItem | null;
+      replyQuote?: string;
       forwardedFrom?: string;
       scheduledAt?: number;
+      silent?: boolean;
     }
   ) {
     const targetChatId = opts?.chatId || selectedChat?.id;
@@ -2265,12 +2336,15 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
       }
     }
 
+    const isSilentSend = Boolean(opts?.silent || sendSilent);
     const payload: Record<string, string> = {
       token: active.token,
       chat_id: targetChatId,
       text: finalBodyText,
       is_e2ee: isE2ee ? 'true' : 'false',
+      silent: isSilentSend ? 'true' : 'false',
     };
+    if (sendSilent) setSendSilent(false);
     if (activeTopicId && selectedChat?.id === targetChatId) {
       payload.topic_id = activeTopicId;
     }
@@ -2280,7 +2354,7 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
     if (opts?.replyTo) {
       payload.reply_to_id = opts.replyTo.id;
       payload.reply_author = opts.replyTo.author;
-      payload.reply_preview = getMessagePreviewText(opts.replyTo.text);
+      payload.reply_preview = opts.replyQuote?.trim() || getMessagePreviewText(opts.replyTo.text);
     }
     if (opts?.forwardedFrom) {
       payload.forwarded_from = opts.forwardedFrom;
@@ -2409,7 +2483,9 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
           if (up?.url) urls.push(up.url);
         }
         if (urls.length > 1) {
-          await sendToActiveTarget(`[album:${urls.join(',')}]`);
+          const cap = inputText.trim().replace(/[|\]]/g, '');
+          if (cap) setInputText('');
+          await sendToActiveTarget(cap ? `[album:${urls.join(',')}|${cap}]` : `[album:${urls.join(',')}]`);
         } else if (urls.length === 1) {
           await sendToActiveTarget(`[image:${urls[0]}]`);
         }
@@ -2417,6 +2493,12 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
         setUploading(false);
         notifyTyping('stop');
       }
+      return;
+    }
+
+    // Open interactive Photo Editor for single image upload!
+    if (files.length === 1 && isImageFileName(files[0].name)) {
+      setPhotoEditorFile(files[0]);
       return;
     }
 
@@ -3186,6 +3268,8 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
   }
 
   async function handleLogoutAccount(username: string, token: string) {
+    const remaining = getAccounts().filter((a) => a.username !== username).map((a) => a.username);
+    await unsubscribeWebPush(token, remaining);
     await fetch(`${API_BASE}/api/auth/logout`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -4018,7 +4102,69 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
         </div>
 
         {/* Active Call Return Banner (matches mobile mockup: green dot + Call • Title • HD + Return pill) */}
-        {activeCall && callCollapsed && (
+        {globalAudio && (
+        <div className="fixed left-0 right-0 top-0 z-50">
+          <GlobalAudioPlayerBar track={globalAudio} dark={dark} onClose={() => setGlobalAudio(null)} />
+        </div>
+      )}
+
+      {photoEditorFile && (
+        <PhotoEditorModal
+          file={photoEditorFile}
+          dark={dark}
+          onCancel={() => setPhotoEditorFile(null)}
+          onSend={async (res) => {
+            setPhotoEditorFile(null);
+            setUploading(true);
+            notifyTyping('uploading');
+            try {
+              const ext = res.asUncompressedFile
+                ? res.filename.split('.').pop()?.toLowerCase() || 'png'
+                : 'webp';
+              const up = await uploadSingleBlob(res.blob, ext, res.filename);
+              if (up?.url) {
+                if (res.asUncompressedFile) {
+                  await sendToActiveTarget(`[file:${up.url}|${res.filename}|${res.blob.size}]`);
+                } else if (res.asSpoiler) {
+                  await sendToActiveTarget(
+                    res.caption ? `[image_spoiler:${up.url}|${res.caption}]` : `[image_spoiler:${up.url}]`
+                  );
+                } else {
+                  await sendToActiveTarget(
+                    res.caption ? `[image:${up.url}|${res.caption}]` : `[image:${up.url}]`
+                  );
+                }
+              }
+            } finally {
+              setUploading(false);
+              notifyTyping('stop');
+            }
+          }}
+        />
+      )}
+
+      {checklistModalOpen && (
+        <CreateChecklistModal
+          dark={dark}
+          onClose={() => setChecklistModalOpen(false)}
+          onCreate={(encoded) => void sendToActiveTarget(encoded)}
+        />
+      )}
+
+      {contactModalOpen && (
+        <ShareContactModal
+          friends={friends
+            .filter((f) => f.status === 'accepted')
+            .map((f) => (f.user_name === active.username ? f.friend_name : f.user_name))}
+          dark={dark}
+          onClose={() => setContactModalOpen(false)}
+          onSelect={(payload) => void sendToActiveTarget(payload)}
+        />
+      )}
+
+      {appLocked && <AppPasscodeLockOverlay onUnlocked={() => setAppLocked(false)} />}
+
+      {activeCall && callCollapsed && (
           <div className="mx-3 mb-2.5 flex items-center justify-between gap-2 rounded-2xl border border-[#22A06B]/30 bg-gradient-to-r from-[#22A06B]/15 via-[#17212B]/90 to-[#0088CC]/15 px-3 py-2">
             <button
               type="button"
@@ -4238,7 +4384,19 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                           if (activeCustomFolderId === cf.id) setActiveCustomFolderId(null);
                           toast.info(`Папка «${cf.title}» удалена`);
                         }}
-                        title="Правый клик — удалить папку"
+                        onDoubleClick={async () => {
+                          const r = await fetch(`${API_BASE}/api/folders/share`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ token: active.token, id: cf.id }),
+                          });
+                          const d = await r.json();
+                          if (d.link) {
+                            navigator.clipboard?.writeText(d.link);
+                            toast.success(`Ссылка на папку скопирована: ${d.link}`);
+                          }
+                        }}
+                        title="Двойной клик — поделиться ссылкой, ПКМ — удалить папку"
                         className={`relative shrink-0 px-2.5 pb-2.5 pt-1 text-center text-xs font-medium transition-colors ${
                           isActive ? brandText : `${muted} ${hoverText}`
                         }`}
@@ -4363,22 +4521,73 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                     </div>
                   </button>
 
-                  {filteredChats.map((c) => {
+                  {/* Collapsible Archive Row (Telegram-style) */}
+                  {(() => {
+                    const archivedList = filteredChats.filter((c) => c.archived === 't' || c.archived === 'true');
+                    if (archivedList.length === 0) return null;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => setShowArchive((v) => !v)}
+                        className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs font-medium ${
+                          dark ? 'bg-white/[0.04] text-[#9EB0C3] hover:bg-white/[0.08]' : 'bg-[#F2F4F7] text-[#555] hover:bg-[#E8ECF2]'
+                        }`}
+                      >
+                        <span>📦 Архив чатов ({archivedList.length})</span>
+                        <span>{showArchive ? 'Свернуть ▲' : 'Показать ▼'}</span>
+                      </button>
+                    );
+                  })()}
+
+                  {filteredChats
+                    .filter((c) => {
+                      const isArch = c.archived === 't' || c.archived === 'true';
+                      return showArchive ? isArch : !isArch;
+                    })
+                    .map((c) => {
                     const displayTitle = getChatDisplayTitle(c, active.username);
                     const peer = getDmPeer(c, active.username);
                     const isBot = peer ? isBotUsername(peer) : false;
                     const isOnline = peer && !isBot ? onlineUsers.includes(peer) : false;
                     const isGroup = c.is_group === 't' || c.is_group === 'true';
                     const unread = unreadCounts[c.id] || 0;
+                    const markedUnread = c.marked_unread === 't' || c.marked_unread === 'true';
                     const typingInfo = typingMap[c.id];
                     const draftText = drafts[c.id];
                     return (
                       <button
                         key={c.id}
                         type="button"
+                        onTouchStart={(e) => {
+                          swipeTouchXRef.current = e.touches[0]?.clientX ?? null;
+                        }}
+                        onTouchEnd={async (e) => {
+                          const startX = swipeTouchXRef.current;
+                          swipeTouchXRef.current = null;
+                          if (startX === null) return;
+                          const dx = (e.changedTouches[0]?.clientX ?? startX) - startX;
+                          if (dx < -70) {
+                            const nextArch = !(c.archived === 't' || c.archived === 'true');
+                            await fetch(`${API_BASE}/api/chats/archive`, {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ token: active.token, chat_id: c.id, archived: nextArch ? 'true' : 'false' }),
+                            }).catch(() => {});
+                            setChats((prev) => prev.map((x) => (x.id === c.id ? { ...x, archived: nextArch ? 'true' : 'false' } : x)));
+                            toast.info(nextArch ? `«${displayTitle}» в Архиве` : `«${displayTitle}» из Архива`);
+                          }
+                        }}
                         onClick={() => {
                           setSelectedChannel(null);
                           setSelectedChat(c);
+                          if (markedUnread) {
+                            setChats((prev) => prev.map((x) => (x.id === c.id ? { ...x, marked_unread: 'false' } : x)));
+                            fetch(`${API_BASE}/api/chats/mark-unread`, {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ token: active.token, chat_id: c.id, unread: 'false' }),
+                            }).catch(() => {});
+                          }
                         }}
                         className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ${
                           selectedChat?.id === c.id ? bgActive : bgItem
@@ -4420,6 +4629,13 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                                 >
                                   @
                                 </span>
+                              )}
+                              {markedUnread && unread === 0 && (
+                                <span
+                                  style={{ backgroundColor: accentColor }}
+                                  title="Помечено как непрочитанное"
+                                  className="h-2.5 w-2.5 rounded-full"
+                                />
                               )}
                               {unread > 0 && (
                                 <span
@@ -5645,6 +5861,62 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 </div>
               )}
 
+              {selectedMsgIds.length > 0 && (
+                <div
+                  className={`sticky top-0 z-20 mb-2 flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs shadow-lg ${bgSurface}`}
+                >
+                  <span className="font-semibold">Выбрано: {selectedMsgIds.length}</span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const txt = messages
+                          .filter((x) => selectedMsgIds.includes(x.id))
+                          .map((x) => `@${x.author}: ${x.text}`)
+                          .join('\n');
+                        navigator.clipboard?.writeText(txt);
+                        toast.success(`Скопировано ${selectedMsgIds.length} сообщ.`);
+                        setSelectedMsgIds([]);
+                      }}
+                      className="rounded-lg bg-white/10 px-2.5 py-1 hover:bg-white/20"
+                    >
+                      Копировать
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const first = messages.find((x) => selectedMsgIds.includes(x.id));
+                        if (first) setForwardMsg(first);
+                        setSelectedMsgIds([]);
+                      }}
+                      className="rounded-lg bg-[#0077FF]/25 px-2.5 py-1 text-[#4F9EFF] hover:bg-[#0077FF]/35"
+                    >
+                      Переслать
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const idsCsv = selectedMsgIds.join(',');
+                        await fetch(`${API_BASE}/api/chats/messages/bulk-delete`, {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ token: active.token, chat_id: selectedChat.id, message_ids: idsCsv }),
+                        });
+                        setMessages((prev) => prev.filter((x) => !selectedMsgIds.includes(x.id)));
+                        setSelectedMsgIds([]);
+                        toast.success('Выбранные сообщения удалены');
+                      }}
+                      className="rounded-lg bg-red-500/20 px-2.5 py-1 text-red-400 hover:bg-red-500/30"
+                    >
+                      Удалить
+                    </button>
+                    <button type="button" onClick={() => setSelectedMsgIds([])} className="px-1.5 text-[#8A94A6]">
+                      ✕
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {messages.map((m) => {
                 const mine = m.author === active.username;
                 const activeBubbleAccent = selectedChat.accent_color || accentColor;
@@ -5653,14 +5925,40 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 const isPinned = Boolean(msgPinRec || m.pinned === 't' || m.pinned === 'true');
                 const isRead = mine && (selectedChat.id.startsWith('saved_') || isMessageReadByOther(m, active.username));
                 const parsedRx = parseReactions(m.reactions, active.username);
+                const isSelectedMsg = selectedMsgIds.includes(m.id);
                 return (
                   <div
                     id={`msg-${m.id}`}
                     key={m.id}
+                    onTouchStart={(e) => {
+                      swipeTouchXRef.current = e.touches[0]?.clientX ?? null;
+                    }}
+                    onTouchEnd={(e) => {
+                      const sx = swipeTouchXRef.current;
+                      swipeTouchXRef.current = null;
+                      if (sx === null) return;
+                      const dx = (e.changedTouches[0]?.clientX ?? sx) - sx;
+                      if (dx < -65) {
+                        setEditingMsg(null);
+                        setReplyTo(m);
+                        chatInputRef.current?.focus();
+                      }
+                    }}
+                    onClick={() => {
+                      if (selectedMsgIds.length > 0) {
+                        setSelectedMsgIds((prev) =>
+                          prev.includes(m.id) ? prev.filter((id) => id !== m.id) : [...prev, m.id]
+                        );
+                      }
+                    }}
                     className={`group flex flex-col rounded-2xl transition-all duration-300 ${
                       mine ? 'items-end' : 'items-start'
                     } ${deletingMsgIds.includes(m.id) ? 'animate-delete-out' : ''} ${
-                      highlightMsgId === m.id ? 'bg-[#0077FF]/20 ring-2 ring-[#4F9EFF]/60 p-1' : ''
+                      isSelectedMsg
+                        ? 'bg-[#0077FF]/15 ring-1 ring-[#4F9EFF]/50 p-1'
+                        : highlightMsgId === m.id
+                          ? 'bg-[#0077FF]/20 ring-2 ring-[#4F9EFF]/60 p-1'
+                          : ''
                     }`}
                   >
                     <div className={`flex items-end gap-1.5 max-w-[88%] sm:max-w-[82%] ${mine ? 'flex-row-reverse' : 'flex-row'}`}>
@@ -5731,6 +6029,20 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                                   onOpenLightbox={(item) => setLightboxItem(item)}
                                   onMentionClick={(uname) => setProfileUsername(uname)}
                                   onCallBack={() => handleStartChatCall({ withVideo: false })}
+                                  onToggleChecklist={async (itemIdx) => {
+                                    await fetch(`${API_BASE}/api/chats/messages/checklist-toggle`, {
+                                      method: 'POST',
+                                      headers: { 'Content-Type': 'application/json' },
+                                      body: JSON.stringify({
+                                        token: active.token,
+                                        message_id: m.id,
+                                        item_index: String(itemIdx),
+                                      }),
+                                    });
+                                  }}
+                                  onPlayGlobalAudio={(blobUrl, title) =>
+                                    setGlobalAudio({ src: blobUrl, title: `${title} · @${m.author}`, author: m.author })
+                                  }
                                 />
                               )}
                               {ui?.inline && (
@@ -5845,6 +6157,11 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                           </div>
                         )}
                         <div className={`mt-1 flex items-center justify-end gap-1 text-[10px] ${mine && !isSticker ? 'text-white/75' : muted}`}>
+                          {(m.silent === 't' || m.silent === 'true') && (
+                            <span title="Отправлено без звука">
+                              <BellOff className="h-2.5 w-2.5 opacity-75" />
+                            </span>
+                          )}
                           {isPinned && <Pin className={`h-2.5 w-2.5 ${mine && !isSticker ? 'text-white/90' : brandText}`} />}
                           <span>{fmtTime(m.ts)}</span>
                           {mine && (
@@ -5881,10 +6198,24 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                         ))}
                         <button
                           type="button"
-                          title="Ответить"
+                          title="Выбрать несколько сообщений"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedMsgIds((prev) =>
+                              prev.includes(m.id) ? prev.filter((id) => id !== m.id) : [...prev, m.id]
+                            );
+                          }}
+                          className={`rounded-lg px-1 py-0.5 text-[10px] font-bold ${isSelectedMsg ? brandText : `${muted} ${hoverText}`}`}
+                        >
+                          ☑
+                        </button>
+                        <button
+                          type="button"
+                          title="Ответить (если выделен фрагмент текста — процитирует его)"
                           onClick={() => {
+                            const sel = window.getSelection?.()?.toString().trim() || '';
                             setEditingMsg(null);
-                            setReplyTo(m);
+                            setReplyTo(sel ? { ...m, text: `«${sel.slice(0, 140)}»` } : m);
                           }}
                           className={`rounded-lg p-1 ${muted} ${hoverText}`}
                         >
@@ -6088,6 +6419,40 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                       <CircleDot className="h-4 w-4 text-[#7C5CFF]" />
                       <span>Видеокружочек</span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setComposerMenuOpen(false);
+                        setChecklistModalOpen(true);
+                      }}
+                      className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium ${bgItem}`}
+                    >
+                      <Check className="h-4 w-4 text-[#34D399]" />
+                      <span>Чеклист / Задачи</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setComposerMenuOpen(false);
+                        setContactModalOpen(true);
+                      }}
+                      className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium ${bgItem}`}
+                    >
+                      <User className="h-4 w-4 text-[#2AABEE]" />
+                      <span>Отправить контакт</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setComposerMenuOpen(false);
+                        setSendSilent((v) => !v);
+                        toast.info(!sendSilent ? '🔇 Следующее сообщение уйдёт без звука' : '🔔 Обычная отправка со звуком');
+                      }}
+                      className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium ${bgItem}`}
+                    >
+                      <BellOff className={`h-4 w-4 ${sendSilent ? 'text-amber-400' : muted}`} />
+                      <span>{sendSilent ? 'Без звука: ВКЛ' : 'Отправить без звука'}</span>
+                    </button>
                     {!editingMsg && inputText.trim() && (
                       <button
                         type="button"
@@ -6220,17 +6585,34 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                     </button>
                   )}
 
-                  {/* Right side: ONLY Send button */}
+                  {/* Right side: Send button (right-click -> Send Silently!) */}
                   <button
                     type="submit"
                     disabled={!recording && !inputText.trim()}
-                    title={recording ? 'Остановить и отправить запись' : 'Отправить'}
-                    style={recording ? undefined : { backgroundColor: accentColor }}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      if (!recording && inputText.trim()) {
+                        const txt = inputText.trim();
+                        const curReply = replyTo;
+                        setInputText('');
+                        setReplyTo(null);
+                        void sendChatText(txt, { replyTo: curReply, silent: true });
+                        toast.info('🔇 Отправлено без звука');
+                      }
+                    }}
+                    title={
+                      recording
+                        ? 'Остановить и отправить запись'
+                        : sendSilent
+                          ? 'Отправить БЕЗ ЗВУКА (ПКМ — тоже без звука)'
+                          : 'Отправить (ПКМ — отправить без звука)'
+                    }
+                    style={recording ? undefined : { backgroundColor: sendSilent ? '#64748B' : accentColor }}
                     className={`btn-tactile flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white transition-opacity disabled:opacity-40 ${
                       recording ? 'bg-red-500 hover:bg-red-600' : ''
                     }`}
                   >
-                    <Send className="h-4 w-4" />
+                    {sendSilent ? <BellOff className="h-4 w-4" /> : <Send className="h-4 w-4" />}
                   </button>
                 </form>
               </div>
@@ -6608,6 +6990,27 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
                 </button>
               </div>
               <div className="flex shrink-0 items-center gap-2">
+                {selectedChannel.discussion_chat_id && (
+                  <button
+                    type="button"
+                    title="Открыть привязанный чат обсуждений"
+                    onClick={() => {
+                      const linked = chats.find((c) => c.id === selectedChannel.discussion_chat_id);
+                      if (linked) {
+                        setSelectedChannel(null);
+                        setSelectedChat(linked);
+                      } else {
+                        toast.info('Группа обсуждений скоро синхронизируется');
+                      }
+                    }}
+                    className={`btn-tactile inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-medium ${
+                      dark ? 'bg-[#2AABEE]/15 text-[#2AABEE]' : 'bg-[#E8F6FE] text-[#0088CC]'
+                    }`}
+                  >
+                    <MessageCircle className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Обсудить</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   title="Настройки канала"
@@ -7894,6 +8297,68 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
           }}
         />
       )}
+
+      {globalAudio && (
+        <div className="fixed left-0 right-0 top-0 z-50">
+          <GlobalAudioPlayerBar track={globalAudio} dark={dark} onClose={() => setGlobalAudio(null)} />
+        </div>
+      )}
+
+      {photoEditorFile && (
+        <PhotoEditorModal
+          file={photoEditorFile}
+          dark={dark}
+          onCancel={() => setPhotoEditorFile(null)}
+          onSend={async (res) => {
+            setPhotoEditorFile(null);
+            setUploading(true);
+            notifyTyping('uploading');
+            try {
+              const ext = res.asUncompressedFile
+                ? res.filename.split('.').pop()?.toLowerCase() || 'png'
+                : 'webp';
+              const up = await uploadSingleBlob(res.blob, ext, res.filename);
+              if (up?.url) {
+                if (res.asUncompressedFile) {
+                  await sendToActiveTarget(`[file:${up.url}|${res.filename}|${res.blob.size}]`);
+                } else if (res.asSpoiler) {
+                  await sendToActiveTarget(
+                    res.caption ? `[image_spoiler:${up.url}|${res.caption}]` : `[image_spoiler:${up.url}]`
+                  );
+                } else {
+                  await sendToActiveTarget(
+                    res.caption ? `[image:${up.url}|${res.caption}]` : `[image:${up.url}]`
+                  );
+                }
+              }
+            } finally {
+              setUploading(false);
+              notifyTyping('stop');
+            }
+          }}
+        />
+      )}
+
+      {checklistModalOpen && (
+        <CreateChecklistModal
+          dark={dark}
+          onClose={() => setChecklistModalOpen(false)}
+          onCreate={(encoded) => void sendToActiveTarget(encoded)}
+        />
+      )}
+
+      {contactModalOpen && (
+        <ShareContactModal
+          friends={friends
+            .filter((f) => f.status === 'accepted')
+            .map((f) => (f.user_name === active.username ? f.friend_name : f.user_name))}
+          dark={dark}
+          onClose={() => setContactModalOpen(false)}
+          onSelect={(payload) => void sendToActiveTarget(payload)}
+        />
+      )}
+
+      {appLocked && <AppPasscodeLockOverlay onUnlocked={() => setAppLocked(false)} />}
 
       {activeCall && callCollapsed && (
         <CallMiniPiPWindow

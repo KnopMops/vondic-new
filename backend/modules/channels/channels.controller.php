@@ -109,3 +109,12 @@ function channels_controller_publish_now(Request $req): string {
 function channels_controller_analytics(Request $req): string {
     return channels_service_analytics($req->token(), trim($req->param("slug")));
 }
+
+function channels_controller_set_discussion(Request $req): string {
+    return channels_service_set_discussion(
+        $req->token(),
+        trim($req->param("slug")),
+        trim($req->param("chat_id")),
+        trim($req->param("auto_create"))
+    );
+}

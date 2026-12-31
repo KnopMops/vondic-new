@@ -1,6 +1,7 @@
 <?php
 
 require_once "chats.service.php";
+require_once "chats_tg_parity.service.php";
 
 function chats_controller_create(Request $req): string {
     return chats_service_create(
@@ -34,7 +35,8 @@ function chats_controller_send_message(Request $req): string {
         trim($req->param("forwarded_from")),
         trim($req->param("is_e2ee")),
         $schedAt,
-        trim($req->param("topic_id"))
+        trim($req->param("topic_id")),
+        trim($req->param("silent"))
     );
 }
 
@@ -188,4 +190,46 @@ function chats_controller_update_topic(Request $req): string {
 
 function chats_controller_delete_topic(Request $req): string {
     return chats_service_delete_topic($req->token(), trim($req->param("topic_id")));
+}
+
+function chats_controller_archive(Request $req): string {
+    return chats_service_archive($req->token(), trim($req->param("chat_id")), trim($req->param("archived")));
+}
+
+function chats_controller_mark_unread(Request $req): string {
+    return chats_service_mark_unread($req->token(), trim($req->param("chat_id")), trim($req->param("unread")));
+}
+
+function chats_controller_clear_history(Request $req): string {
+    return chats_service_clear_history($req->token(), trim($req->param("chat_id")));
+}
+
+function chats_controller_bulk_delete(Request $req): string {
+    return chats_service_bulk_delete($req->token(), trim($req->param("chat_id")), $req->param("message_ids"));
+}
+
+function chats_controller_checklist_toggle(Request $req): string {
+    return chats_service_checklist_toggle($req->token(), trim($req->param("message_id")), to_int($req->param("item_index")));
+}
+
+function chats_controller_set_permissions(Request $req): string {
+    return chats_service_set_permissions($req->token(), trim($req->param("chat_id")), $req->param("permissions_json"));
+}
+
+function chats_controller_mute_member(Request $req): string {
+    return chats_service_mute_member(
+        $req->token(),
+        trim($req->param("chat_id")),
+        $req->param("username"),
+        to_int($req->param("duration_sec")),
+        $req->param("reason")
+    );
+}
+
+function chats_controller_list_mutes(Request $req): string {
+    return chats_service_list_mutes($req->token(), trim($req->param("chat_id")));
+}
+
+function chats_controller_audit_log(Request $req): string {
+    return chats_service_audit_log($req->token(), trim($req->param("chat_id")));
 }

@@ -12,6 +12,9 @@ function users_routes(Request $req): string {
     if (route_is($req, "PUT", "/api/users/setup")) {
         return users_controller_setup($req);
     }
+    if (route_is($req, "PUT", "/api/users/status") || route_is($req, "POST", "/api/users/status")) {
+        return users_controller_set_status($req);
+    }
     if (route_prefix($req, "GET", "/api/users/")) {
         return users_controller_by_username($req);
     }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Copy, Check, FileText, Download, Play, Volume2, VolumeX, ExternalLink, Maximize2, PhoneCall, PhoneMissed, Lock, Video } from 'lucide-react';
+import { Copy, Check, FileText, Download, Play, Volume2, VolumeX, ExternalLink, Maximize2, PhoneCall, PhoneMissed, Lock, Video, CheckSquare, Square, EyeOff, UserCheck } from 'lucide-react';
 import { API_BASE } from '../lib/config';
 import { safeExternalUrl } from '../lib/security';
 import { useSecureMedia, downloadSecureMedia } from '../lib/mediaLoader';
@@ -95,17 +95,26 @@ function VideoNoteCircle({ src }: { src: string }) {
   const vref = useRef<HTMLVideoElement | null>(null);
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [speed, setSpeed] = useState<1 | 1.5 | 2>(1);
   const [progress, setProgress] = useState(0);
 
   function togglePlay() {
     const v = vref.current;
     if (!v) return;
     if (v.paused) {
+      v.playbackRate = speed;
       v.play().then(() => setPlaying(true)).catch(() => {});
     } else {
       v.pause();
       setPlaying(false);
     }
+  }
+
+  function cycleSpeed(e: React.MouseEvent) {
+    e.stopPropagation();
+    const next: 1 | 1.5 | 2 = speed === 1 ? 1.5 : speed === 1.5 ? 2 : 1;
+    setSpeed(next);
+    if (vref.current) vref.current.playbackRate = next;
   }
 
   return (
@@ -153,6 +162,14 @@ function VideoNoteCircle({ src }: { src: string }) {
           </div>
         )}
       </div>
+      <button
+        type="button"
+        onClick={cycleSpeed}
+        className="absolute bottom-2 left-2 flex h-7 items-center justify-center rounded-full bg-black/70 px-2 text-[10px] font-bold text-white backdrop-blur hover:bg-black"
+        title="Скорость воспроизведения"
+      >
+        {speed}x
+      </button>
       <button
         type="button"
         onClick={(e) => {
@@ -355,6 +372,16 @@ export function isStickerMessage(raw: string): boolean {
 export function getMessagePreviewText(raw: string): string {
   const t = (raw || '').trim();
   if (t.startsWith('[image:')) return '📷 Фотография';
+  if (t.startsWith('[image_spoiler:')) return '✨ Скрытое фото (спойлер)';
+  if (t.startsWith('[video_spoiler:')) return '✨ Скрытое видео (спойлер)';
+  if (t.startsWith('[checklist:')) {
+    const title = t.slice(11, -1).split('|')[0] || 'Чеклист';
+    return `☑️ ${title}`;
+  }
+  if (t.startsWith('[contact:')) {
+    const parts = t.slice(9, -1).split('|');
+    return `👤 Контакт: @${parts[0] || ''}`;
+  }
   if (t.startsWith('[album:')) return '🖼 Альбом фотографий';
   if (t.startsWith('[video:')) return '🎬 Видео';
   if (t.startsWith('[videonote:')) return '⚪ Видеосообщение';
@@ -399,6 +426,8 @@ interface RichMessageTextProps {
   onOpenLightbox: (item: LightboxItem) => void;
   onMentionClick?: (username: string) => void;
   onCallBack?: () => void;
+  onToggleChecklist?: (itemIndex: number) => void;
+  onPlayGlobalAudio?: (blobUrl: string, title: string) => void;
 }
 
 function SecureImageTile({
@@ -450,12 +479,90 @@ function SecureVideoTile({ rawUrl, onExpand }: { rawUrl: string; onExpand: () =>
   );
 }
 
-function SecureAudioPlayer({ rawUrl }: { rawUrl: string }) {
+function SecureAudioPlayer({
+  rawUrl,
+  onPlayGlobal,
+}: {
+  rawUrl: string;
+  onPlayGlobal?: (blobUrl: string, title: string) => void;
+}) {
   const src = useSecureMedia(rawUrl);
   if (!src) {
     return <div className="px-2 py-1 text-xs opacity-70">Загрузка голосового…</div>;
   }
-  return <audio src={src} controls className="h-9 max-w-[260px]" />;
+  return (
+    <div className="flex items-center gap-1.5">
+      <audio src={src} controls className="h-9 max-w-[230px]" />
+      {onPlayGlobal && (
+        <button
+          type="button"
+          onClick={() => onPlayGlobal(src, 'Голосовое сообщение')}
+          title="Открыть в верхнем плеере (1x / 1.5x / 2x)"
+          className="rounded-lg bg-white/15 px-1.5 py-1 text-[10px] font-semibold text-white hover:bg-white/25"
+        >
+          2x
+        </button>
+      )}
+    </div>
+  );
+}
+
+function SpoilerMediaTile({
+  rawUrl,
+  kind,
+  caption,
+  onOpenLightbox,
+}: {
+  rawUrl: string;
+  kind: 'image' | 'video';
+  caption: string;
+  onOpenLightbox: (item: LightboxItem) => void;
+}) {
+  const [revealed, setRevealed] = useState(false);
+  const src = useSecureMedia(rawUrl);
+
+  return (
+    <div className="space-y-1">
+      <div
+        onClick={() => {
+          if (!revealed) setRevealed(true);
+          else onOpenLightbox({ url: rawUrl, kind });
+        }}
+        className="relative cursor-pointer overflow-hidden rounded-xl bg-black/40"
+      >
+        {src ? (
+          kind === 'image' ? (
+            <img
+              src={src}
+              alt="Спойлер"
+              className={`max-h-72 rounded-xl object-cover transition-all duration-300 ${
+                revealed ? '' : 'scale-105 blur-2xl brightness-75'
+              }`}
+            />
+          ) : (
+            <video
+              src={src}
+              controls={revealed}
+              className={`max-h-72 w-full rounded-xl transition-all duration-300 ${
+                revealed ? '' : 'blur-2xl brightness-75'
+              }`}
+            />
+          )
+        ) : (
+          <div className="flex h-36 w-52 items-center justify-center text-xs text-white/60">Загрузка…</div>
+        )}
+        {!revealed && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/25 backdrop-blur-xs">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-black/70 px-3 py-1.5 text-xs font-semibold text-white shadow">
+              <EyeOff className="h-3.5 w-3.5" />
+              <span>Нажмите, чтобы открыть</span>
+            </span>
+          </div>
+        )}
+      </div>
+      {caption && <div className="text-xs whitespace-pre-wrap">{caption}</div>}
+    </div>
+  );
 }
 
 function SecureStickerImage({ rawSrc, label }: { rawSrc: string; label: string }) {
@@ -557,8 +664,101 @@ export function RichMessageText({
   onOpenLightbox,
   onMentionClick,
   onCallBack,
+  onToggleChecklist,
+  onPlayGlobalAudio,
 }: RichMessageTextProps) {
   const trimmed = (text || '').trim();
+
+  if (trimmed.startsWith('[checklist:') && trimmed.endsWith(']')) {
+    const parts = trimmed.slice(11, -1).split('|');
+    const title = parts[0] || 'Чеклист';
+    const items = parts.slice(1).map((seg) => ({
+      done: seg.startsWith('1:'),
+      label: seg.startsWith('1:') || seg.startsWith('0:') ? seg.slice(2) : seg,
+    }));
+    const doneCount = items.filter((i) => i.done).length;
+    return (
+      <div className="min-w-[220px] space-y-2 py-0.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-xs font-semibold">☑️ {title}</div>
+          <span className="text-[10px] opacity-75">
+            {doneCount}/{items.length}
+          </span>
+        </div>
+        <div className="h-1 w-full overflow-hidden rounded-full bg-white/15">
+          <div
+            style={{ width: `${items.length > 0 ? Math.round((doneCount / items.length) * 100) : 0}%` }}
+            className="h-full bg-[#34D399] transition-all"
+          />
+        </div>
+        <div className="space-y-1">
+          {items.map((it, idx) => (
+            <button
+              key={idx}
+              type="button"
+              onClick={() => onToggleChecklist?.(idx)}
+              className="flex w-full items-center gap-2 rounded-lg px-1.5 py-1 text-left text-xs hover:bg-white/10"
+            >
+              {it.done ? (
+                <CheckSquare className="h-4 w-4 shrink-0 text-[#34D399]" />
+              ) : (
+                <Square className="h-4 w-4 shrink-0 opacity-70" />
+              )}
+              <span className={it.done ? 'line-through opacity-65' : ''}>{it.label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (trimmed.startsWith('[contact:') && trimmed.endsWith(']')) {
+    const [uname, display, note] = trimmed.slice(9, -1).split('|');
+    return (
+      <div className="flex min-w-[210px] items-center gap-3 py-0.5">
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#0088CC]/25 text-[#7CC0FF]">
+          <UserCheck className="h-5 w-5" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-xs font-semibold">{display || `@${uname}`}</div>
+          <div className="truncate text-[11px] opacity-75">{note || `@${uname}`}</div>
+        </div>
+        {uname && onMentionClick && (
+          <button
+            type="button"
+            onClick={() => onMentionClick(uname)}
+            className="rounded-lg bg-white/15 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/25"
+          >
+            Написать
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  if (trimmed.startsWith('[image_spoiler:') && trimmed.endsWith(']')) {
+    const [rawUrl, ...capParts] = trimmed.slice(15, -1).split('|');
+    return (
+      <SpoilerMediaTile
+        rawUrl={resolveMediaUrl(rawUrl || '')}
+        kind="image"
+        caption={capParts.join('|')}
+        onOpenLightbox={onOpenLightbox}
+      />
+    );
+  }
+
+  if (trimmed.startsWith('[video_spoiler:') && trimmed.endsWith(']')) {
+    const [rawUrl, ...capParts] = trimmed.slice(15, -1).split('|');
+    return (
+      <SpoilerMediaTile
+        rawUrl={resolveMediaUrl(rawUrl || '')}
+        kind="video"
+        caption={capParts.join('|')}
+        onOpenLightbox={onOpenLightbox}
+      />
+    );
+  }
 
   if (trimmed.startsWith('[call_log:') && trimmed.endsWith(']')) {
     const [status, durStr, vidFlag] = trimmed.slice(10, -1).split('|');
@@ -629,7 +829,7 @@ export function RichMessageText({
   if (trimmed.startsWith('[voice:') && trimmed.includes(']')) {
     const endIdx = trimmed.indexOf(']');
     const [rawUrl] = trimmed.slice(7, endIdx).split('|');
-    return <SecureAudioPlayer rawUrl={resolveMediaUrl(rawUrl || '')} />;
+    return <SecureAudioPlayer rawUrl={resolveMediaUrl(rawUrl || '')} onPlayGlobal={onPlayGlobalAudio} />;
   }
 
   if (trimmed.startsWith('[call:') && trimmed.endsWith(']')) {
@@ -720,34 +920,46 @@ export function RichMessageText({
   }
 
   if (trimmed.startsWith('[album:') && trimmed.endsWith(']')) {
-    const urls = trimmed
-      .slice(7, -1)
+    const body = trimmed.slice(7, -1);
+    const pipeIdx = body.indexOf('|');
+    const urlPart = pipeIdx >= 0 ? body.slice(0, pipeIdx) : body;
+    const caption = pipeIdx >= 0 ? body.slice(pipeIdx + 1) : '';
+    const urls = urlPart
       .split(',')
       .map((u) => resolveMediaUrl(u))
       .filter(Boolean);
     return (
-      <div className={`grid gap-1.5 ${urls.length === 2 ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-3'}`}>
-        {urls.map((u, idx) => (
-          <SecureImageTile
-            key={`${u}-${idx}`}
-            rawUrl={u}
-            className="h-36 w-full object-cover transition-transform duration-200 group-hover:scale-105"
-            onClick={() => onOpenLightbox({ url: u, kind: 'image', gallery: urls, index: idx })}
-          />
-        ))}
+      <div className="space-y-1.5">
+        <div className={`grid gap-1.5 ${urls.length === 2 ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-3'}`}>
+          {urls.map((u, idx) => (
+            <SecureImageTile
+              key={`${u}-${idx}`}
+              rawUrl={u}
+              className="h-36 w-full object-cover transition-transform duration-200 group-hover:scale-105"
+              onClick={() => onOpenLightbox({ url: u, kind: 'image', gallery: urls, index: idx })}
+            />
+          ))}
+        </div>
+        {caption && <div className="text-xs whitespace-pre-wrap">{caption}</div>}
       </div>
     );
   }
 
   if (trimmed.startsWith('[image:') && trimmed.endsWith(']')) {
-    const src = resolveMediaUrl(trimmed.slice(7, -1));
+    const body = trimmed.slice(7, -1);
+    const pipeIdx = body.indexOf('|');
+    const src = resolveMediaUrl(pipeIdx >= 0 ? body.slice(0, pipeIdx) : body);
+    const caption = pipeIdx >= 0 ? body.slice(pipeIdx + 1) : '';
     return (
-      <SecureImageTile
-        rawUrl={src}
-        className="max-h-72 rounded-xl object-cover"
-        showExpand
-        onClick={() => onOpenLightbox({ url: src, kind: 'image' })}
-      />
+      <div className="space-y-1.5">
+        <SecureImageTile
+          rawUrl={src}
+          className="max-h-72 rounded-xl object-cover"
+          showExpand
+          onClick={() => onOpenLightbox({ url: src, kind: 'image' })}
+        />
+        {caption && <div className="text-xs whitespace-pre-wrap">{caption}</div>}
+      </div>
     );
   }
 
@@ -763,7 +975,7 @@ export function RichMessageText({
 
   if (trimmed.startsWith('[audio:') && trimmed.endsWith(']')) {
     const src = resolveMediaUrl(trimmed.slice(7, -1));
-    return <SecureAudioPlayer rawUrl={src} />;
+    return <SecureAudioPlayer rawUrl={src} onPlayGlobal={onPlayGlobalAudio} />;
   }
 
   if (trimmed.startsWith('[file:') && trimmed.endsWith(']')) {
