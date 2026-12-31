@@ -788,6 +788,112 @@ inline std::string http_post_json(const std::string& url, const std::string& jso
     return res;
 }
 
+// Universal Production HTTP Client (GET/POST/PUT/PATCH/DELETE + custom headers + timeout + status code)
+inline Array http_request(
+    const std::string& method_raw,
+    const std::string& url_raw,
+    const Array& headers = Array{},
+    const std::string& body = "",
+    int64_t timeout_ms = 15000
+) {
+    Array res;
+    res.is_list = false;
+    res.set("status", "0");
+    res.set("ok", "false");
+    res.set("body", "");
+    res.set("headers", "");
+
+    std::string url = safe_url(url_raw);
+    if (url.empty()) return res;
+    for (char c : url) {
+        if (c == '"' || c == '\'' || c == '`' || c == ';' || c == '|' || c == '\n' || c == '\r') {
+            return res;
+        }
+    }
+
+    std::string method = strtoupper(trim(method_raw));
+    if (method != "GET" && method != "POST" && method != "PUT" && method != "PATCH" &&
+        method != "DELETE" && method != "HEAD" && method != "OPTIONS") {
+        method = "GET";
+    }
+
+    int64_t tsec = (timeout_ms > 0) ? ((timeout_ms + 999) / 1000) : 15;
+    if (tsec < 1) tsec = 1;
+    if (tsec > 120) tsec = 120;
+
+    std::string uid = gen_id("hreq");
+    std::string body_in_file = uid + "_in.tmp";
+    std::string hdr_out_file = uid + "_hdr.tmp";
+    std::string body_out_file = uid + "_out.tmp";
+
+    std::string cmd = "curl -sS -X " + method + " --max-time " + std::to_string(tsec) +
+                      " -D \"" + hdr_out_file + "\" -o \"" + body_out_file + "\"";
+    for (const auto& [hk, hv] : headers.entries) {
+        std::string clean_k = trim(hk);
+        std::string clean_v = trim(hv);
+        bool safe = !clean_k.empty();
+        for (char c : clean_k) if (c == '"' || c == '\n' || c == '\r' || c == '`' || c == '$') safe = false;
+        for (char c : clean_v) if (c == '"' || c == '\n' || c == '\r' || c == '`') safe = false;
+        if (safe) {
+            cmd += " -H \"" + clean_k + ": " + clean_v + "\"";
+        }
+    }
+    if (!body.empty()) {
+        std::ofstream bf(body_in_file, std::ios::binary | std::ios::trunc);
+        bf.write(body.data(), static_cast<std::streamsize>(body.size()));
+        bf.close();
+        cmd += " --data-binary \"@" + body_in_file + "\"";
+    }
+    cmd += " \"" + url + "\"";
+
+    std::system(cmd.c_str());
+
+    std::ifstream hin(hdr_out_file, std::ios::binary);
+    std::string raw_hdr((std::istreambuf_iterator<char>(hin)), std::istreambuf_iterator<char>());
+    hin.close();
+
+    std::ifstream bin(body_out_file, std::ios::binary);
+    std::string raw_body((std::istreambuf_iterator<char>(bin)), std::istreambuf_iterator<char>());
+    bin.close();
+
+    std::remove(body_in_file.c_str());
+    std::remove(hdr_out_file.c_str());
+    std::remove(body_out_file.c_str());
+
+    int64_t status_code = 0;
+    size_t pos = 0;
+    while (pos < raw_hdr.size()) {
+        auto nl = raw_hdr.find('\n', pos);
+        std::string line = (nl == std::string::npos) ? raw_hdr.substr(pos) : raw_hdr.substr(pos, nl - pos);
+        if (str_starts_with(line, "HTTP/")) {
+            auto sp = line.find(' ');
+            if (sp != std::string::npos) {
+                status_code = to_int(trim(line.substr(sp + 1)));
+            }
+        }
+        if (nl == std::string::npos) break;
+        pos = nl + 1;
+    }
+
+    res.set("status", std::to_string(status_code));
+    res.set("ok", (status_code >= 200 && status_code < 300) ? "true" : "false");
+    res.set("body", raw_body);
+    res.set("headers", trim(raw_hdr));
+    return res;
+}
+
+inline int64_t http_request_async(
+    const std::string& method_raw,
+    const std::string& url_raw,
+    const Array& headers = Array{},
+    const std::string& body = "",
+    int64_t timeout_ms = 15000
+) {
+    return fork_task([method_raw, url_raw, headers, body, timeout_ms]() {
+        return json_encode(http_request(method_raw, url_raw, headers, body, timeout_ms));
+    });
+}
+
 // Non-blocking async HTTP calls (returns Future ID; await via wait($id) or fire-and-forget!)
 inline int64_t http_get_async(const std::string& url) {
     return fork_task([url]() { return http_get(url); });

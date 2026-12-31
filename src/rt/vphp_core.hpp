@@ -1215,6 +1215,45 @@ inline void assert_true(bool cond, const std::string& msg = "") {
     }
 }
 
+// ---- Standard PHP File & Directory I/O (v1.4.0) ----
+inline bool file_exists(const std::string& path) {
+    std::error_code ec;
+    return std::filesystem::exists(path, ec);
+}
+
+inline bool is_dir(const std::string& path) {
+    std::error_code ec;
+    return std::filesystem::is_directory(path, ec);
+}
+
+inline bool mkdir_p(const std::string& path) {
+    std::error_code ec;
+    return std::filesystem::create_directories(path, ec) || std::filesystem::is_directory(path, ec);
+}
+
+inline bool unlink(const std::string& path) {
+    std::error_code ec;
+    return std::filesystem::remove(path, ec);
+}
+
+inline std::string file_get_contents(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in.is_open()) return "";
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    return ss.str();
+}
+
+inline int64_t file_put_contents(const std::string& path, const std::string& data) {
+    std::error_code ec;
+    auto p = std::filesystem::path(path);
+    if (p.has_parent_path()) std::filesystem::create_directories(p.parent_path(), ec);
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (!out.is_open()) return -1;
+    out.write(data.data(), static_cast<std::streamsize>(data.size()));
+    return static_cast<int64_t>(data.size());
+}
+
 inline void install_runtime_guards() {
     std::signal(SIGINT, handle_graceful_signal);
     std::signal(SIGTERM, handle_graceful_signal);

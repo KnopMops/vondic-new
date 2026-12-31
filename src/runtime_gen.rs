@@ -8,6 +8,8 @@ const RT_LOG: &str = include_str!("rt/vphp_log.hpp");
 const RT_STORE_NET: &str = include_str!("rt/vphp_store_net.hpp");
 const RT_WS: &str = include_str!("rt/vphp_ws.hpp");
 const RT_HTTP: &str = include_str!("rt/vphp_http.hpp");
+const RT_REDIS: &str = include_str!("rt/vphp_redis.hpp");
+const RT_DB: &str = include_str!("rt/vphp_db.hpp");
 
 #[derive(Default, Debug)]
 pub struct RuntimeFeatures {
@@ -16,6 +18,8 @@ pub struct RuntimeFeatures {
     pub store_net: bool,
     pub ws: bool,
     pub http: bool,
+    pub redis: bool,
+    pub db: bool,
 }
 
 fn collect_expr_calls(expr: &Expr, calls: &mut HashSet<String>) {
@@ -270,6 +274,12 @@ pub fn analyze_features(program: &Program) -> RuntimeFeatures {
         if n.starts_with("log_") {
             feat.log = true;
         }
+        if n.starts_with("redis_") {
+            feat.redis = true;
+        }
+        if n.starts_with("pdo_") {
+            feat.db = true;
+        }
         if n == "pg_exec_params"
             || n == "gen_code_6"
             || n == "hash_str"
@@ -279,6 +289,8 @@ pub fn analyze_features(program: &Program) -> RuntimeFeatures {
             || n == "http_post_json"
             || n == "http_get_async"
             || n == "http_post_json_async"
+            || n == "http_request"
+            || n == "http_request_async"
             || n == "link_preview_fetch"
             || n.starts_with("kv_")
             || n.starts_with("req_")
@@ -300,6 +312,9 @@ pub fn analyze_features(program: &Program) -> RuntimeFeatures {
     }
 
     // Resolve transitive module dependencies automatically
+    if feat.db {
+        feat.crypto_pg = true;
+    }
     if feat.http {
         feat.store_net = true;
         feat.log = true;
@@ -360,6 +375,18 @@ pub fn emit_runtime(program: &Program) -> (String, Vec<&'static str>) {
         modules.push("ws");
         out.push_str("// --- [VPHP v1.0.0 Auto-Generated Module: ws] ---\n");
         out.push_str(&strip_local_headers(RT_WS));
+        out.push('\n');
+    }
+    if feat.redis {
+        modules.push("redis");
+        out.push_str("// --- [VPHP v1.4.0 Auto-Generated Module: redis] ---\n");
+        out.push_str(&strip_local_headers(RT_REDIS));
+        out.push('\n');
+    }
+    if feat.db {
+        modules.push("db");
+        out.push_str("// --- [VPHP v1.4.0 Auto-Generated Module: db] ---\n");
+        out.push_str(&strip_local_headers(RT_DB));
         out.push('\n');
     }
     if feat.http {

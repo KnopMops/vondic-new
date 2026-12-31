@@ -129,4 +129,34 @@ if (false) {
     function preg_replace(string $pattern, string $replacement, string $subject): string { return ""; }
     function assert_eq(mixed $actual, mixed $expected, string $msg = ""): void {}
     function assert_true(bool $cond, string $msg = ""): void {}
+
+    // --- VPHP v1.4.0: Redis RESP Client, Universal HTTP Client & Embedded SQL/PDO ---
+    function redis_connect(string $host = "127.0.0.1", int $port = 6379, string $password = "", int $db = 0): bool { return false; }
+    function redis_close(): void {}
+    function redis_cmd(array $args): string { return ""; }
+    function redis_get(string $key): string { return ""; }
+    function redis_set(string $key, string $val, int $ttlSec = 0): bool { return false; }
+    function redis_del(string $key): int { return 0; }
+    function redis_exists(string $key): bool { return false; }
+    function redis_incr(string $key): int { return 0; }
+    function redis_expire(string $key, int $ttlSec): bool { return false; }
+    function redis_hget(string $key, string $field): string { return ""; }
+    function redis_hset(string $key, string $field, string $val): int { return 0; }
+    function redis_lpush(string $key, string $val): int { return 0; }
+    function redis_rpop(string $key): string { return ""; }
+    function redis_publish(string $channel, string $message): int { return 0; }
+    function redis_resp_roundtrip_test(string $rawResp): string { return ""; }
+    function http_request(string $method, string $url, array $headers = [], string $body = "", int $timeoutMs = 15000): array { return []; }
+    function http_request_async(string $method, string $url, array $headers = [], string $body = "", int $timeoutMs = 15000): int { return 0; }
+    function pdo_connect(string $dsn, string $user = "", string $pass = ""): string { return ""; }
+    function pdo_exec(string $connId, string $sql, array $params = []): int { return 0; }
+    function pdo_query(string $connId, string $sql, array $params = []): string { return "[]"; }
+    function pdo_query_one(string $connId, string $sql, array $params = []): array { return []; }
+    function pdo_close(string $connId): void {}
+    function file_exists(string $path): bool { return false; }
+    function is_dir(string $path): bool { return false; }
+    function mkdir_p(string $path): bool { return false; }
+    function unlink(string $path): bool { return false; }
+    function file_get_contents(string $path): string { return ""; }
+    function file_put_contents(string $path, string $data): int { return 0; }
 }

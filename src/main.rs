@@ -5,7 +5,7 @@ mod parser;
 mod runtime_gen;
 mod typecheck;
 
-const VPHP_VERSION: &str = "1.3.0";
+const VPHP_VERSION: &str = "1.4.0";
 const VPHP_IDE_STUBS: &str = include_str!("rt/vphp_stubs.php");
 
 fn ensure_ide_stubs(target_dir: &Path) {
