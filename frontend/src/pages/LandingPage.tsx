@@ -141,6 +141,15 @@ export function LandingPage({ onNavigate }: { onNavigate: (path: string) => void
             </button>
             <button
               type="button"
+              onClick={() => onNavigate('/docs')}
+              className={`transition-colors ${
+                dark ? 'text-[#8B9EB0] hover:text-[#2AABEE]' : 'text-[#555555] hover:text-[#0088CC]'
+              }`}
+            >
+              Гайд и Docs
+            </button>
+            <button
+              type="button"
               onClick={() => onNavigate('/documents')}
               className={`transition-colors ${
                 dark ? 'text-[#8B9EB0] hover:text-[#2AABEE]' : 'text-[#555555] hover:text-[#0088CC]'
@@ -397,6 +406,13 @@ export function LandingPage({ onNavigate }: { onNavigate: (path: string) => void
             className={dark ? 'hover:text-[#2AABEE]' : 'hover:text-[#0088CC]'}
           >
             Регистрация
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('/docs')}
+            className={dark ? 'hover:text-[#2AABEE]' : 'hover:text-[#0088CC]'}
+          >
+            Документация
           </button>
           <button
             type="button"

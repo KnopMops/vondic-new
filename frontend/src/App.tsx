@@ -16,6 +16,7 @@ const SetupPage = lazy(() => import('./pages/SetupPage').then((m) => ({ default:
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 const SupportPage = lazy(() => import('./pages/SupportPage').then((m) => ({ default: m.SupportPage })));
 const DocumentsPage = lazy(() => import('./pages/DocumentsPage').then((m) => ({ default: m.DocumentsPage })));
+const DocsPage = lazy(() => import('./pages/DocsPage').then((m) => ({ default: m.DocsPage })));
 const PublicProfilePage = lazy(() => import('./pages/PublicProfilePage').then((m) => ({ default: m.PublicProfilePage })));
 const StatusPage = lazy(() => import('./pages/StatusPage').then((m) => ({ default: m.StatusPage })));
 const WebAppPage = lazy(() => import('./pages/WebAppPage').then((m) => ({ default: m.WebAppPage })));
@@ -118,6 +119,7 @@ export default function App() {
     pathname === '/terms';
   const isPublicHandleRoute = pathname.startsWith('/@') && pathname.length > 2;
   const isStatusRoute = pathname === '/status';
+  const isDocsRoute = pathname === '/docs' || pathname.startsWith('/docs/');
 
   const activeAccount = getActiveAccount();
   const isAuthOrPublicExempt =
@@ -129,7 +131,8 @@ export default function App() {
     pathname === '/setup' ||
     isDocumentsRoute ||
     isPublicHandleRoute ||
-    isStatusRoute;
+    isStatusRoute ||
+    isDocsRoute;
 
   // Enforce mandatory /setup whenever setup_complete = false (cannot be bypassed by closing/reopening/direct URL)
   useEffect(() => {
@@ -200,7 +203,8 @@ export default function App() {
     pathname !== '/support' &&
     !isDocumentsRoute &&
     !isPublicHandleRoute &&
-    !isStatusRoute;
+    !isStatusRoute &&
+    !isDocsRoute;
 
   // Keep user "Online" on ANY Vondic page (/, /settings, /setup, etc.), not only on /web!
   useEffect(() => {
@@ -228,6 +232,7 @@ export default function App() {
   else if (isDocumentsRoute) content = <DocumentsPage pathname={pathname} onNavigate={navigate} />;
   else if (isPublicHandleRoute) content = <PublicProfilePage handle={decodeURIComponent(pathname.slice(1))} onNavigate={navigate} />;
   else if (isStatusRoute) content = <StatusPage onNavigate={navigate} />;
+  else if (isDocsRoute) content = <DocsPage onNavigate={navigate} />;
   else content = <WebAppPage onNavigate={navigate} />;
 
   return (
