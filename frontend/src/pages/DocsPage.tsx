@@ -334,6 +334,74 @@ function handle(string $method, string $path, string $body): string {
       },
     ],
   },
+  {
+    id: 'vphp-packages',
+    group: 'VPHP & Инфраструктура',
+    title: '10. Пакетный менеджер VPHP v1.7.0 и создание своей библиотеки',
+    subtitle: 'Как устанавливать пакеты, обновлять vphpc и опубликовать свою библиотеку за 5 минут',
+    icon: Code2,
+    intro: [
+      'Начиная с VPHP v1.7.0 в бинарник vphpc встроен собственный пакетный менеджер (без Composer и сторонних утилит) и система самообновления vphpc update с проверкой SHA-256.',
+      'Любой разработчик может создать свою библиотеку на PHP 8.x, выложить её в обычный GitHub-репозиторий и подключать в проектах одной командой.',
+    ],
+    steps: [
+      {
+        title: 'Шаг 1. Создайте репозиторий библиотеки',
+        text: 'Создайте папку (например, my-vphp-lib) и положите в корень точку входа index.php (или vphp.php) с вашими функциями/классами. Рекомендуется добавить declare(strict_types=1); и файл README.md.',
+      },
+      {
+        title: 'Шаг 2. Проверьте библиотеку компилятором и тестами',
+        text: 'Напишите юнит-тесты test_*.php и прогоните vphpc check index.php и vphpc test tests/ — так вы гарантируете, что библиотека компилируется в C++20 без ошибок.',
+      },
+      {
+        title: 'Шаг 3. Залейте библиотеку на GitHub',
+        text: 'Опубликуйте код в публичный репозиторий на GitHub (например, github.com/username/my-vphp-lib). Никакой модерации не требуется — пакет уже готов к установке!',
+      },
+      {
+        title: 'Шаг 4. Установите и подключите в любом проекте',
+        text: 'Выполните vphpc add github:username/my-vphp-lib — пакет скачается в vphp_packages/username/my-vphp-lib, пропишется в [dependencies] файла vphp.cfg и зафиксируется с SHA-256 в vphp.lock. В PHP подключайте короткой строкой require_once "@username/my-vphp-lib";.',
+      },
+      {
+        title: 'Шаг 5. (По желанию) Добавьте в официальный реестр',
+        text: 'Откройте Pull Request в ветку vphp-compiler с добавлением вашего пакета в файл registry.json — после принятия он появится в vphpc search и будет ставиться коротким именем vphpc add vendor/pkg.',
+      },
+    ],
+    codeBlocks: [
+      {
+        label: 'Пример своей библиотеки (index.php)',
+        code: `<?php
+declare(strict_types=1);
+
+function slugify(string $text): string {
+    $s = strtolower(trim($text));
+    $s = preg_replace("/[^a-z0-9]+/", "-", $s);
+    return trim($s);
+}`,
+      },
+      {
+        label: 'Установка и использование пакетов + автообновление',
+        code: `# Поиск и установка официальных пакетов:
+vphpc search
+vphpc add vphp/framework
+vphpc add vphp/mailer
+
+# Установка своей библиотеки напрямую с GitHub:
+vphpc add github:username/my-vphp-lib
+
+# Подключение в PHP-коде:
+# require_once "@vphp/framework";
+# require_once "@username/my-vphp-lib";
+
+# Восстановление всех зависимостей из vphp.cfg:
+vphpc install
+vphpc pkg list
+
+# Обновление самого компилятора vphpc:
+vphpc update`,
+      },
+    ],
+    tip: 'При vphpc build компилятор автоматически проверяет наличие новой версии раз в 24 часа и предлагает обновиться. В Docker/CI проверка безопасно отключается флагом --no-update-check.',
+  },
 ];
 
 function CodeCard({ block, dark }: { block: CodeBlock; dark: boolean }) {

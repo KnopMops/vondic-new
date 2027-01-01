@@ -26,7 +26,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Build latest VPHP compiler (v1.6.0+) directly from the vphp-compiler branch (cached across backend rebuilds)
 ARG VPHP_REPO="https://github.com/KnopMops/vondic-new.git"
 ARG VPHP_BRANCH="vphp-compiler"
-ARG VPHP_VERSION="1.6.1"
+ARG VPHP_VERSION="1.7.0"
 RUN git clone --depth 1 --branch "${VPHP_BRANCH}" "${VPHP_REPO}" /tmp/vphp-src && \
     cd /tmp/vphp-src && \
     cargo build --release && \
@@ -42,7 +42,7 @@ COPY backend/ ./backend/
 # BuildKit cache mount preserves Multi-TU .o and PCH (.gch) cache across Docker builds!
 RUN --mount=type=cache,target=/src/build/.vphp_cache \
     touch /src/.env && \
-    vphpc build --prod --target linux -o /src/build/vondic-server
+    vphpc build --prod --no-update-check --target linux -o /src/build/vondic-server
 
 # Stage 3: Unified Minimal Production Runtime (vondic-server serves frontend/dist + API + WebSocket)
 FROM debian:bookworm-slim

@@ -79,7 +79,7 @@ function public_api_status_info(): string {
         . "\"ws\":\"ok\","
         . "\"online_users\":" . strval($onlineCnt) . ","
         . "\"kafka\":" . kafka_status() . ","
-        . "\"vphp\":\"1.6.0\","
+        . "\"vphp\":\"1.7.0\","
         . "\"uptime_seconds\":" . $uptimeSec . ","
         . "\"server_ts\":" . strval(now_ms()) . "}";
 }

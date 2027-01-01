@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/backend-VPHP%20v1.6.1%20(C%2B%2B20)-6366f1?style=for-the-badge" alt="VPHP v1.6.1" />
+  <img src="https://img.shields.io/badge/backend-VPHP%20v1.7.0%20(C%2B%2B20)-6366f1?style=for-the-badge" alt="VPHP v1.7.0" />
   <img src="https://img.shields.io/badge/framework-VPHP%20v2.0-ec4899?style=for-the-badge" alt="VPHP Framework v2.0" />
   <img src="https://img.shields.io/badge/frontend-React%2019%20%2B%20TypeScript-0ea5e9?style=for-the-badge" alt="React 19" />
   <img src="https://img.shields.io/badge/desktop-Tauri%20%2B%20PWA-8b5cf6?style=for-the-badge" alt="Tauri Desktop + PWA" />
@@ -40,9 +40,9 @@
 
 ---
 
-## Компилятор VPHP `v1.6.1` (`vphpc`) и VPHP Framework `v2.0`
+## Компилятор VPHP `v1.7.0` (`vphpc`) и VPHP Framework `v2.0`
 
-Бэкенд Vondic написан на PHP 8.x с использованием **VPHP Framework v2.0** (параметризованный роутер, `Validator`, `Paginator`, `Middleware`, DI, Event Bus) и компилируется в единый нативный C++20 бинарник собственным компилятором **VPHP `v1.6.1`** (с Precompiled Header `vphp_common.hpp.gch` и Docker BuildKit-кэшем; исходники в ветке [`vphp-compiler`](https://github.com/KnopMops/vondic-new/tree/vphp-compiler)).
+Бэкенд Vondic написан на PHP 8.x с использованием **VPHP Framework v2.0** (параметризованный роутер, `Validator`, `Paginator`, `Middleware`, DI, Event Bus) и компилируется в единый нативный C++20 бинарник собственным компилятором **VPHP `v1.7.0`** (автообновление `vphpc update`, встроенный пакетный менеджер `vphpc add/install/search`, Precompiled Header `vphp_common.hpp.gch` и Docker BuildKit-кэш; исходники в ветке [`vphp-compiler`](https://github.com/KnopMops/vondic-new/tree/vphp-compiler)).
 
 - **Скачать готовый компилятор и расширение VS Code:** [GitHub Releases (`vphpc`)](https://github.com/KnopMops/vondic-new/releases/tag/vphpc)
 - **Документация и бенчмарки VPHP:** [ветка `vphp-compiler` → README.md](https://github.com/KnopMops/vondic-new/blob/vphp-compiler/README.md)
