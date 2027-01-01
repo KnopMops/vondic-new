@@ -232,10 +232,26 @@ cargo build --release
 
 ## VPHP Framework v2.0 (Laravel / Symfony Style)
 
-Вместе с компилятором поставляется [VPHP Framework v2.0](./framework/README.md) (отдельный архив `vphp-framework-v2.0.0.zip`):
+Вместе с компилятором поставляется [VPHP Framework v2.0](./framework/README.md) (устанавливается командой `vphpc add vphp/framework` или из архива `vphp-framework-v2.0.0.zip`):
 - **Параметризованный роутер:** `route_get($req, "/api/users/{id}")`, `route_post/put/patch/delete`, `route_param()`.
 - **Fluent-валидатор:** `validator_make($req->json())` (`required`, `email`, `url`, `minLen`, `maxLen`, `intRange`, `inList`, `regex`, `errorResponse()` → HTTP 422).
 - **Пагинация, Middleware, DI и Event Bus:** `paginate_from_request()`, `mw_rate_limit_response()`, `container_set/get()`, `event_emit/last()`, `res_ok/created/not_found/unprocessable/sse/stream()`.
+
+---
+
+## Как создать свою библиотеку (пакет) для VPHP
+
+1. Создайте репозиторий на GitHub с точкой входа `index.php` (или `vphp.php`) в корне.
+2. Проверьте библиотеку через `vphpc check index.php` и `vphpc test`.
+3. Устанавливайте в любом проекте напрямую с GitHub:
+   ```bash
+   vphpc add github:username/my-lib
+   ```
+4. Подключайте в PHP одной строкой:
+   ```php
+   require_once "@username/my-lib";
+   ```
+5. Чтобы пакет появился в `vphpc search`, добавьте его в [registry.json](./registry.json) через Pull Request.
 
 ---
 
