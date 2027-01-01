@@ -15,9 +15,17 @@ inline std::string pg_exec_params(const std::string& sql, const Array& params) {
 }
 
 inline std::string gen_code_6() {
-    int64_t v = (steady_ms() ^ (now_ms() * 31)) % 900000;
-    if (v < 0) v = -v;
-    return std::to_string(100000 + v);
+    uint32_t rnd = 0;
+#ifndef _WIN32
+    if (RAND_bytes(reinterpret_cast<unsigned char*>(&rnd), sizeof(rnd)) != 1) {
+        std::random_device rd;
+        rnd = rd();
+    }
+#else
+    std::random_device rd;
+    rnd = rd();
+#endif
+    return std::to_string(100000U + (rnd % 900000U));
 }
 
 inline std::string hash_str(const std::string& s) {
@@ -408,10 +416,20 @@ inline bool native_smtp_deliver(
         err_out = "SMTP auth failed (code " + std::to_string(code) + "): " + trim(rep);
         return false;
     }
-    if (!s.write_all("MAIL FROM:<" + from + ">\r\n") || s.read_smtp_reply(rep) != 250) {
+    auto sanitize_addr = [](const std::string& addr) {
+        std::string out;
+        out.reserve(addr.size());
+        for (char c : addr) {
+            if (c != '\r' && c != '\n' && c != '<' && c != '>' && c != '\0') out.push_back(c);
+        }
+        return out;
+    };
+    std::string safe_from = sanitize_addr(from);
+    std::string safe_to = sanitize_addr(to);
+    if (!s.write_all("MAIL FROM:<" + safe_from + ">\r\n") || s.read_smtp_reply(rep) != 250) {
         err_out = "MAIL FROM failed: " + trim(rep); return false;
     }
-    if (!s.write_all("RCPT TO:<" + to + ">\r\n") || (code = s.read_smtp_reply(rep), code != 250 && code != 251)) {
+    if (!s.write_all("RCPT TO:<" + safe_to + ">\r\n") || (code = s.read_smtp_reply(rep), code != 250 && code != 251)) {
         err_out = "RCPT TO failed: " + trim(rep); return false;
     }
     if (!s.write_all("DATA\r\n") || s.read_smtp_reply(rep) != 354) {

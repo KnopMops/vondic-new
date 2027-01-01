@@ -1,8 +1,8 @@
-{
-  "version": "2.0.0",
-  "windows_url": "https://github.com/KnopMops/vphp-compilator/releases/download/v2.0.0/vphpc-v2.0.0-windows-x64.exe",
-  "linux_url": "https://github.com/KnopMops/vphp-compilator/releases/download/v2.0.0/vphpc-v2.0.0-linux-x64",
-  "windows_sha256": "492934b30cad90aeb4d2f2299154652c857f50507fc81e8a31cb2028279a770c",
+﻿{
+  "version": "2.0.1",
+  "windows_url": "https://github.com/KnopMops/vphp-compilator/releases/download/v2.0.1/vphpc-v2.0.1-windows-x64.exe",
+  "linux_url": "https://github.com/KnopMops/vphp-compilator/releases/download/v2.0.1/vphpc-v2.0.1-linux-x64",
+  "windows_sha256": "a2ccb869e5eefaa0915dad21b71fc5d4e5d6814498b010684e5d364e47ea1c21",
   "linux_sha256": "none",
-  "notes": "VPHP v2.0.0: native OpenSSL HTTP/HTTPS client (zero curl), strict TLS cert & hostname verification, scrypt (16 MiB) + optional true Argon2id (--argon2), strict JWT_SECRET & SHA-256 update verification, AST Visibility"
+  "notes": "VPHP v2.0.1 Security Hardening: JWT exp enforcement + constant-time verify, CSPRNG OTP & vproto nonce, SMTP header sanitization, rate-limit leak fix, 64 HTTP workers, STRICT_SITE_API opt-in, framework Auth/Jwt sync"
 }

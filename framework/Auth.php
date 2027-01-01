@@ -1,11 +1,11 @@
 <?php
 
 function auth_hash_password(string $password): string {
-    return argon2_hash($password, "vondic_a2_salt");
+    return argon2_hash($password, "");
 }
 
 function auth_verify_password(string $password, string $storedHash): bool {
-    return auth_hash_password($password) === $storedHash;
+    return password_verify_hash($password, $storedHash);
 }
 
 function auth_collect_tracker_info(): array {

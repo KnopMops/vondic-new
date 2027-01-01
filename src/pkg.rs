@@ -7,9 +7,9 @@ use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const VERSION_JSON_URL: &str =
-    "https://raw.githubusercontent.com/KnopMops/vondic-new/vphp-compiler/version.json";
+    "https://raw.githubusercontent.com/KnopMops/vphp-compilator/main/version.json";
 const REGISTRY_JSON_URL: &str =
-    "https://raw.githubusercontent.com/KnopMops/vondic-new/vphp-compiler/registry.json";
+    "https://raw.githubusercontent.com/KnopMops/vphp-compilator/main/registry.json";
 const EMBEDDED_REGISTRY: &str = include_str!("../registry.json");
 
 // =============================================================================

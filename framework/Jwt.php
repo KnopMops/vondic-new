@@ -1,11 +1,7 @@
 <?php
 
 function jwt_secret(): string {
-    $s = env_get("JWT_SECRET");
-    if ($s === "") {
-        return "vondic_dev_secret_change_me";
-    }
-    return $s;
+    return env_get("JWT_SECRET");
 }
 
 function jwt_create(string $userId, string $username, int $ttlSec): string {
@@ -25,22 +21,31 @@ function jwt_create(string $userId, string $username, int $ttlSec): string {
 }
 
 function jwt_parse(string $token): array {
-    if ($token === "") {
+    if ($token === "" || jwt_secret() === "") {
         return [];
     }
     $th = sha256_hex($token);
     // 1. Check sharded LRU+TTL cache first
     $cached = cache_get("jwt:" . $th);
     if ($cached !== "") {
-        return json_decode($cached);
+        $claims = json_decode($cached);
+        if (isset($claims["exp"]) && (int)$claims["exp"] > 0 && now_ms() > (int)$claims["exp"]) {
+            cache_del("jwt:" . $th);
+            return [];
+        }
+        return $claims;
     }
-    // 2. Fallback to cryptographic HS256 verification
+    // 2. Fallback to cryptographic HS256 verification (verifies signature + exp)
     $payload = jwt_verify($token, jwt_secret());
     if ($payload === "") {
         return [];
     }
+    $claims = json_decode($payload);
+    if (isset($claims["exp"]) && (int)$claims["exp"] > 0 && now_ms() > (int)$claims["exp"]) {
+        return [];
+    }
     cache_set("jwt:" . $th, $payload, 300);
-    return json_decode($payload);
+    return $claims;
 }
 
 function jwt_revoke_hash(string $tokenHash): void {

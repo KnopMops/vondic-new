@@ -172,10 +172,38 @@ inline std::string jwt_verify(const std::string& token, const std::string& secre
     if (d2 == std::string::npos) return "";
     std::string signing_input = token.substr(0, d2);
     std::string sig_part = token.substr(d2 + 1);
+    if (secret.empty()) return "";
     auto expected = crypto::hmac_sha256(secret, signing_input);
     std::string expected_b64 = crypto::base64url_encode(expected.data(), expected.size());
-    if (sig_part != expected_b64) return "";
-    return crypto::base64url_decode(token.substr(d1 + 1, d2 - d1 - 1));
+    if (sig_part.size() != expected_b64.size()) return "";
+    unsigned char diff = 0;
+    for (size_t i = 0; i < sig_part.size(); ++i) {
+        diff |= static_cast<unsigned char>(sig_part[i] ^ expected_b64[i]);
+    }
+    if (diff != 0) return "";
+    std::string decoded = crypto::base64url_decode(token.substr(d1 + 1, d2 - d1 - 1));
+    // Enforce JWT `exp` claim if present (supports both ms and seconds timestamps)
+    auto exp_pos = decoded.find("\"exp\"");
+    if (exp_pos != std::string::npos) {
+        auto colon = decoded.find(':', exp_pos + 5);
+        if (colon != std::string::npos) {
+            size_t p = colon + 1;
+            while (p < decoded.size() && (decoded[p] == ' ' || decoded[p] == '"')) ++p;
+            int64_t exp_val = 0;
+            bool has_digit = false;
+            while (p < decoded.size() && decoded[p] >= '0' && decoded[p] <= '9') {
+                exp_val = exp_val * 10 + (decoded[p] - '0');
+                has_digit = true;
+                ++p;
+            }
+            if (has_digit && exp_val > 0) {
+                int64_t now_cur = now_ms();
+                int64_t exp_ms = (exp_val < 100000000000LL) ? (exp_val * 1000LL) : exp_val;
+                if (now_cur > exp_ms) return "";
+            }
+        }
+    }
+    return decoded;
 }
 
 // Legacy KDF (kept ONLY for backward-compatible verification of pre-1.8.1 hashes)
@@ -331,18 +359,17 @@ inline bool password_verify_hash(const std::string& password, const std::string&
 // ============================================================================
 inline std::string vproto_encrypt(const std::string& plaintext, const std::string& secret) {
     if (secret.empty()) return plaintext;
-    // Derive 12-byte nonce from steady clock + counter
-    static std::mutex nmtx;
-    static uint64_t nseq = 1;
-    uint64_t s1, s2;
-    {
-        std::lock_guard<std::mutex> lk(nmtx);
-        s1 = static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
-        s2 = nseq++;
-    }
+    // Generate cryptographically secure 12-byte random nonce (prevents nonce reuse across restarts)
     uint8_t nonce[12];
-    for (int i = 0; i < 8; ++i) nonce[i] = static_cast<uint8_t>((s1 >> (i * 8)) & 0xFF);
-    for (int i = 0; i < 4; ++i) nonce[8 + i] = static_cast<uint8_t>((s2 >> (i * 8)) & 0xFF);
+#ifndef _WIN32
+    if (RAND_bytes(nonce, sizeof(nonce)) != 1) {
+        std::random_device rd;
+        for (auto& b : nonce) b = static_cast<uint8_t>(rd());
+    }
+#else
+    std::random_device rd;
+    for (auto& b : nonce) b = static_cast<uint8_t>(rd());
+#endif
 
     auto enc_key = crypto::hmac_sha256(secret, "vproto_enc_key");
     auto mac_key = crypto::hmac_sha256(secret, "vproto_mac_key");

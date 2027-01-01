@@ -50,6 +50,12 @@ inline bool rate_limit_allow(const std::string& ip, int max_per_min = 300) {
     static std::unordered_map<std::string, std::pair<int64_t, int>> counters;
     std::lock_guard<std::mutex> lock(mtx);
     int64_t now_min = steady_ms() / 60000;
+    if (counters.size() > 8192) {
+        for (auto it = counters.begin(); it != counters.end(); ) {
+            if (it->second.first != now_min) it = counters.erase(it);
+            else ++it;
+        }
+    }
     auto& entry = counters[ip];
     if (entry.first != now_min) {
         entry.first = now_min;
@@ -63,8 +69,16 @@ inline bool rate_limit_allow(const std::string& ip, int max_per_min = 300) {
 // Site-Only Private API Gate (Signed HMAC Token + Origin/Referer Allowlist)
 inline std::string site_gate_secret() {
     std::string s = env_get("JWT_SECRET");
-    if (s.empty()) s = "vondic_site_gate_default_key";
-    return s + "|vondic_site_gate_v1";
+    if (s.empty()) {
+        static std::string ephemeral = []() {
+            uint8_t rnd[32];
+            std::random_device rd;
+            for (auto& b : rnd) b = static_cast<uint8_t>(rd());
+            return crypto::base64url_encode(rnd, sizeof(rnd));
+        }();
+        s = ephemeral;
+    }
+    return s + "|vphp_site_gate_v1";
 }
 
 inline std::string media_sign_token(const std::string& fname) {
@@ -286,14 +300,15 @@ inline void http_serve(int64_t port, HttpHandler handler) {
     }
     listen(server_fd, 256);
     std::string static_dir = find_static_dir();
-    size_t n_workers = 16;
+    int64_t workers_cfg = env_int("VPHP_WORKERS");
+    size_t n_workers = (workers_cfg >= 4 && workers_cfg <= 512) ? static_cast<size_t>(workers_cfg) : 64;
     HttpThreadPool worker_pool(n_workers);
     log_info("Нативный HTTP-сервер запущен на http://127.0.0.1:" + std::to_string(port) + " (ThreadPool=" + std::to_string(n_workers) + ", Keep-Alive)");
     if (!static_dir.empty()) {
         log_info("Встроенная раздача фронтенда (SPA) активна из: " + static_dir);
     }
     std::string strict_cfg = strtolower(env_get("STRICT_SITE_API"));
-    bool strict_site_api = (strict_cfg != "false" && strict_cfg != "0");
+    bool strict_site_api = (strict_cfg == "true" || strict_cfg == "1");
     if (strtolower(env_get("VPHP_HTTP_GZIP")) == "false") http_set_gzip(false);
     if (strtolower(env_get("VPHP_METRICS")) == "true") http_enable_metrics(true);
     log_info(std::string("Защита внутреннего API (только сайт Vondic): ") + (strict_site_api ? "ВКЛЮЧЕНА" : "выключена"));
