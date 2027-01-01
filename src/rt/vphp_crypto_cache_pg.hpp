@@ -660,6 +660,16 @@ inline bool pg_connect_slot(PgSlot& c, const std::string& host, int64_t port, co
         c.last_error = "connect failed";
         return false;
     }
+#ifdef _WIN32
+    DWORD pg_tv = 15000;
+    setsockopt(c.fd, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&pg_tv), sizeof(pg_tv));
+    setsockopt(c.fd, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&pg_tv), sizeof(pg_tv));
+#else
+    timeval pg_tv{};
+    pg_tv.tv_sec = 15;
+    setsockopt(c.fd, SOL_SOCKET, SO_RCVTIMEO, &pg_tv, sizeof(pg_tv));
+    setsockopt(c.fd, SOL_SOCKET, SO_SNDTIMEO, &pg_tv, sizeof(pg_tv));
+#endif
 
     // StartupMessage (Protocol 3.0)
     std::vector<uint8_t> body;
@@ -676,6 +686,49 @@ inline bool pg_connect_slot(PgSlot& c, const std::string& host, int64_t port, co
     pg_put_u32(pkt, static_cast<uint32_t>(body.size() + 4));
     pkt.insert(pkt.end(), body.begin(), body.end());
     send(c.fd, reinterpret_cast<const char*>(pkt.data()), static_cast<int>(pkt.size()), 0);
+
+    // Standard Base64 helpers for SCRAM-SHA-256 (RFC 5802 / 7677)
+    auto scram_b64_enc = [](const uint8_t* data, size_t n) -> std::string {
+        static const char* T = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        std::string out;
+        out.reserve(((n + 2) / 3) * 4);
+        for (size_t i = 0; i < n; i += 3) {
+            uint32_t v = static_cast<uint32_t>(data[i]) << 16;
+            if (i + 1 < n) v |= static_cast<uint32_t>(data[i + 1]) << 8;
+            if (i + 2 < n) v |= static_cast<uint32_t>(data[i + 2]);
+            out.push_back(T[(v >> 18) & 63]);
+            out.push_back(T[(v >> 12) & 63]);
+            out.push_back((i + 1 < n) ? T[(v >> 6) & 63] : '=');
+            out.push_back((i + 2 < n) ? T[v & 63] : '=');
+        }
+        return out;
+    };
+    auto scram_b64_dec = [](const std::string& in) -> std::vector<uint8_t> {
+        static int8_t D[256];
+        static bool init = false;
+        if (!init) {
+            std::memset(D, -1, sizeof(D));
+            const char* T = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            for (int i = 0; i < 64; ++i) D[static_cast<unsigned char>(T[i])] = static_cast<int8_t>(i);
+            init = true;
+        }
+        std::vector<uint8_t> out;
+        int val = 0, valb = -8;
+        for (unsigned char ch : in) {
+            if (ch == '=') break;
+            int8_t d = D[ch];
+            if (d < 0) continue;
+            val = (val << 6) + d;
+            valb += 6;
+            if (valb >= 0) {
+                out.push_back(static_cast<uint8_t>((val >> valb) & 0xFF));
+                valb -= 8;
+            }
+        }
+        return out;
+    };
+    std::string scram_client_first_bare;
+    std::string scram_expected_server_sig;
 
     while (true) {
         uint8_t hdr[5];
@@ -694,6 +747,92 @@ inline bool pg_connect_slot(PgSlot& c, const std::string& host, int64_t port, co
                 pw.insert(pw.end(), password.begin(), password.end());
                 pw.push_back(0);
                 send(c.fd, reinterpret_cast<const char*>(pw.data()), static_cast<int>(pw.size()), 0);
+            } else if (auth == 10) {
+                // AuthenticationSASL -> SCRAM-SHA-256 client-first-message
+                uint8_t nrnd[18];
+#ifndef _WIN32
+                if (RAND_bytes(nrnd, sizeof(nrnd)) != 1) {
+                    std::random_device rd;
+                    for (auto& b : nrnd) b = static_cast<uint8_t>(rd());
+                }
+#else
+                std::random_device rd;
+                for (auto& b : nrnd) b = static_cast<uint8_t>(rd());
+#endif
+                std::string cnonce = scram_b64_enc(nrnd, sizeof(nrnd));
+                scram_client_first_bare = "n=,r=" + cnonce;
+                std::string client_first = "n,," + scram_client_first_bare;
+                std::string mech = "SCRAM-SHA-256";
+                std::vector<uint8_t> msg;
+                msg.push_back('p');
+                uint32_t mlen = static_cast<uint32_t>(4 + mech.size() + 1 + 4 + client_first.size());
+                pg_put_u32(msg, mlen);
+                msg.insert(msg.end(), mech.begin(), mech.end());
+                msg.push_back(0);
+                pg_put_u32(msg, static_cast<uint32_t>(client_first.size()));
+                msg.insert(msg.end(), client_first.begin(), client_first.end());
+                send(c.fd, reinterpret_cast<const char*>(msg.data()), static_cast<int>(msg.size()), 0);
+            } else if (auth == 11) {
+                // AuthenticationSASLContinue -> compute PBKDF2 + ClientProof
+                std::string server_first(reinterpret_cast<const char*>(payload.data() + 4), len - 4);
+                std::string r_val, s_val;
+                int iter = 4096;
+                size_t p = 0;
+                while (p < server_first.size()) {
+                    auto comma = server_first.find(',', p);
+                    std::string tok = (comma == std::string::npos) ? server_first.substr(p) : server_first.substr(p, comma - p);
+                    if (tok.size() > 2 && tok[0] == 'r' && tok[1] == '=') r_val = tok.substr(2);
+                    else if (tok.size() > 2 && tok[0] == 's' && tok[1] == '=') s_val = tok.substr(2);
+                    else if (tok.size() > 2 && tok[0] == 'i' && tok[1] == '=') iter = static_cast<int>(to_int(tok.substr(2)));
+                    if (comma == std::string::npos) break;
+                    p = comma + 1;
+                }
+                auto salt_raw = scram_b64_dec(s_val);
+                std::array<uint8_t, 32> salted{};
+#ifndef _WIN32
+                PKCS5_PBKDF2_HMAC(password.data(), static_cast<int>(password.size()),
+                                  salt_raw.data(), static_cast<int>(salt_raw.size()),
+                                  iter, EVP_sha256(), 32, salted.data());
+#else
+                std::string salt_blk(reinterpret_cast<const char*>(salt_raw.data()), salt_raw.size());
+                salt_blk.push_back('\0'); salt_blk.push_back('\0'); salt_blk.push_back('\0'); salt_blk.push_back('\1');
+                auto u = crypto::hmac_sha256(password, salt_blk);
+                salted = u;
+                for (int k = 1; k < iter; ++k) {
+                    std::string u_s(reinterpret_cast<const char*>(u.data()), u.size());
+                    u = crypto::hmac_sha256(password, u_s);
+                    for (size_t j = 0; j < 32; ++j) salted[j] ^= u[j];
+                }
+#endif
+                std::string salted_str(reinterpret_cast<const char*>(salted.data()), 32);
+                auto client_key = crypto::hmac_sha256(salted_str, "Client Key");
+                auto stored_key = crypto::sha256_bytes(client_key.data(), 32);
+                std::string stored_key_str(reinterpret_cast<const char*>(stored_key.data()), 32);
+                std::string client_final_no_proof = "c=biws,r=" + r_val;
+                std::string auth_msg = scram_client_first_bare + "," + server_first + "," + client_final_no_proof;
+                auto client_sig = crypto::hmac_sha256(stored_key_str, auth_msg);
+                std::array<uint8_t, 32> client_proof{};
+                for (size_t j = 0; j < 32; ++j) client_proof[j] = client_key[j] ^ client_sig[j];
+
+                auto server_key = crypto::hmac_sha256(salted_str, "Server Key");
+                std::string server_key_str(reinterpret_cast<const char*>(server_key.data()), 32);
+                auto server_sig = crypto::hmac_sha256(server_key_str, auth_msg);
+                scram_expected_server_sig = "v=" + scram_b64_enc(server_sig.data(), 32);
+
+                std::string client_final = client_final_no_proof + ",p=" + scram_b64_enc(client_proof.data(), 32);
+                std::vector<uint8_t> msg;
+                msg.push_back('p');
+                pg_put_u32(msg, static_cast<uint32_t>(4 + client_final.size()));
+                msg.insert(msg.end(), client_final.begin(), client_final.end());
+                send(c.fd, reinterpret_cast<const char*>(msg.data()), static_cast<int>(msg.size()), 0);
+            } else if (auth == 12) {
+                // AuthenticationSASLFinal -> verify ServerSignature
+                std::string server_final(reinterpret_cast<const char*>(payload.data() + 4), len - 4);
+                if (!scram_expected_server_sig.empty() && server_final != scram_expected_server_sig) {
+                    c.last_error = "SCRAM-SHA-256 server signature mismatch";
+                    pg_close_slot(c);
+                    return false;
+                }
             }
         } else if (type == 'Z') {
             c.connected = true;
@@ -755,16 +894,32 @@ inline std::string pg_ident(const std::string& s) {
     return out;
 }
 
-// Executes SQL on a pooled connection (auto-reconnects on dropped socket)
+// Thread-local pinned slot for PostgreSQL transactions (BEGIN ... COMMIT/ROLLBACK)
+inline int& pg_tx_slot() {
+    thread_local int slot = -1;
+    return slot;
+}
+
+// Executes SQL on a pooled connection (auto-reconnects on dropped socket; pins slot during transactions)
 inline std::string pg_query_json(const std::string& sql) {
     auto& pool = pg_pool();
+    std::string sql_up = strtoupper(trim(sql));
+    bool is_begin = str_starts_with(sql_up, "BEGIN") || str_starts_with(sql_up, "START TRANSACTION");
+    bool is_end = str_starts_with(sql_up, "COMMIT") || str_starts_with(sql_up, "ROLLBACK") || str_starts_with(sql_up, "END");
+
     size_t idx = 0;
     std::string host, user, password, dbname;
     int64_t port = 5432;
     {
         std::lock_guard<std::mutex> lk(pool.cfg_mtx);
         if (!pool.configured) return "[]";
-        idx = pool.rr++ % PgPool::SIZE;
+        if (pg_tx_slot() >= 0 && static_cast<size_t>(pg_tx_slot()) < PgPool::SIZE) {
+            idx = static_cast<size_t>(pg_tx_slot());
+        } else {
+            idx = pool.rr++ % PgPool::SIZE;
+            if (is_begin) pg_tx_slot() = static_cast<int>(idx);
+        }
+        if (is_end) pg_tx_slot() = -1;
         host = pool.host; port = pool.port; user = pool.user; password = pool.password; dbname = pool.dbname;
     }
 

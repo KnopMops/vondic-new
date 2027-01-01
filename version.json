@@ -1,8 +1,8 @@
 {
-  "version": "2.0.3",
-  "windows_url": "https://github.com/KnopMops/vphp-compilator/releases/download/v2.0.3/vphpc-v2.0.3-windows-x64.exe",
-  "linux_url": "https://github.com/KnopMops/vphp-compilator/releases/download/v2.0.3/vphpc-v2.0.3-linux-x64",
-  "windows_sha256": "3d64ece086a85b239e3172ab7e7270cee12b9905c816aafcd581c54d2eb96018",
+  "version": "2.1.0",
+  "windows_url": "https://github.com/KnopMops/vphp-compilator/releases/download/v2.1.0/vphpc-v2.1.0-windows-x64.exe",
+  "linux_url": "https://github.com/KnopMops/vphp-compilator/releases/download/v2.1.0/vphpc-v2.1.0-linux-x64",
+  "windows_sha256": "d20432a572a4ab6e2806f33497132c83c8cad32f0dc3e8e352edae437c941074",
   "linux_sha256": "none",
-  "notes": "VPHP v2.0.3: fix Host/Origin CORS bypass, restrict X-Forwarded-For to trusted proxies, remove hardcoded Vondic SMTP/upload defaults, cap session cache TTL to JWT exp"
+  "notes": "VPHP v2.1.0: PostgreSQL SCRAM-SHA-256 (RFC 5802/7677), pinned pool transactions (BEGIN/COMMIT/ROLLBACK), 15s PG socket timeouts, Slowloris 2s header deadline, optional --sqlite flag"
 }

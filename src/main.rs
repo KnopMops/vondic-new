@@ -7,8 +7,9 @@ mod pkg;
 mod runtime_gen;
 mod typecheck;
 
-const VPHP_VERSION: &str = "2.0.3";
+const VPHP_VERSION: &str = "2.1.0";
 static ARGON2_ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static SQLITE_ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const VPHP_IDE_STUBS: &str = include_str!("rt/vphp_stubs.php");
 
 fn ensure_ide_stubs(target_dir: &Path) {
@@ -396,6 +397,9 @@ fn build_binary(
             if ARGON2_ENABLED.load(std::sync::atomic::Ordering::Relaxed) {
                 pch_cmd.arg("-DVPHP_USE_ARGON2");
             }
+            if SQLITE_ENABLED.load(std::sync::atomic::Ordering::Relaxed) {
+                pch_cmd.arg("-DVPHP_USE_SQLITE");
+            }
             if let Ok(out) = pch_cmd.output() {
                 if out.status.success() {
                     let _ = fs::write(&pch_hash_path, &pch_hash);
@@ -441,6 +445,9 @@ fn build_binary(
                         }
                         if ARGON2_ENABLED.load(std::sync::atomic::Ordering::Relaxed) {
                             c.arg("-DVPHP_USE_ARGON2");
+                        }
+                        if SQLITE_ENABLED.load(std::sync::atomic::Ordering::Relaxed) {
+                            c.arg("-DVPHP_USE_SQLITE");
                         }
                         match c.output() {
                             Ok(out) if out.status.success() => {
@@ -492,6 +499,9 @@ fn build_binary(
         }
         if ARGON2_ENABLED.load(std::sync::atomic::Ordering::Relaxed) {
             link_cmd.arg("-largon2");
+        }
+        if SQLITE_ENABLED.load(std::sync::atomic::Ordering::Relaxed) {
+            link_cmd.arg("-lsqlite3");
         }
     }
 
@@ -891,6 +901,10 @@ fn main() -> ExitCode {
             }
             "--argon2" => {
                 ARGON2_ENABLED.store(true, std::sync::atomic::Ordering::Relaxed);
+                i += 1;
+            }
+            "--sqlite" => {
+                SQLITE_ENABLED.store(true, std::sync::atomic::Ordering::Relaxed);
                 i += 1;
             }
             val if !val.starts_with('-') && php_arg.is_none() => {

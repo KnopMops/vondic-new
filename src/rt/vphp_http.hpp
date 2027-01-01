@@ -389,6 +389,10 @@ inline void http_serve(int64_t port, HttpHandler handler) {
 
                 auto sep = raw.find("\r\n\r\n");
                 while (sep == std::string::npos && raw.size() < 16384) {
+                    if (steady_ms() - req_start_ms > 2000) {
+                        log_security("Slowloris header timeout: ip=" + client_ip);
+                        break;
+                    }
                     int more = recv(client_fd, buf, sizeof(buf), 0);
                     if (more <= 0) break;
                     raw.append(buf, static_cast<size_t>(more));
