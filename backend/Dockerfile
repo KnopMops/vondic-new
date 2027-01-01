@@ -20,7 +20,7 @@ RUN npm run build
 FROM rust:1.83-bookworm AS backend-builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      g++ libssl-dev ca-certificates curl git && \
+      g++ libssl-dev libargon2-dev ca-certificates curl git && \
     rm -rf /var/lib/apt/lists/*
 
 # Build latest VPHP compiler directly from the vphp-compilator repo (auto-invalidates cache on new commits!)
@@ -42,13 +42,13 @@ COPY backend/ ./backend/
 # BuildKit cache mount preserves Multi-TU .o and PCH (.gch) cache across Docker builds!
 RUN --mount=type=cache,target=/src/build/.vphp_cache \
     touch /src/.env && \
-    vphpc build --prod --no-update-check --target linux -o /src/build/vondic-server
+    vphpc build --prod --argon2 --no-update-check --target linux -o /src/build/vondic-server
 
 # Stage 3: Unified Minimal Production Runtime (vondic-server serves frontend/dist + API + WebSocket)
 FROM debian:bookworm-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      libssl3 ca-certificates curl && \
+      libssl3 libargon2-1 ca-certificates curl && \
     rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

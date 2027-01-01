@@ -1,7 +1,7 @@
 <?php
 
 function auth_hash_password(string $password): string {
-    return argon2_hash($password, "");
+    return argon2id_native_hash($password, "");
 }
 
 function auth_verify_password(string $password, string $storedHash): bool {
