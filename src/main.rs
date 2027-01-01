@@ -7,7 +7,7 @@ mod pkg;
 mod runtime_gen;
 mod typecheck;
 
-const VPHP_VERSION: &str = "2.2.2";
+const VPHP_VERSION: &str = "2.3.0";
 static ARGON2_ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static SQLITE_ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const VPHP_IDE_STUBS: &str = include_str!("rt/vphp_stubs.php");
@@ -766,10 +766,24 @@ fn main() -> ExitCode {
             }
         };
     }
+    if cmd == "select" {
+        return match pkg::cmd_select_base_packages() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("[vphpc select] Error: {}", e);
+                ExitCode::from(1)
+            }
+        };
+    }
     if cmd == "add" {
         let Some(spec) = args.get(2) else {
-            eprintln!("[vphpc pkg] Usage: vphpc add <pkg|github:owner/repo>");
-            return ExitCode::from(1);
+            return match pkg::cmd_select_base_packages() {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("[vphpc select] Error: {}", e);
+                    ExitCode::from(1)
+                }
+            };
         };
         return match pkg::cmd_add(spec) {
             Ok(()) => ExitCode::SUCCESS,

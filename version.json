@@ -1,8 +1,8 @@
 {
-  "version": "2.2.0",
-  "windows_url": "https://github.com/KnopMops/vphp-compilator/releases/download/v2.2.0/vphpc-v2.2.0-windows-x64.exe",
-  "linux_url": "https://github.com/KnopMops/vphp-compilator/releases/download/v2.2.0/vphpc-v2.2.0-linux-x64",
-  "windows_sha256": "78dd74b2542bd6fe77f7f4c35259215c7a882221936e7400c03bdc2005ff7e01",
+  "version": "2.3.0",
+  "windows_url": "https://github.com/KnopMops/vphp-compilator/releases/download/v2.3.0/vphpc-v2.3.0-windows-x64.exe",
+  "linux_url": "https://github.com/KnopMops/vphp-compilator/releases/download/v2.3.0/vphpc-v2.3.0-linux-x64",
+  "windows_sha256": "487b958909b95fe9f4eec2cd176c427dba17491ed0a6df58f041a5fe0a28f303",
   "linux_sha256": "none",
-  "notes": "VPHP v2.2.0: AES-256-GCM (EVP_aes_256_gcm) for vproto, exclusive PG pool transactions in pg_query_params & pg_query_json, lock-free WS broadcast send(), real libsqlite3 under --sqlite"
+  "notes": "VPHP v2.3.0: interactive TUI package selector (vphpc select / vphpc add) powered by KnopMops/vphp-base-packages/packages.json"
 }

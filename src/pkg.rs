@@ -858,3 +858,180 @@ fn audit_aot_compatibility(pkg_dir: &Path, pkg_name: &str) {
         );
     }
 }
+
+const BASE_PACKAGES_JSON_URL: &str =
+    "https://raw.githubusercontent.com/KnopMops/vphp-base-packages/main/packages.json";
+
+#[derive(Clone)]
+struct BasePkgItem {
+    name: String,
+    version: String,
+    description: String,
+    path: String,
+    selected: bool,
+}
+
+fn parse_base_packages_json(raw: &str) -> Vec<BasePkgItem> {
+    let mut items = Vec::new();
+    let mut pos = 0;
+    while let Some(rel) = raw[pos..].find("\"name\"") {
+        let start = pos + rel;
+        let obj_end = raw[start..].find('}').map(|i| start + i).unwrap_or(raw.len());
+        let slice = &raw[start..obj_end];
+        let name = json_extract_str(slice, "name").unwrap_or_default();
+        let version = json_extract_str(slice, "version").unwrap_or_else(|| "2.0.0".into());
+        let description = json_extract_str(slice, "description").unwrap_or_default();
+        let path = json_extract_str(slice, "path").unwrap_or_default();
+        let selected = slice.contains("\"default\": true") || slice.contains("\"default\":true");
+        if !name.is_empty() && !path.is_empty() {
+            items.push(BasePkgItem { name, version, description, path, selected });
+        }
+        pos = obj_end.saturating_add(1);
+        if pos >= raw.len() { break; }
+    }
+    items
+}
+
+#[cfg(windows)]
+extern "C" {
+    fn _getch() -> i32;
+}
+
+fn read_tui_key() -> char {
+    #[cfg(windows)]
+    unsafe {
+        let ch = _getch();
+        if ch == 0 || ch == 224 {
+            let ext = _getch();
+            return match ext {
+                72 => 'U', // Arrow Up
+                80 => 'D', // Arrow Down
+                _ => '\0',
+            };
+        }
+        return match ch {
+            13 | 10 => '\n',
+            32 => ' ',
+            27 | 113 | 81 => 'q',
+            119 | 87 | 107 => 'U', // w / k
+            115 | 83 | 106 => 'D', // s / j
+            _ => '\0',
+        };
+    }
+    #[cfg(not(windows))]
+    {
+        use std::io::Read;
+        let _ = Command::new("sh").args(["-c", "stty raw -echo < /dev/tty"]).status();
+        let mut b = [0u8; 1];
+        let mut stdin = io::stdin();
+        let key = if stdin.read_exact(&mut b).is_ok() {
+            match b[0] {
+                b'\r' | b'\n' => '\n',
+                b' ' => ' ',
+                b'q' | b'Q' => 'q',
+                b'w' | b'W' | b'k' => 'U',
+                b's' | b'S' | b'j' => 'D',
+                27 => {
+                    let mut seq = [0u8; 2];
+                    if stdin.read_exact(&mut seq).is_ok() && seq[0] == b'[' {
+                        match seq[1] {
+                            b'A' => 'U',
+                            b'B' => 'D',
+                            _ => 'q',
+                        }
+                    } else {
+                        'q'
+                    }
+                }
+                _ => '\0',
+            }
+        } else {
+            'q'
+        };
+        let _ = Command::new("sh").args(["-c", "stty sane < /dev/tty"]).status();
+        key
+    }
+}
+
+pub fn cmd_select_base_packages() -> Result<(), String> {
+    let raw = curl_fetch_string(BASE_PACKAGES_JSON_URL, 6).unwrap_or_else(|_| {
+        r#"{"packages":[
+          {"name":"vphp/framework","version":"2.0.0","description":"Полный Laravel-style фреймворк","path":"packages/framework","default":true},
+          {"name":"vphp/http-router","version":"2.0.0","description":"HTTP-роутер, Request, Response, Validator","path":"packages/http-router","default":false},
+          {"name":"vphp/orm","version":"2.0.0","description":"PostgreSQL ORM ($1..$n), Pg, Paginator","path":"packages/orm","default":false},
+          {"name":"vphp/auth","version":"2.0.0","description":"Auth (scrypt/Argon2id + JWT exp/sessions)","path":"packages/auth","default":false}
+        ]}"#.to_string()
+    });
+    let mut items = parse_base_packages_json(&raw);
+    if items.is_empty() {
+        return Err("Не удалось загрузить список пакетов из packages.json".into());
+    }
+
+    let mut cursor: usize = 0;
+    loop {
+        print!("\x1b[2J\x1b[H");
+        println!("VPHP Base Packages — выбор модулей (KnopMops/vphp-base-packages)");
+        println!("Управление: [↑/↓] или [W/S] — выбор, [Space] — отметить, [Enter] — установить, [Q] — выход\n");
+        for (i, item) in items.iter().enumerate() {
+            let arrow = if i == cursor { ">" } else { " " };
+            let mark = if item.selected { "x" } else { " " };
+            println!(" {} [{}] {} (v{}) — {}", arrow, mark, item.name, item.version, item.description);
+        }
+        let _ = io::stdout().flush();
+
+        match read_tui_key() {
+            'U' => {
+                if cursor == 0 { cursor = items.len() - 1; } else { cursor -= 1; }
+            }
+            'D' => {
+                cursor = (cursor + 1) % items.len();
+            }
+            ' ' => {
+                items[cursor].selected = !items[cursor].selected;
+            }
+            '\n' => break,
+            'q' => {
+                println!("\n[vphpc select] Отменено.");
+                return Ok(());
+            }
+            _ => {}
+        }
+    }
+
+    let chosen: Vec<&BasePkgItem> = items.iter().filter(|it| it.selected).collect();
+    if chosen.is_empty() {
+        println!("\n[vphpc select] Ни один пакет не выбран.");
+        return Ok(());
+    }
+
+    println!("\n[vphpc select] Установка {} пакет(ов) из KnopMops/vphp-base-packages...", chosen.len());
+    let tmp_dir = env::temp_dir().join("vphp_base_pkgs_tmp");
+    let _ = fs::remove_dir_all(&tmp_dir);
+    let clone_status = Command::new("git")
+        .args(["clone", "--depth", "1", "https://github.com/KnopMops/vphp-base-packages.git"])
+        .arg(&tmp_dir)
+        .status()
+        .map_err(|e| format!("Failed to run git clone: {}", e))?;
+    if !clone_status.success() {
+        return Err("Не удалось склонировать KnopMops/vphp-base-packages".into());
+    }
+
+    let dest_root = Path::new("vphp_packages");
+    let _ = fs::create_dir_all(dest_root);
+    for pkg in chosen {
+        let src = tmp_dir.join(&pkg.path);
+        let dst = dest_root.join(pkg.name.replace('/', "_"));
+        let _ = fs::create_dir_all(&dst);
+        if let Ok(entries) = fs::read_dir(&src) {
+            for ent in entries.flatten() {
+                if ent.path().is_file() {
+                    let _ = fs::copy(ent.path(), dst.join(ent.file_name()));
+                }
+            }
+        }
+        println!("  ✓ Установлен {} -> {}", pkg.name, dst.display());
+    }
+    let _ = fs::remove_dir_all(&tmp_dir);
+    println!("\n[vphpc select] Готово!");
+    Ok(())
+}
