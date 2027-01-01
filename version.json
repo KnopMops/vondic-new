@@ -1,8 +1,8 @@
-﻿{
-  "version": "2.0.1",
-  "windows_url": "https://github.com/KnopMops/vphp-compilator/releases/download/v2.0.1/vphpc-v2.0.1-windows-x64.exe",
-  "linux_url": "https://github.com/KnopMops/vphp-compilator/releases/download/v2.0.1/vphpc-v2.0.1-linux-x64",
-  "windows_sha256": "a2ccb869e5eefaa0915dad21b71fc5d4e5d6814498b010684e5d364e47ea1c21",
+{
+  "version": "2.0.2",
+  "windows_url": "https://github.com/KnopMops/vphp-compilator/releases/download/v2.0.2/vphpc-v2.0.2-windows-x64.exe",
+  "linux_url": "https://github.com/KnopMops/vphp-compilator/releases/download/v2.0.2/vphpc-v2.0.2-linux-x64",
+  "windows_sha256": "a1e9693207448f7bb658397ef8de8d21bfad2f35bbf6f564d5d053ee7e75e13e",
   "linux_sha256": "none",
-  "notes": "VPHP v2.0.1 Security Hardening: JWT exp enforcement + constant-time verify, CSPRNG OTP & vproto nonce, SMTP header sanitization, rate-limit leak fix, 64 HTTP workers, STRICT_SITE_API opt-in, framework Auth/Jwt sync"
+  "notes": "VPHP v2.0.2: require Bearer JWT on /api/media/upload, DB session check on auth_get_user, EML header sanitization, UTF-8 without BOM version.json"
 }

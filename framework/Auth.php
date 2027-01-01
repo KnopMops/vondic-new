@@ -147,6 +147,8 @@ function auth_issue_token_with_info(string $userId, string $username, array $inf
         "created_at" => $now,
         "last_active" => $now
     ]);
+    // Cache active session in Redis for instant zero-latency auth lookup
+    rcache_set("sess:" . $tokenHash, $username, 3600);
     return $token;
 }
 
@@ -159,7 +161,7 @@ function auth_user_is_banned(string $username): bool {
     if ($username === "") {
         return false;
     }
-    $cached = cache_get("user_banned:" . $username);
+    $cached = rcache_get("user_banned:" . $username);
     if ($cached === "1") {
         return true;
     }
@@ -172,29 +174,54 @@ function auth_user_is_banned(string $username): bool {
     $uq->limit(1);
     $u = pg_first_row($uq->selectJson());
     $banned = ($u["is_banned"] === "t" || $u["is_banned"] === "true");
-    cache_set("user_banned:" . $username, $banned ? "1" : "0", 120);
+    rcache_set("user_banned:" . $username, $banned ? "1" : "0", 120);
     return $banned;
 }
 
 function auth_get_user(string $token): string {
-    if (jwt_is_revoked($token)) {
+    if ($token === "" || jwt_is_revoked($token)) {
         return "";
+    }
+    $tokenHash = auth_hash_token($token);
+    if (rcache_get("revoked:" . $tokenHash) === "1") {
+        return "";
+    }
+    // Fast-path: Redis session cache (0.1ms, zero PostgreSQL round-trip)
+    $cachedUser = rcache_get("sess:" . $tokenHash);
+    if ($cachedUser !== "") {
+        if (auth_user_is_banned($cachedUser)) {
+            return "";
+        }
+        return $cachedUser;
     }
     $claims = jwt_parse($token);
     $uname = $claims["username"];
     if ($uname === "") {
         return "";
     }
+    // Verify session still exists in PostgreSQL (survives restarts & 24h LRU expiry)
+    $sq = orm_table("sessions");
+    $sq->select("token");
+    $sq->where("token", $tokenHash);
+    $sq->limit(1);
+    $sRow = pg_first_row($sq->selectJson());
+    if ($sRow["token"] === "") {
+        return "";
+    }
     if (auth_user_is_banned($uname)) {
         return "";
     }
+    rcache_set("sess:" . $tokenHash, $uname, 3600);
     return $uname;
 }
 
 function auth_revoke_token(string $token): void {
+    $tokenHash = auth_hash_token($token);
     jwt_revoke($token);
+    rcache_del("sess:" . $tokenHash);
+    rcache_set("revoked:" . $tokenHash, "1", 86400);
     $q = orm_table("sessions");
-    $q->where("token", auth_hash_token($token));
+    $q->where("token", $tokenHash);
     $q->delete();
 }
 

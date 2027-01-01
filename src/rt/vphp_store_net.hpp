@@ -476,9 +476,17 @@ class AsyncMailBroker {
             std::string sec_mode = strtolower(trim(env_get("SMTP_SECURE")));
             bool implicit_ssl = (port == 465) || (sec_mode == "ssl" && port != 587 && port != 2525);
 
+            auto clean_hdr_addr = [](const std::string& s) {
+                std::string out;
+                out.reserve(s.size());
+                for (char c : s) {
+                    if (c != '\r' && c != '\n' && c != '<' && c != '>' && c != '\0') out.push_back(c);
+                }
+                return out;
+            };
             std::string eml =
-                "From: Vondic <" + from + ">\r\n"
-                "To: <" + job.to + ">\r\n"
+                "From: Vondic <" + clean_hdr_addr(from) + ">\r\n"
+                "To: <" + clean_hdr_addr(job.to) + ">\r\n"
                 "Subject: =?UTF-8?B?" + mail_b64_encode(job.subject) + "?=\r\n"
                 "Message-ID: <" + gen_id("vmsg") + "@" + host + ">\r\n"
                 "MIME-Version: 1.0\r\n"

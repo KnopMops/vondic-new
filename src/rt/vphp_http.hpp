@@ -524,6 +524,21 @@ inline void http_serve(int64_t port, HttpHandler handler) {
                     send_all(client_fd, resp.data(), resp.size());
                     log_http(method, clean_p, 403, steady_ms() - req_start_ms, real_ip);
                 } else if (is_upload) {
+                    // Always require a valid, non-revoked Bearer JWT for media uploads
+                    std::string u_auth = extract_http_header(hdr_block, "authorization");
+                    std::string u_tok = str_starts_with(u_auth, "Bearer ") ? trim(u_auth.substr(7)) : "";
+                    std::string u_sec = env_get("JWT_SECRET");
+                    bool u_ok = !u_sec.empty() && !u_tok.empty() &&
+                                cache_get("jwt_blacklist:" + sha256_hex(u_tok)) != "1" &&
+                                !jwt_verify(u_tok, u_sec).empty();
+                    if (!u_ok) {
+                        log_security("Неавторизованная попытка загрузки медиа: ip=" + real_ip);
+                        std::string unauth = R"({"error":"unauthorized","message":"Требуется авторизация для загрузки медиа"})";
+                        std::string resp = "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json; charset=utf-8\r\n" + sec_headers + conn_resp_hdr + "Content-Length: " + std::to_string(unauth.size()) + "\r\n\r\n" + unauth;
+                        send_all(client_fd, resp.data(), resp.size());
+                        log_http(method, clean_p, 401, steady_ms() - req_start_ms, real_ip);
+                        continue;
+                    }
                     std::string ext = strtolower(query_get(path, "ext"));
                     std::string kind = "invalid";
                     if (ext == "webp") {
