@@ -1,6 +1,6 @@
-# Гайд по установке VPHP Compiler v2.4.0 и Vondic Public API v1
+# Гайд по установке VPHP Compiler v2.5.0 и Vondic Public API v1
 
-**Официальный репозиторий и релизы VPHP:** [github.com/KnopMops/vphp-compilator/releases/tag/v2.4.0](https://github.com/KnopMops/vphp-compilator/releases/tag/v2.4.0)  
+**Официальный репозиторий и релизы VPHP:** [github.com/KnopMops/vphp-compilator/releases/tag/v2.5.0](https://github.com/KnopMops/vphp-compilator/releases/tag/v2.5.0)  
 **Базовые пакеты (`vphpc select`):** [github.com/KnopMops/vphp-base-packages](https://github.com/KnopMops/vphp-base-packages)
 
 **VPHP v2.4.0** — полностью самодостаточный AOT-компилятор PHP 8.1–8.4 → C++20 (написан на Rust). Компилятор анализирует AST проекта и автоматически генерирует в бинарник только реально используемые модули рантайма (`core`, `log`, `crypto_cache_pg`, `store_net`, `ws`, `redis`, `db`, `http`).
@@ -46,7 +46,7 @@
 | `pdo_*` | `+ db` (нативный `libsqlite3` с WAL/ACID/JOIN/prepared + PG DSN) |
 | `kv_*`, `mail_send`, `http_request*`, `kafka_*`, `req_*` | `+ store_net` |
 | `ws_start`, `ws_start_tls`, `ws_broadcast`, `ws_online_users` | `+ ws` (lock-free WS + WSS TLS 1.2/1.3) |
-| `vphp_http_serve`, `vphp_http_serve_tls`, `http_enable_tls` | `+ http` (`epoll`/`WSAPoll` Keep-Alive реактор + HTTPS TLS 1.2/1.3 + HSTS + Gzip + SSE + `/metrics`) |
+| `vphp_http_serve`, `vphp_http_serve_tls`, `http_enable_tls`, `http_enable_auto_tls` | `+ http` (`epoll`/`WSAPoll` реактор + HTTP/1.1 & **HTTP/2 ALPN** + **Auto-TLS ACME v2** + HSTS + Gzip + SSE + `/metrics`) |
 
 ---
 

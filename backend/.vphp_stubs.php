@@ -67,10 +67,15 @@ if (false) {
     function pg_query_json(string $sql): string { return "[]"; }
     function pg_exec_params(string $sql, array $params): string { return "[]"; }
 
-    // --- Native HTTP (epoll/WSAPoll + TLS 1.2/1.3) & WebSocket (ws/wss) Servers ---
+    // --- Native HTTP (epoll/WSAPoll + TLS 1.2/1.3 + HTTP/2 ALPN + Auto-TLS ACME v2) & WebSocket (ws/wss) ---
     function vphp_http_serve(int $port, string $handlerFn): void {}
     function vphp_http_serve_tls(int $port, string $handlerFn, string $certPath, string $keyPath): void {}
     function http_enable_tls(string $certPath, string $keyPath): void {}
+    function http_enable_auto_tls(string $domain, string $email = "", string $directoryUrl = ""): void {}
+    function http_generate_self_signed_cert(string $domain, string $certPath, string $keyPath): bool { return false; }
+    function acme_set_challenge(string $token, string $keyAuth): void {}
+    function acme_get_challenge(string $token): string { return ""; }
+    function acme_del_challenge(string $token): void {}
     function ws_start(int $port): void {}
     function ws_start_tls(int $port, string $certPath = "", string $keyPath = ""): void {}
     function ws_broadcast(string $jsonPayload): void {}

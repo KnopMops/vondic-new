@@ -52,7 +52,7 @@ const DOC_SECTIONS: DocSection[] = [
     icon: Rocket,
     intro: [
       'Vondic — быстрый защищённый мессенджер с чистым интерфейсом (светлая и тёмная темы), личными и групповыми чатами, каналами, HD-звонками WebRTC, сквозным шифрованием E2EE, 24-часовыми историями, ботами, Public API v1 и десктопным приложением.',
-      'Бэкенд Vondic написан на PHP 8.x и скомпилирован в одиночный нативный C++20 бинарник собственным компилятором VPHP v2.4.0 — с event-driven epoll/WSAPoll HTTP+TLS сервером, пулом PostgreSQL (TLS + SCRAM-SHA-256), пулом Redis 7 (TLS + pipelining), Gzip и WebSocket.',
+      'Бэкенд Vondic написан на PHP 8.x и скомпилирован в одиночный нативный C++20 бинарник собственным компилятором VPHP v2.5.0 — с event-driven epoll/WSAPoll HTTP/1.1 + HTTP/2 (ALPN) сервером, Auto-TLS ACME v2, пулом PostgreSQL (TLS + SCRAM-SHA-256), пулом Redis 7 (TLS + pipelining), Gzip и WebSocket.',
     ],
     steps: [
       {
@@ -238,17 +238,17 @@ curl -X POST https://vondic.ru/public/v1/auth/me \\
   {
     id: 'vphp-compiler',
     group: 'VPHP & Инфраструктура',
-    title: '8. Компилятор VPHP v2.4.0 (vphpc)',
-    subtitle: 'Нативный AOT-компилятор PHP 8.x → C++20 (epoll/WSAPoll + TLS 1.3 + PG/Redis/SQLite)',
+    title: '8. Компилятор VPHP v2.5.0 (vphpc)',
+    subtitle: 'Нативный AOT-компилятор PHP 8.x → C++20 (epoll + HTTP/2 + Auto-TLS ACME v2 + ASan/TSan CI)',
     icon: Cpu,
     intro: [
       'VPHP (vphpc) — самостоятельный бесплатный компилятор на Rust, который транспилирует PHP 8.1–8.4 в чистый C++20 и собирает один исполняемый файл для Windows x64 или Linux x64 без PHP-FPM и Nginx.',
-      'Исходный код компилятора находится в репозитории KnopMops/vphp-compilator, а базовые пакеты — в KnopMops/vphp-base-packages. В v2.4.0 добавлены epoll/WSAPoll Keep-Alive реактор, нативный HTTPS/WSS TLS 1.2/1.3, PostgreSQL TLS (SSLRequest) + пул до 64 слотов, нативный libsqlite3 в pdo_* и пул Redis с TLS и pipelining.',
+      'Исходный код компилятора находится в репозитории KnopMops/vphp-compilator, а базовые пакеты — в KnopMops/vphp-base-packages. В v2.5.0 добавлены нативный HTTP/2 (ALPN h2, RFC 7540 + HPACK), Auto-TLS ACME v2 (Let’s Encrypt с горячей перезагрузкой SSL_CTX), флаги --sanitize=address|thread и CI-прогоны ASan/UBSan + TSan + wrk.',
     ],
     steps: [
       {
         title: 'Шаг 1. Установите vphpc',
-        text: 'Скачайте vphpc v2.4.0 из GitHub Releases (или соберите командой cargo build --release в KnopMops/vphp-compilator). Убедитесь, что в системе установлен g++ (C++20).',
+        text: 'Скачайте vphpc v2.5.0 из GitHub Releases (или соберите командой cargo build --release в KnopMops/vphp-compilator). Убедитесь, что в системе установлен g++ (C++20).',
       },
       {
         title: 'Шаг 2. Создайте проект из шаблона',
@@ -280,7 +280,7 @@ vphpc build --prod --argon2 --sqlite # Продакшн-сборка (-O3 + Mult
     bullets: [
       { label: 'Синтаксис PHP 8.1–8.4', text: 'declare(strict_types=1), namespace/use + PSR-4 из composer.json, enum, match, readonly, constructor promotion, замыкания use (...), try/catch/finally, ?->, union/nullable типы.' },
       { label: 'Production-драйверы БД и кэша', text: 'PostgreSQL Wire v3 (TLS SSLRequest + SCRAM-SHA-256 + пул 16–64 слотов + Extended Query), Redis RESP2/RESP3 (пул 16–64 слотов + TLS rediss:// + pipelining), нативный libsqlite3 PDO (WAL, ACID, JOIN), HTTP/HTTPS клиент, Kafka, Native TLS SMTP, Argon2id/scrypt/AES-256-GCM.' },
-      { label: 'Event-Driven HTTP + TLS', text: 'epoll + eventfd на Linux (WSAPoll на Windows) для C10K Keep-Alive, встроенный HTTPS/WSS TLS 1.2/1.3 с HSTS, нативный Gzip (до 18.5×), SSE/Chunked-стриминг, Prometheus /metrics, 4 МБ Request Memory Arena, graceful shutdown.' },
+      { label: 'Event-Driven HTTP/1.1 + HTTP/2 + Auto-TLS', text: 'epoll + eventfd на Linux (WSAPoll на Windows), нативный HTTP/2 (ALPN h2, HPACK + Huffman), Auto-TLS ACME v2 (Let’s Encrypt HTTP-01 + горячее обновление сертификата), HSTS, Gzip (до 18.5×), SSE, Prometheus /metrics, ASan/TSan + wrk в CI.' },
     ],
   },
   {
