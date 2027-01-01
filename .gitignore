@@ -59,6 +59,8 @@ livekit.yaml
 docker-compose.yml
 docker-compose.redis.yml
 redis.conf
+/monitoring/
+/backup/
 
 anastasia-dancefit/
 
