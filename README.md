@@ -5,8 +5,8 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/backend-VPHP%20v2.5.0%20(C%2B%2B20)-6366f1?style=for-the-badge" alt="VPHP v2.5.0" />
-  <img src="https://img.shields.io/badge/framework-VPHP%20v2.5-ec4899?style=for-the-badge" alt="VPHP Framework v2.5" />
+  <img src="https://img.shields.io/badge/backend-VPHP%20v2.6.0%20(C%2B%2B20)-6366f1?style=for-the-badge" alt="VPHP v2.6.0" />
+  <img src="https://img.shields.io/badge/framework-VPHP%20v2.6-ec4899?style=for-the-badge" alt="VPHP Framework v2.6" />
   <img src="https://img.shields.io/badge/frontend-React%2019%20%2B%20TypeScript-0ea5e9?style=for-the-badge" alt="React 19" />
   <img src="https://img.shields.io/badge/desktop-Tauri%20%2B%20PWA-8b5cf6?style=for-the-badge" alt="Tauri Desktop + PWA" />
   <img src="https://img.shields.io/badge/database-PostgreSQL%2016-336791?style=for-the-badge" alt="PostgreSQL 16" />
@@ -40,26 +40,37 @@
 
 ---
 
-## Компилятор VPHP `v2.5.0` (`vphpc`) и VPHP Framework `v2.5`
+## Компилятор VPHP `v2.6.0` (`vphpc`) и VPHP Framework `v2.6`
 
-Бэкенд Vondic написан на PHP 8.x с использованием **VPHP Framework v2.5** и компилируется в единый нативный C++20 бинарник собственным компилятором **VPHP `v2.5.0`** (репозиторий [`vphp-compilator`](https://github.com/KnopMops/vphp-compilator), базовые пакеты [`vphp-base-packages`](https://github.com/KnopMops/vphp-base-packages), Precompiled Header `vphp_common.hpp.gch`, ASan/UBSan + TSan + `wrk` CI).
+Бэкенд Vondic написан на PHP 8.x с использованием **VPHP Framework v2.6** и компилируется в единый нативный C++20 бинарник собственным компилятором **VPHP `v2.6.0`** (репозиторий [`vphp-compilator`](https://github.com/KnopMops/vphp-compilator), базовые пакеты [`vphp-base-packages`](https://github.com/KnopMops/vphp-base-packages), Precompiled Header `vphp_common.hpp.gch`, ASan/UBSan + TSan + `libFuzzer` + `wrk` CI).
 
-- **Скачать готовый компилятор и расширение VS Code:** [GitHub Releases (`v2.5.0`)](https://github.com/KnopMops/vphp-compilator/releases/tag/v2.5.0)
-- **Документация и бенчмарки VPHP:** [`vphp-compilator` → README.md](https://github.com/KnopMops/vphp-compilator/blob/main/README.md)
+- **Скачать готовый компилятор и расширение VS Code:** [GitHub Releases (`v2.6.0`)](https://github.com/KnopMops/vphp-compilator/releases/tag/v2.6.0)
+- **Документация, CI-бейдж и Docker-стенд сравнения VPHP vs FrankenPHP vs Go:** [`vphp-compilator` → README.md](https://github.com/KnopMops/vphp-compilator/blob/main/README.md)
 - **Гайд по установке и Public API:** [docs/VPHP_SETUP_GUIDE.md](docs/VPHP_SETUP_GUIDE.md)
 
-### Что даёт VPHP `v2.5.0` проекту Vondic:
+### Что даёт VPHP `v2.6.0` проекту Vondic:
 - **Одиночный бинарник без PHP-FPM:** AST tree-shaking включает только реально используемые модули рантайма (66 модулей, 516 функций бэкенда).
-- **Event-Driven HTTP (`epoll`+`eventfd` на Linux / `WSAPoll` на Windows):** idle Keep-Alive соединения паркуются вне потоков (`146k+ req/s` в CI-бенчмарке `wrk`), SSL-терминация и продление сертификатов в продакшене выполняются через **Edge Nginx + Certbot**, в самом бинарнике работают нативный **Gzip**, **SSE/Chunked-стриминг**, **Prometheus `/metrics`** и live-телеметрия пулов в `/health`.
+- **Event-Driven HTTP (`epoll`+`eventfd` на Linux / `WSAPoll`+UDP wakeup на Windows):** idle Keep-Alive соединения паркуются вне потоков; SSL-терминация и автопродление сертификатов в продакшене выполняются через **Edge Nginx + Certbot**, в самом бинарнике работают нативный **Gzip**, **SSE/Chunked-стриминг**, **Prometheus `/metrics`** и live-телеметрия пулов в `/health`.
 - **Масштабируемые драйверы БД и кэша:** **PostgreSQL Wire v3** с пулом **16 слотов** (`PG_POOL_SIZE`, через PgBouncer / SCRAM-SHA-256 + опциональный TLS `SSLRequest`), **Redis 7** с пулом **16 слотов** (`REDIS_POOL_SIZE`), поддержкой Redis 6+ ACL (`REDIS_USER`) и **однопроходным pipelining** (`redis_incr_expire` для DoS/DDoS rate-limiting в 1 RTT вместо 2), lock-free WebSocket + `MSG_NOSIGNAL`, Kafka, Native TLS SMTP.
-- **Усиленная криптография и безопасность:** настоящий **`Argon2id` (`--argon2`, 19 MiB)**, **AES-256-GCM (`vp2:`)**, строгий JWT `exp` + проверка активных сессий в PostgreSQL + Redis blacklist, защита от Slowloris и подделки `X-Forwarded-For`, проверено **ASan/UBSan + TSan** в CI.
+- **Усиленная криптография, DX и верификация:** настоящий **`Argon2id` (`--argon2`, 19 MiB)**, **AES-256-GCM (`vp2:`)**, строгий JWT `exp` + проверка активных сессий в PostgreSQL + Redis blacklist, встроенные `vphpc doctor` / `vphpc bench` / `vphpc migrate`, проверено **ASan/UBSan + TSan + `libFuzzer` (505k+ прогонов)** в CI.
+
+### Честные замеры Vondic + VPHP `v2.6.0`
+
+| Метрика | Результат | Примечание |
+|---|---|---|
+| **`vphpc check backend/index.php`** (12 классов, 516 функций) | **39.8 мс** | Полный статический анализ без `g++` |
+| **`vphpc doctor --offline`** (аудит `.env` + `vphp.cfg`) | **0 ошибок / 0 предупреждений** | Проверка `JWT_SECRET`, PG/Redis пулов и тулчейна |
+| **HTTP `epoll` Keep-Alive (Linux CI, `wrk -t4 -c128`)** | **82 730 – 146 078 req/s** | `0.70–1.27 мс` avg, 0 ошибок сокетов |
+| **HTTP `epoll` Keep-Alive (Linux CI, `vphpc bench -c16`)** | **104 808 req/s** | `0.151 мс` avg, P99 `0.404 мс`, 0 ошибок |
+| **HTTP `WSAPoll` Keep-Alive (Windows локально, `vphpc bench`)** | **40 656 req/s** | `0.389 мс` avg, P99 `1.038 мс` (×150 быстрее v2.5.0) |
+| **Fuzzing + Санитайзеры CI (`libFuzzer` + ASan + TSan)** | **505 780 прогонов** | 0 крашей, 0 UB, 0 утечек памяти, 0 data races |
 
 ---
 
 ## Локальный запуск
 
-### 1. Скачайте компилятор `vphpc` (`v2.5.0`)
-Бинарники не хранятся в git-репозитории — скачайте свежий релиз со страницы [GitHub Releases (`vphp-compilator` v2.5.0)](https://github.com/KnopMops/vphp-compilator/releases/tag/v2.5.0):
+### 1. Скачайте компилятор `vphpc` (`v2.6.0`)
+Бинарники не хранятся в git-репозитории — скачайте свежий релиз со страницы [GitHub Releases (`vphp-compilator` v2.6.0)](https://github.com/KnopMops/vphp-compilator/releases/tag/v2.6.0):
 - **Windows:** положите `vphpc.exe` в корень проекта (или добавьте в `PATH`).
 - **Linux:** положите `vphpc` в `/usr/local/bin/vphpc` (`chmod +x`).
 
@@ -89,7 +100,8 @@ docker run -d --name vondic-pg \
 # Сборка фронтенда
 cd frontend; npm install; npm run build; cd ..
 
-# Проверка и продакшн-сборка бэкенда через VPHP v2.5.0
+# Диагностика окружения, проверка и продакшн-сборка бэкенда через VPHP v2.6.0
+.\vphpc.exe doctor --offline
 .\vphpc.exe check
 .\vphpc.exe build --prod
 
