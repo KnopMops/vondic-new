@@ -1,7 +1,7 @@
 # Builds VPHP v1.6.1 + VPHP Framework v2.0.0 Release archives for GitHub Releases
 $ErrorActionPreference = "Stop"
 
-$Ver = "1.6.1"
+$Ver = "1.7.0"
 $FwVer = "2.0.0"
 $DistDir = Join-Path $PSScriptRoot "dist"
 $Stage = Join-Path $DistDir "vphp-v$Ver-windows-x64"

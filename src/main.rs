@@ -3,10 +3,11 @@ mod codegen;
 mod lexer;
 mod lsp;
 mod parser;
+mod pkg;
 mod runtime_gen;
 mod typecheck;
 
-const VPHP_VERSION: &str = "1.6.1";
+const VPHP_VERSION: &str = "1.7.0";
 const VPHP_IDE_STUBS: &str = include_str!("rt/vphp_stubs.php");
 
 fn ensure_ide_stubs(target_dir: &Path) {
@@ -180,7 +181,17 @@ fn load_php_with_requires(
         if trimmed.starts_with("require_once") && trimmed.ends_with(';') {
             let rest = trimmed["require_once".len()..trimmed.len() - 1].trim();
             let unquoted = rest.trim_matches(|c| c == '"' || c == '\'' || c == '(' || c == ')');
-            let inc_path = base_dir.join(unquoted);
+            let inc_path = if unquoted.starts_with('@') {
+                pkg::resolve_package_require(unquoted).ok_or_else(|| {
+                    format!(
+                        "Package '{}' not found in vphp_packages/. Run: vphpc add {}",
+                        unquoted,
+                        unquoted.trim_start_matches('@')
+                    )
+                })?
+            } else {
+                base_dir.join(unquoted)
+            };
             let inc_code = load_php_with_requires(&inc_path, visited, line_map)?;
             out.push_str(&inc_code);
             out.push('\n');
@@ -680,7 +691,13 @@ fn print_usage() {
     eprintln!("  vphpc test  [file.php|dir]                                             Run test_*() unit tests natively");
     eprintln!("  vphpc fmt   <file.php>                                                 Format PHP source file");
     eprintln!("  vphpc lsp                                                              Start native Language Server (JSON-RPC stdio)");
-    eprintln!("  vphpc build [file.php] [-o <out>] [--config <file.cfg>] [--prod] [--no-cache] [--target linux|windows] [--keep-cpp]");
+    eprintln!("  vphpc update [--force]                                                 Update vphpc to latest GitHub release");
+    eprintln!("  vphpc add <pkg|github:owner/repo>                                      Install package into vphp_packages/ & vphp.cfg");
+    eprintln!("  vphpc remove <pkg>                                                     Remove package from vphp.cfg & vphp_packages/");
+    eprintln!("  vphpc install                                                          Install all [dependencies] from vphp.cfg");
+    eprintln!("  vphpc search [query]                                                   Search official VPHP package registry");
+    eprintln!("  vphpc pkg list                                                         List project dependencies");
+    eprintln!("  vphpc build [file.php] [-o <out>] [--config <file.cfg>] [--prod] [--no-cache] [--no-update-check] [--target linux|windows] [--keep-cpp]");
     eprintln!("  vphpc watch [file.php] [-o <out>] [--config <file.cfg>] [--prod]       Auto-rebuild on .php file changes");
     eprintln!("  vphpc run   [file.php] [--config <file.cfg>]");
     eprintln!("  vphpc emit  [file.php] [-o <out.cpp>] [--config <file.cfg>]");
@@ -688,6 +705,7 @@ fn print_usage() {
 }
 
 fn main() -> ExitCode {
+    pkg::cleanup_old_binary();
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
         print_usage();
@@ -711,6 +729,85 @@ fn main() -> ExitCode {
                 ExitCode::from(1)
             }
         };
+    }
+    if cmd == "update" {
+        let force = args.iter().any(|a| a == "--force" || a == "-f");
+        return match pkg::run_update(VPHP_VERSION, force) {
+            Ok(msg) => {
+                println!("[vphpc update] {}", msg);
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("[vphpc update] {}", e);
+                ExitCode::from(1)
+            }
+        };
+    }
+    if cmd == "add" {
+        let Some(spec) = args.get(2) else {
+            eprintln!("[vphpc pkg] Usage: vphpc add <pkg|github:owner/repo>");
+            return ExitCode::from(1);
+        };
+        return match pkg::cmd_add(spec) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("[vphpc pkg] {}", e);
+                ExitCode::from(1)
+            }
+        };
+    }
+    if cmd == "remove" {
+        let Some(spec) = args.get(2) else {
+            eprintln!("[vphpc pkg] Usage: vphpc remove <pkg>");
+            return ExitCode::from(1);
+        };
+        return match pkg::cmd_remove(spec) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("[vphpc pkg] {}", e);
+                ExitCode::from(1)
+            }
+        };
+    }
+    if cmd == "install" {
+        return match pkg::cmd_install() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("[vphpc pkg] {}", e);
+                ExitCode::from(1)
+            }
+        };
+    }
+    if cmd == "search" {
+        let q = args.get(2).map(|s| s.as_str()).unwrap_or("");
+        pkg::cmd_search(q);
+        return ExitCode::SUCCESS;
+    }
+    if cmd == "pkg" {
+        let sub = args.get(2).map(|s| s.as_str()).unwrap_or("list");
+        match sub {
+            "list" | "ls" => {
+                pkg::cmd_list();
+                return ExitCode::SUCCESS;
+            }
+            "install" => {
+                return match pkg::cmd_install() {
+                    Ok(()) => ExitCode::SUCCESS,
+                    Err(e) => {
+                        eprintln!("[vphpc pkg] {}", e);
+                        ExitCode::from(1)
+                    }
+                };
+            }
+            "search" => {
+                pkg::cmd_search(args.get(3).map(|s| s.as_str()).unwrap_or(""));
+                return ExitCode::SUCCESS;
+            }
+            _ => {
+                eprintln!("[vphpc pkg] Unknown subcommand '{}'. Use: list | install | search", sub);
+                return ExitCode::from(1);
+            }
+        }
     }
     if cmd == "init" {
         let mut dir = PathBuf::from(".");
@@ -745,6 +842,7 @@ fn main() -> ExitCode {
     let mut keep_cpp_flag = false;
     let mut prod_flag = false;
     let mut no_cache_flag = false;
+    let mut no_update_check_flag = false;
     let mut target_arg: Option<String> = None;
 
     let mut i = 2;
@@ -772,6 +870,10 @@ fn main() -> ExitCode {
             }
             "--no-cache" => {
                 no_cache_flag = true;
+                i += 1;
+            }
+            "--no-update-check" => {
+                no_update_check_flag = true;
                 i += 1;
             }
             val if !val.starts_with('-') && php_arg.is_none() => {
@@ -919,6 +1021,9 @@ fn main() -> ExitCode {
         }
         }
         "build" => {
+            if !no_update_check_flag {
+                pkg::check_for_updates_if_due(VPHP_VERSION);
+            }
             let t0 = Instant::now();
             match build_binary(&php_path, &final_out, keep_cpp, &opt_flag, prod_flag, &target_os, &cfg.app_settings, &mounted_env, no_cache_flag) {
                 Ok((rt_modules, compiled_cnt, total_cnt)) => {

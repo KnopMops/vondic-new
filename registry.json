@@ -1,0 +1,23 @@
+[
+  {
+    "name": "vphp/framework",
+    "version": "2.0.0",
+    "description": "Laravel/Symfony-style framework for VPHP: parameterized Router, Validator, Paginator, Middleware, DI, Event Bus & HTTP responses",
+    "url": "https://github.com/KnopMops/vondic-new/releases/download/vphpc/vphp-framework-v2.0.0.zip",
+    "entry": "vphp.php"
+  },
+  {
+    "name": "vphp/mailer",
+    "version": "1.0.0",
+    "description": "Clean HTML email templates & transactional mail helpers built on VPHP Native TLS SMTP",
+    "url": "https://raw.githubusercontent.com/KnopMops/vondic-new/vphp-compiler/packages/mailer/vphp_mailer.php",
+    "entry": "vphp_mailer.php"
+  },
+  {
+    "name": "vphp/bot-sdk",
+    "version": "1.0.0",
+    "description": "Native compiled Bot SDK for Vondic & webhook bots",
+    "url": "https://raw.githubusercontent.com/KnopMops/vondic-new/vphp-compiler/packages/bot-sdk/vondic_bot.php",
+    "entry": "vondic_bot.php"
+  }
+]
