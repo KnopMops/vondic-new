@@ -7,7 +7,7 @@ Copyright (c) 2026 Vondic (KnopMops). All Rights Reserved.
 
 Данная лицензия разделяет условия использования на две части:
   ЧАСТЬ A — Мессенджер и проект Vondic (строго только просмотр исходного кода)
-  ЧАСТЬ B — Компилятор VPHP (vphpc) (свободное использование для всех)
+  ЧАСТЬ B — Компилятор VPHP (vphpc) (лицензия MIT — свободный Open Source)
 
 --------------------------------------------------------------------------------
 ЧАСТЬ A: ПРОЕКТ VONDIC (ТОЛЬКО ПРОСМОТР ИСХОДНОГО КОДА — ALL RIGHTS RESERVED)
@@ -35,22 +35,11 @@ Copyright (c) 2026 Vondic (KnopMops). All Rights Reserved.
    - Удалять или изменять уведомления об авторских правах и данную лицензию.
 
 --------------------------------------------------------------------------------
-ЧАСТЬ B: КОМПИЛЯТОР VPHP / vphpc (СВОБОДНОЕ ИСПОЛЬЗОВАНИЕ ДЛЯ ВСЕХ)
+ЧАСТЬ B: КОМПИЛЯТОР VPHP / vphpc (MIT LICENSE)
 --------------------------------------------------------------------------------
-Относится исключительно к компилятору VPHP (исполняемым файлам vphpc /
-релизам vphpc и встроенному автогенерируемому рантайму VPHP).
-
-1. Разрешается всем желающим (физическим и юридическим лицам) бесплатно:
-   - Скачивать, устанавливать и использовать компилятор VPHP (vphpc) для
-     сборки, запуска и распространения СОБСТВЕННЫХ проектов (как личных,
-     так и коммерческих).
-   - Изучать и тестировать компилятор VPHP.
-
-2. Ограничения для VPHP:
-   - Нельзя выдавать компилятор VPHP за собственную разработку или продавать
-     сам компилятор vphpc как самостоятельный продукт без согласия автора.
-   - При распространении сборок, созданных с помощью VPHP, уведомление об
-     авторских правах VPHP должно сохраняться.
+Компилятор VPHP (vphpc), его рантайм, базовые пакеты и расширение VS Code
+распространяются на условиях стандартной открытой лицензии MIT:
+https://github.com/KnopMops/vphp-compilator/blob/main/LICENSE
 
 --------------------------------------------------------------------------------
 ОТКАЗ ОТ ГАРАНТИЙ
@@ -64,7 +53,7 @@ ENGLISH VERSION
 
 This license is split into two distinct parts:
   PART A — Vondic Messenger Project (Source-View Only — All Rights Reserved)
-  PART B — VPHP Compiler (vphpc) (Free to Use by Everyone)
+  PART B — VPHP Compiler (vphpc) (MIT License — Open Source)
 
 --------------------------------------------------------------------------------
 PART A: VONDIC PROJECT (SOURCE-VIEW ONLY — ALL RIGHTS RESERVED)
@@ -87,20 +76,11 @@ design, branding, and assets — excluding the VPHP Compiler).
    - Remove or alter copyright notices or this license.
 
 --------------------------------------------------------------------------------
-PART B: VPHP COMPILER / vphpc (FREE TO USE FOR EVERYONE)
+PART B: VPHP COMPILER / vphpc (MIT LICENSE)
 --------------------------------------------------------------------------------
-Applies exclusively to the VPHP Compiler (vphpc binaries/releases and its
-auto-generated VPHP runtime).
-
-1. Everyone (individuals and organizations) is freely permitted to:
-   - Download, install, and use the VPHP Compiler (vphpc) to compile, run,
-     and ship their OWN personal or commercial projects.
-   - Inspect and evaluate the VPHP Compiler.
-
-2. Conditions for VPHP:
-   - You may not misrepresent VPHP as your own creation or sell the VPHP
-     compiler itself as a standalone product without written permission.
-   - Original VPHP copyright notices must be retained.
+The VPHP Compiler (vphpc), its runtime, base packages, and VS Code extension
+are licensed under the standard OSI-approved MIT License:
+https://github.com/KnopMops/vphp-compilator/blob/main/LICENSE
 
 --------------------------------------------------------------------------------
 DISCLAIMER
