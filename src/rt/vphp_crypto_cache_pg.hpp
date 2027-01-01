@@ -178,9 +178,9 @@ inline std::string jwt_verify(const std::string& token, const std::string& secre
     return crypto::base64url_decode(token.substr(d1 + 1, d2 - d1 - 1));
 }
 
-// Memory-hard Argon2id-inspired password KDF (pure C++20, zero external deps)
-inline std::string argon2_hash(const std::string& password, const std::string& salt) {
-    constexpr size_t BLOCKS = 256;  // 256 * 32B = 8KB memory-hard lane (fast & safe for native server)
+// Legacy KDF (kept ONLY for backward-compatible verification of pre-1.8.1 hashes)
+inline std::string argon2_hash_legacy(const std::string& password, const std::string& salt) {
+    constexpr size_t BLOCKS = 256;
     constexpr int PASSES = 3;
     std::vector<std::array<uint8_t, 32>> mem(BLOCKS);
     std::string seed = "argon2id$v=19$" + salt + "$" + password;
@@ -208,6 +208,122 @@ inline std::string argon2_hash(const std::string& password, const std::string& s
     }
     std::string digest = crypto::base64url_encode(mem[BLOCKS - 1].data(), 32);
     return "$argon2id$v=19$m=8,t=3,p=1$" + salt + "$" + digest;
+}
+
+// Production Password KDF: OpenSSL scrypt (16 MiB memory-hard) + CSPRNG per-password salt
+// Falls back to PBKDF2-HMAC-SHA256 (100,000 iterations) on Windows builds without OpenSSL.
+inline std::string argon2_hash(const std::string& password, const std::string& salt_in = "") {
+    std::string salt = salt_in;
+    if (salt.empty()) {
+        uint8_t rnd[16];
+#ifndef _WIN32
+        if (RAND_bytes(rnd, sizeof(rnd)) != 1) {
+            std::random_device rd;
+            for (auto& b : rnd) b = static_cast<uint8_t>(rd());
+        }
+#else
+        std::random_device rd;
+        for (auto& b : rnd) b = static_cast<uint8_t>(rd());
+#endif
+        salt = crypto::base64url_encode(rnd, sizeof(rnd));
+    }
+#ifndef _WIN32
+    uint8_t out[32];
+    constexpr uint64_t N = 16384; // 16 MiB memory-hard (N=2^14, r=8, p=1)
+    constexpr uint64_t R = 8;
+    constexpr uint64_t P = 1;
+    constexpr uint64_t MAXMEM = 64ULL * 1024ULL * 1024ULL;
+    if (EVP_PBE_scrypt(password.data(), password.size(),
+                       reinterpret_cast<const unsigned char*>(salt.data()), salt.size(),
+                       N, R, P, MAXMEM, out, sizeof(out)) == 1) {
+        return "$scrypt$ln=14,r=8,p=1$" + salt + "$" + crypto::base64url_encode(out, sizeof(out));
+    }
+#endif
+    // Fallback: PBKDF2-HMAC-SHA256 (100,000 iterations)
+    std::string block_salt = salt;
+    block_salt.push_back('\0');
+    block_salt.push_back('\0');
+    block_salt.push_back('\0');
+    block_salt.push_back('\1');
+    auto u = crypto::hmac_sha256(password, block_salt);
+    auto acc = u;
+    for (int iter = 1; iter < 100000; ++iter) {
+        std::string u_str(reinterpret_cast<const char*>(u.data()), u.size());
+        u = crypto::hmac_sha256(password, u_str);
+        for (size_t k = 0; k < 32; ++k) acc[k] ^= u[k];
+    }
+    return "$pbkdf2-sha256$i=100000$" + salt + "$" + crypto::base64url_encode(acc.data(), 32);
+}
+
+// Optional true Argon2id (RFC 9106) via libargon2 — enabled with `vphpc build --argon2`
+// (requires system package: `apt install libargon2-dev` or `dnf install libargon2-devel`)
+#ifdef VPHP_USE_ARGON2
+#include <argon2.h>
+#endif
+
+inline std::string argon2id_native_hash(const std::string& password, const std::string& salt_in = "") {
+#ifdef VPHP_USE_ARGON2
+    uint8_t salt_bytes[16];
+    if (salt_in.size() >= 16) {
+        std::memcpy(salt_bytes, salt_in.data(), 16);
+    } else {
+#ifndef _WIN32
+        if (RAND_bytes(salt_bytes, sizeof(salt_bytes)) != 1) {
+            std::random_device rd;
+            for (auto& b : salt_bytes) b = static_cast<uint8_t>(rd());
+        }
+#else
+        std::random_device rd;
+        for (auto& b : salt_bytes) b = static_cast<uint8_t>(rd());
+#endif
+    }
+    char encoded[128];
+    // OWASP recommended profile: t=2, m=19456 (19 MiB), p=1
+    int rc = argon2id_hash_encoded(
+        2, 19456, 1,
+        password.data(), password.size(),
+        salt_bytes, sizeof(salt_bytes),
+        32, encoded, sizeof(encoded)
+    );
+    if (rc == ARGON2_OK) {
+        return std::string(encoded);
+    }
+#endif
+    // Fallback to primary scrypt KDF if compiled without --argon2
+    return argon2_hash(password, salt_in);
+}
+
+inline bool password_verify_hash(const std::string& password, const std::string& stored_hash) {
+    if (stored_hash.empty()) return false;
+#ifdef VPHP_USE_ARGON2
+    if (stored_hash.compare(0, 10, "$argon2id$") == 0 && stored_hash.find("$m=8,t=3,p=1$") == std::string::npos) {
+        return argon2id_verify(stored_hash.c_str(), password.data(), password.size()) == ARGON2_OK;
+    }
+#endif
+    // Constant-time comparison helper
+    auto ct_eq = [](const std::string& a, const std::string& b) -> bool {
+        if (a.size() != b.size()) return false;
+        unsigned char diff = 0;
+        for (size_t i = 0; i < a.size(); ++i) diff |= static_cast<unsigned char>(a[i] ^ b[i]);
+        return diff == 0;
+    };
+    // Parse $<algo>$<params>$<salt>$<digest>
+    auto p1 = stored_hash.find('$');
+    if (p1 != 0) return false;
+    auto p2 = stored_hash.find('$', 1);
+    auto p3 = (p2 == std::string::npos) ? std::string::npos : stored_hash.find('$', p2 + 1);
+    auto p4 = (p3 == std::string::npos) ? std::string::npos : stored_hash.find('$', p3 + 1);
+    if (p2 == std::string::npos || p3 == std::string::npos || p4 == std::string::npos) return false;
+    std::string algo = stored_hash.substr(1, p2 - 1);
+    if (algo == "argon2id") {
+        // Legacy format: $argon2id$v=19$m=8,t=3,p=1$<salt>$<digest>
+        auto p5 = stored_hash.find('$', p4 + 1);
+        if (p5 == std::string::npos) return false;
+        std::string salt = stored_hash.substr(p4 + 1, p5 - p4 - 1);
+        return ct_eq(argon2_hash_legacy(password, salt), stored_hash);
+    }
+    std::string salt = stored_hash.substr(p3 + 1, p4 - p3 - 1);
+    return ct_eq(argon2_hash(password, salt), stored_hash);
 }
 
 // ============================================================================

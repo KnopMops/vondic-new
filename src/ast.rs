@@ -41,12 +41,19 @@ pub struct ClassDecl {
     pub methods: Vec<FuncDecl>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Visibility {
+    Public,
+    Protected,
+    Private,
+}
+
 #[derive(Debug, Clone)]
 pub struct PropDecl {
     pub name: String,
     pub type_name: String,
+    pub visibility: Visibility,
     pub is_static: bool,
-    #[allow(dead_code)]
     pub is_readonly: bool,
     pub default: Option<Expr>,
 }

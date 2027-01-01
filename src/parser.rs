@@ -391,7 +391,7 @@ impl Parser {
                     None
                 };
                 self.expect(&TokenKind::Semi)?;
-                properties.push(PropDecl { name: prop_name, type_name, is_static, is_readonly: false, default });
+                properties.push(PropDecl { name: prop_name, type_name, visibility: Visibility::Public, is_static, is_readonly: false, default });
             }
         }
         self.expect(&TokenKind::RBrace)?;
@@ -461,11 +461,21 @@ impl Parser {
                 self.expect(&TokenKind::Semi)?;
                 continue;
             }
+            let mut visibility = Visibility::Public;
             let mut is_static = false;
             let mut is_readonly = false;
             loop {
                 match self.peek().kind {
-                    TokenKind::Public | TokenKind::Private | TokenKind::Protected => {
+                    TokenKind::Public => {
+                        visibility = Visibility::Public;
+                        self.advance();
+                    }
+                    TokenKind::Protected => {
+                        visibility = Visibility::Protected;
+                        self.advance();
+                    }
+                    TokenKind::Private => {
+                        visibility = Visibility::Private;
                         self.advance();
                     }
                     TokenKind::Static => {
@@ -506,6 +516,7 @@ impl Parser {
                 properties.push(PropDecl {
                     name: prop_name,
                     type_name,
+                    visibility,
                     is_static,
                     is_readonly,
                     default,
@@ -561,6 +572,7 @@ impl Parser {
                     class_props.push(PropDecl {
                         name: pname.clone(),
                         type_name: prop_ty,
+                        visibility: Visibility::Public,
                         is_static: false,
                         is_readonly,
                         default: None,

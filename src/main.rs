@@ -7,7 +7,8 @@ mod pkg;
 mod runtime_gen;
 mod typecheck;
 
-const VPHP_VERSION: &str = "1.8.0";
+const VPHP_VERSION: &str = "2.0.0";
+static ARGON2_ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const VPHP_IDE_STUBS: &str = include_str!("rt/vphp_stubs.php");
 
 fn ensure_ide_stubs(target_dir: &Path) {
@@ -392,6 +393,9 @@ fn build_binary(
             if prod_mode {
                 pch_cmd.arg("-DNDEBUG");
             }
+            if ARGON2_ENABLED.load(std::sync::atomic::Ordering::Relaxed) {
+                pch_cmd.arg("-DVPHP_USE_ARGON2");
+            }
             if let Ok(out) = pch_cmd.output() {
                 if out.status.success() {
                     let _ = fs::write(&pch_hash_path, &pch_hash);
@@ -434,6 +438,9 @@ fn build_binary(
                             .arg(obj_f);
                         if prod_mode {
                             c.arg("-DNDEBUG");
+                        }
+                        if ARGON2_ENABLED.load(std::sync::atomic::Ordering::Relaxed) {
+                            c.arg("-DVPHP_USE_ARGON2");
                         }
                         match c.output() {
                             Ok(out) if out.status.success() => {
@@ -482,6 +489,9 @@ fn build_binary(
         link_cmd.arg("-pthread");
         if split.rt_modules.contains(&"store_net") {
             link_cmd.arg("-lssl").arg("-lcrypto");
+        }
+        if ARGON2_ENABLED.load(std::sync::atomic::Ordering::Relaxed) {
+            link_cmd.arg("-largon2");
         }
     }
 
@@ -877,6 +887,10 @@ fn main() -> ExitCode {
             }
             "--no-update-check" => {
                 no_update_check_flag = true;
+                i += 1;
+            }
+            "--argon2" => {
+                ARGON2_ENABLED.store(true, std::sync::atomic::Ordering::Relaxed);
                 i += 1;
             }
             val if !val.starts_with('-') && php_arg.is_none() => {

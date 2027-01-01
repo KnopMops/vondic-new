@@ -44,7 +44,9 @@ if (false) {
     function base64url_decode(string $data): string { return ""; }
     function jwt_sign(string $payloadJson, string $secret): string { return ""; }
     function jwt_verify(string $token, string $secret): string { return ""; }
-    function argon2_hash(string $password, string $salt): string { return ""; }
+    function argon2_hash(string $password, string $salt = ""): string { return ""; }
+    function argon2id_native_hash(string $password, string $salt = ""): string { return ""; }
+    function password_verify_hash(string $password, string $storedHash): bool { return false; }
     function vproto_encrypt(string $plaintext, string $key): string { return ""; }
     function vproto_decrypt(string $ciphertext, string $key): string { return ""; }
     function vproto_decrypt_json(string $json, string $key): string { return ""; }

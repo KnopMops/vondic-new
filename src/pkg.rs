@@ -263,16 +263,21 @@ pub fn run_update(current_version: &str, force: bool) -> Result<String, String> 
     println!("[vphpc update] Скачивание v{} ({})...", latest, dl_url);
     curl_download_file(&dl_url, &tmp_exe, 60)?;
 
-    if !expected_sha.is_empty() && expected_sha != "none" {
-        let bytes = fs::read(&tmp_exe).map_err(|e| e.to_string())?;
-        let actual = sha256_hex(&bytes);
-        if actual.to_lowercase() != expected_sha.to_lowercase() {
-            let _ = fs::remove_file(&tmp_exe);
-            return Err(format!(
-                "SHA-256 mismatch! Expected {}, got {}",
-                expected_sha, actual
-            ));
-        }
+    if expected_sha.is_empty() || expected_sha.eq_ignore_ascii_case("none") {
+        let _ = fs::remove_file(&tmp_exe);
+        return Err(format!(
+            "Refusing to install unverified binary: '{}' is missing or 'none' in version.json",
+            sha_key
+        ));
+    }
+    let bytes = fs::read(&tmp_exe).map_err(|e| e.to_string())?;
+    let actual = sha256_hex(&bytes);
+    if actual.to_lowercase() != expected_sha.to_lowercase() {
+        let _ = fs::remove_file(&tmp_exe);
+        return Err(format!(
+            "SHA-256 mismatch! Expected {}, got {}",
+            expected_sha, actual
+        ));
     }
 
     #[cfg(unix)]

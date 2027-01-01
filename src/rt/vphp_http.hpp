@@ -558,8 +558,10 @@ inline void http_serve(int64_t port, HttpHandler handler) {
                     std::string auth_hdr = extract_http_header(hdr_block, "authorization");
                     std::string bearer_tok = str_starts_with(auth_hdr, "Bearer ") ? trim(auth_hdr.substr(7)) : "";
                     std::string jwt_sec = env_get("JWT_SECRET");
-                    if (jwt_sec.empty()) jwt_sec = "vondic_dev_secret_change_me";
-                    bool has_valid_jwt = !bearer_tok.empty() &&
+                    if (jwt_sec.empty()) {
+                        log_security("JWT_SECRET не задан в .env — доступ к защищённым медиа отклонён");
+                    }
+                    bool has_valid_jwt = !jwt_sec.empty() && !bearer_tok.empty() &&
                                          cache_get("jwt_blacklist:" + sha256_hex(bearer_tok)) != "1" &&
                                          !jwt_verify(bearer_tok, jwt_sec).empty();
                     bool has_site_gate = origin_ok &&

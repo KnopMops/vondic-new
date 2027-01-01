@@ -231,11 +231,18 @@ public:
         ssl_ctx = SSL_CTX_new(TLS_client_method());
         if (!ssl_ctx) { err = "OpenSSL SSL_CTX_new failed"; return false; }
         SSL_CTX_set_default_verify_paths(ssl_ctx);
+        SSL_CTX_set_verify(ssl_ctx, SSL_VERIFY_PEER, nullptr);
         ssl = SSL_new(ssl_ctx);
         SSL_set_tlsext_host_name(ssl, host.c_str());
+        SSL_set1_host(ssl, host.c_str());
         SSL_set_fd(ssl, sock);
         if (SSL_connect(ssl) != 1) {
             err = "OpenSSL TLS handshake failed";
+            return false;
+        }
+        long vres = SSL_get_verify_result(ssl);
+        if (vres != X509_V_OK) {
+            err = "OpenSSL TLS certificate verification failed (code=" + std::to_string(vres) + ")";
             return false;
         }
         tls_active = true;
@@ -759,36 +766,7 @@ inline bool mail_send(const std::string& to, const std::string& subject, const s
     return true;
 }
 
-// Native HTTP client helpers (used by VPHP Bot SDK and webhooks)
-inline std::string http_get(const std::string& url) {
-    std::string out_file = gen_id("http") + ".tmp";
-    std::string cmd = "curl -s \"" + url + "\" -o \"" + out_file + "\"";
-    std::system(cmd.c_str());
-    std::ifstream in(out_file, std::ios::binary);
-    std::string res((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    in.close();
-    std::remove(out_file.c_str());
-    return res;
-}
-
-inline std::string http_post_json(const std::string& url, const std::string& json_body) {
-    std::string req_file = gen_id("req") + ".json";
-    std::string res_file = gen_id("res") + ".tmp";
-    {
-        std::ofstream f(req_file, std::ios::binary);
-        f << json_body;
-    }
-    std::string cmd = "curl -s -X POST -H \"Content-Type: application/json\" --data-binary @\"" + req_file + "\" \"" + url + "\" -o \"" + res_file + "\"";
-    std::system(cmd.c_str());
-    std::ifstream in(res_file, std::ios::binary);
-    std::string res((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    in.close();
-    std::remove(req_file.c_str());
-    std::remove(res_file.c_str());
-    return res;
-}
-
-// Universal Production HTTP Client (GET/POST/PUT/PATCH/DELETE + custom headers + timeout + status code)
+// Native Production HTTP/HTTPS Client (pure sockets + OpenSSL/Schannel, zero shell/curl calls)
 inline Array http_request(
     const std::string& method_raw,
     const std::string& url_raw,
@@ -805,11 +783,33 @@ inline Array http_request(
 
     std::string url = safe_url(url_raw);
     if (url.empty()) return res;
-    for (char c : url) {
-        if (c == '"' || c == '\'' || c == '`' || c == ';' || c == '|' || c == '\n' || c == '\r') {
-            return res;
-        }
+
+    bool is_https = false;
+    std::string rest;
+    if (str_starts_with(url, "https://")) {
+        is_https = true;
+        rest = url.substr(8);
+    } else if (str_starts_with(url, "http://")) {
+        is_https = false;
+        rest = url.substr(7);
+    } else {
+        return res;
     }
+
+    auto slash = rest.find('/');
+    std::string host_port = (slash == std::string::npos) ? rest : rest.substr(0, slash);
+    std::string path = (slash == std::string::npos) ? "/" : rest.substr(slash);
+    if (host_port.empty()) return res;
+
+    std::string host = host_port;
+    int port = is_https ? 443 : 80;
+    auto colon = host_port.rfind(':');
+    if (colon != std::string::npos && host_port.find(']') == std::string::npos) {
+        host = host_port.substr(0, colon);
+        int parsed_port = static_cast<int>(to_int(host_port.substr(colon + 1)));
+        if (parsed_port > 0 && parsed_port <= 65535) port = parsed_port;
+    }
+    if (host.empty()) return res;
 
     std::string method = strtoupper(trim(method_raw));
     if (method != "GET" && method != "POST" && method != "PUT" && method != "PATCH" &&
@@ -817,48 +817,80 @@ inline Array http_request(
         method = "GET";
     }
 
-    int64_t tsec = (timeout_ms > 0) ? ((timeout_ms + 999) / 1000) : 15;
+    int tsec = static_cast<int>((timeout_ms > 0) ? ((timeout_ms + 999) / 1000) : 15);
     if (tsec < 1) tsec = 1;
     if (tsec > 120) tsec = 120;
 
-    std::string uid = gen_id("hreq");
-    std::string body_in_file = uid + "_in.tmp";
-    std::string hdr_out_file = uid + "_hdr.tmp";
-    std::string body_out_file = uid + "_out.tmp";
+    TlsClient client;
+    std::string err;
+    if (!client.connect_tcp(host, port, tsec, err)) {
+        return res;
+    }
+    if (is_https) {
+        if (!client.upgrade_tls(host, err)) {
+            return res;
+        }
+    }
 
-    std::string cmd = "curl -sS -X " + method + " --max-time " + std::to_string(tsec) +
-                      " -D \"" + hdr_out_file + "\" -o \"" + body_out_file + "\"";
+    std::string req = method + " " + path + " HTTP/1.1\r\n";
+    req += "Host: " + host_port + "\r\n";
+    req += "Connection: close\r\n";
+    req += "User-Agent: VPHP/1.8\r\n";
+
+    bool has_cl = false;
     for (const auto& [hk, hv] : headers.entries) {
         std::string clean_k = trim(hk);
         std::string clean_v = trim(hv);
         bool safe = !clean_k.empty();
-        for (char c : clean_k) if (c == '"' || c == '\n' || c == '\r' || c == '`' || c == '$') safe = false;
-        for (char c : clean_v) if (c == '"' || c == '\n' || c == '\r' || c == '`') safe = false;
+        for (char c : clean_k) if (c == '\r' || c == '\n' || c == ':') safe = false;
+        for (char c : clean_v) if (c == '\r' || c == '\n') safe = false;
         if (safe) {
-            cmd += " -H \"" + clean_k + ": " + clean_v + "\"";
+            if (strtolower(clean_k) == "content-length") has_cl = true;
+            req += clean_k + ": " + clean_v + "\r\n";
         }
     }
-    if (!body.empty()) {
-        std::ofstream bf(body_in_file, std::ios::binary | std::ios::trunc);
-        bf.write(body.data(), static_cast<std::streamsize>(body.size()));
-        bf.close();
-        cmd += " --data-binary \"@" + body_in_file + "\"";
+    if (!body.empty() && !has_cl) {
+        req += "Content-Length: " + std::to_string(body.size()) + "\r\n";
     }
-    cmd += " \"" + url + "\"";
+    req += "\r\n";
+    req += body;
 
-    std::system(cmd.c_str());
+    if (!client.write_all(req)) {
+        return res;
+    }
 
-    std::ifstream hin(hdr_out_file, std::ios::binary);
-    std::string raw_hdr((std::istreambuf_iterator<char>(hin)), std::istreambuf_iterator<char>());
-    hin.close();
+    std::string raw_resp;
+    char buf[8192];
+    while (true) {
+        int n = client.read_some(buf, sizeof(buf));
+        if (n <= 0) break;
+        raw_resp.append(buf, static_cast<size_t>(n));
+        if (raw_resp.size() > 32 * 1024 * 1024) break; // 32MB safety cap
+    }
 
-    std::ifstream bin(body_out_file, std::ios::binary);
-    std::string raw_body((std::istreambuf_iterator<char>(bin)), std::istreambuf_iterator<char>());
-    bin.close();
+    auto hdr_end = raw_resp.find("\r\n\r\n");
+    std::string raw_hdr = (hdr_end == std::string::npos) ? raw_resp : raw_resp.substr(0, hdr_end);
+    std::string raw_body = (hdr_end == std::string::npos) ? "" : raw_resp.substr(hdr_end + 4);
 
-    std::remove(body_in_file.c_str());
-    std::remove(hdr_out_file.c_str());
-    std::remove(body_out_file.c_str());
+    // Decode chunked transfer encoding if present
+    if (strtolower(raw_hdr).find("transfer-encoding: chunked") != std::string::npos) {
+        std::string decoded;
+        size_t p = 0;
+        while (p < raw_body.size()) {
+            auto crlf = raw_body.find("\r\n", p);
+            if (crlf == std::string::npos) break;
+            std::string hex_len = trim(raw_body.substr(p, crlf - p));
+            auto semi = hex_len.find(';');
+            if (semi != std::string::npos) hex_len = hex_len.substr(0, semi);
+            size_t chunk_len = 0;
+            try { chunk_len = std::stoull(hex_len, nullptr, 16); } catch (...) { break; }
+            p = crlf + 2;
+            if (chunk_len == 0 || p + chunk_len > raw_body.size()) break;
+            decoded.append(raw_body, p, chunk_len);
+            p += chunk_len + 2;
+        }
+        raw_body = std::move(decoded);
+    }
 
     int64_t status_code = 0;
     size_t pos = 0;
@@ -880,6 +912,19 @@ inline Array http_request(
     res.set("body", raw_body);
     res.set("headers", trim(raw_hdr));
     return res;
+}
+
+inline std::string http_get(const std::string& url) {
+    Array r = http_request("GET", url);
+    return r.get("body");
+}
+
+inline std::string http_post_json(const std::string& url, const std::string& json_body) {
+    Array hdrs;
+    hdrs.is_list = false;
+    hdrs.set("Content-Type", "application/json");
+    Array r = http_request("POST", url, hdrs, json_body);
+    return r.get("body");
 }
 
 inline int64_t http_request_async(
