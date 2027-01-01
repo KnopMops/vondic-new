@@ -1,8 +1,8 @@
 {
-  "version": "1.8.0",
-  "windows_url": "https://github.com/KnopMops/vondic-new/releases/download/vphpc/vphpc-v1.8.0-windows-x64.exe",
-  "linux_url": "https://github.com/KnopMops/vondic-new/releases/download/vphpc/vphpc-v1.8.0-linux-x64",
-  "windows_sha256": "none",
+  "version": "2.0.0",
+  "windows_url": "https://github.com/KnopMops/vphp-compilator/releases/download/v2.0.0/vphpc-v2.0.0-windows-x64.exe",
+  "linux_url": "https://github.com/KnopMops/vphp-compilator/releases/download/v2.0.0/vphpc-v2.0.0-linux-x64",
+  "windows_sha256": "492934b30cad90aeb4d2f2299154652c857f50507fc81e8a31cb2028279a770c",
   "linux_sha256": "none",
-  "notes": "Direct Packagist/Composer package support (vphpc add composer:vendor/pkg) with automatic composer.json PSR-4/files autoloading & AOT compatibility audit"
+  "notes": "VPHP v2.0.0: native OpenSSL HTTP/HTTPS client (zero curl), strict TLS cert & hostname verification, scrypt (16 MiB) + optional true Argon2id (--argon2), strict JWT_SECRET & SHA-256 update verification, AST Visibility"
 }

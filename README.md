@@ -9,13 +9,13 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/release-v1.8.0-6366f1?style=for-the-badge" alt="Release v1.8.0" />
+  <img src="https://img.shields.io/badge/release-v2.0.0-6366f1?style=for-the-badge" alt="Release v2.0.0" />
   <img src="https://img.shields.io/badge/framework-v2.0%20(Laravel--style)-ec4899?style=for-the-badge" alt="VPHP Framework v2.0" />
   <img src="https://img.shields.io/badge/PHP-8.1--8.4-8b5cf6?style=for-the-badge" alt="PHP 8.x" />
   <img src="https://img.shields.io/badge/backend-C%2B%2B20%20AOT-22d3ee?style=for-the-badge" alt="C++20 AOT" />
   <img src="https://img.shields.io/badge/IDE-Native%20LSP%20%2B%20VS%20Code-a855f7?style=for-the-badge" alt="LSP + VS Code" />
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20x64-0ea5e9?style=for-the-badge" alt="Windows & Linux x64" />
-  <img src="https://img.shields.io/badge/runtime%20deps-Zero-10b981?style=for-the-badge" alt="Zero Runtime Dependencies" />
+  <img src="https://img.shields.io/badge/runtime%20deps-OpenSSL%20only-10b981?style=for-the-badge" alt="OpenSSL Runtime Only" />
 </p>
 
 <p align="center">
@@ -53,17 +53,17 @@
 ```
 
 ### Ключевые преимущества
-- **Один бинарник — ноль зависимостей:** не нужны `php-fpm`, `libpq`, `hiredis`, `libsqlite3` или `zlib`. Tree-shaking автоматически включает в бинарник только те модули рантайма, которые реально вызывает ваш код.
-- **Современный PHP 8.1–8.4:** `declare(strict_types=1)`, `namespace`/`use` с автозагрузкой **PSR-4** из `composer.json`, чистые и backed **`enum`**, `match`, constructor property promotion + `readonly`, полноценные замыкания `function(...) use (...)`, `try/catch/finally`, null-safe `?->`, nullable `?T` и union-типы `T1|T2|null`.
+- **Одиночный бинарник без PHP-FPM (линкуется только с системным OpenSSL):** не нужны `php-fpm`, `libpq`, `hiredis`, `libsqlite3`, `curl` или `zlib`. Tree-shaking автоматически включает в бинарник только те модули рантайма, которые реально вызывает ваш код.
+- **Компилируемый диалект PHP 8.1–8.4 (KPHP-подход):** `declare(strict_types=1)`, `namespace`/`use` с автозагрузкой **PSR-4** из `composer.json`, чистые и backed **`enum`**, `match`, constructor property promotion + `readonly` + `private`/`protected`, замыкания `function(...) use (...)`, `try/catch/finally`, null-safe `?->`, nullable `?T` и union-типы `T1|T2|null`.
 - **Production-сервер из коробки:** многопоточный Keep-Alive HTTP/1.1, WebSocket, нативное **Gzip-сжатие** (RFC 1951/1952), **SSE/Chunked-стриминг**, встроенный **Prometheus `/metrics`**, 4 МБ thread-local Request Arena, PHP-стектрейсы, HTTP 500 guard и graceful shutdown (`SIGINT`/`SIGTERM`).
-- **Встроенные драйверы (zero-deps):** пул PostgreSQL (Extended Query v3), Redis RESP2/RESP3 TCP-клиент, встроенный локальный SQL-движок + единый **PDO API** (`sqlite::memory:`, `sqlite:app.db`, `pgsql:...`), универсальный HTTP/HTTPS клиент (`http_request`, `http_request_async`), Apache Kafka, Native TLS SMTP, Argon2/JWT/AEAD.
-- **Полный Developer Experience (DX) в одном бинарнике:** `vphpc init --template`, `vphpc check`, `vphpc test`, `vphpc fmt`, `vphpc watch`, `vphpc lsp` + готовое расширение для VS Code / Antigravity без `npm install`.
+- **Нативные драйверы и безопасность (`v2.0.0`):** пул PostgreSQL (Extended Query v3), Redis RESP2/RESP3, встроенный SQL/PDO, **нативный HTTP/HTTPS-клиент без `curl`** со строгой проверкой TLS-сертификатов и hostname, Apache Kafka, Native TLS SMTP, **`scrypt` (16 MiB)** с уникальной солью по умолчанию + **опциональный настоящий `Argon2id` (`--argon2`)**, JWT/AEAD.
+- **Полный Developer Experience (DX) в одном бинарнике:** `vphpc init --template`, `vphpc check`, `vphpc test`, `vphpc fmt`, `vphpc watch`, `vphpc lsp`, `vphpc add composer:vendor/pkg` + готовое расширение для VS Code / Antigravity без `npm install`.
 
 ---
 
 ## Сравнение с аналогами
 
-| Критерий | VPHP `v1.6.1` | PHP-FPM 8.x | FrankenPHP | KPHP (VK) | Go |
+| Критерий | VPHP `v2.0.0` | PHP-FPM 8.x | FrankenPHP | KPHP (VK) | Go |
 |---|:---:|:---:|:---:|:---:|:---:|
 | Нативная компиляция в машинный код (AOT) | ✅ C++20 | ❌ Интерпретатор | ❌ Zend VM | ✅ C++ | ✅ |
 | Одиночный бинарник с 0 внешними библиотеками | ✅ | ❌ | ⚠️ (встроенный PHP) | ❌ | ✅ |
