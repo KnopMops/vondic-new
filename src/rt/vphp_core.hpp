@@ -25,6 +25,8 @@
 #ifndef _WIN32
 #include <openssl/evp.h>
 #include <openssl/rand.h>
+#include <openssl/ssl.h>
+#include <openssl/err.h>
 #endif
 #include <sstream>
 #include <string>

@@ -857,7 +857,7 @@ inline Array http_request(
         return res;
     }
     if (is_https) {
-        if (!client.upgrade_tls(host, err)) {
+        if (!client.start_tls(host, err)) {
             return res;
         }
     }
