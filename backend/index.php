@@ -39,16 +39,13 @@ if ($metricsEnabled) {
     log_info("Prometheus /metrics endpoint включён");
 }
 
+// SSL-терминация и автопродление в Vondic выполняются через Edge Nginx + Certbot.
+// Опционально можно включить прямой PEM TLS, явно задав VPHP_TLS_CERT и VPHP_TLS_KEY.
 $tlsCert = trim(env_get("VPHP_TLS_CERT"));
 $tlsKey = trim(env_get("VPHP_TLS_KEY"));
-$autoDomain = trim(env_get("VPHP_AUTO_TLS_DOMAIN"));
-$acmeEmail = trim(env_get("VPHP_ACME_EMAIL"));
 if ($tlsCert !== "" && $tlsKey !== "") {
     http_enable_tls($tlsCert, $tlsKey);
     log_info("Нативный TLS 1.2/1.3 + HTTP/2 (ALPN) активирован");
-} elseif ($autoDomain !== "") {
-    http_enable_auto_tls($autoDomain, $acmeEmail);
-    log_info("Нативный Auto-TLS ACME v2 (Let's Encrypt) + HTTP/2 активирован для " . $autoDomain);
 }
 
 $wsPort = env_int("WS_PORT");

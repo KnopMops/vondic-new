@@ -48,11 +48,11 @@
 - **Документация и бенчмарки VPHP:** [`vphp-compilator` → README.md](https://github.com/KnopMops/vphp-compilator/blob/main/README.md)
 - **Гайд по установке и Public API:** [docs/VPHP_SETUP_GUIDE.md](docs/VPHP_SETUP_GUIDE.md)
 
-### Что даёт VPHP `v2.5.0` проекту Vondic и внешним проектам:
-- **Одиночный бинарник без PHP-FPM и Nginx:** AST tree-shaking включает только реально используемые модули рантайма.
-- **Event-Driven HTTP/1.1 + HTTP/2 (`h2` ALPN) + Auto-TLS ACME v2 (Let's Encrypt):** неблокирующий `epoll`+`eventfd` реактор на Linux (`WSAPoll` на Windows), нативный **HTTP/2 (RFC 7540 + RFC 7541 HPACK)**, автоматическое получение и горячее продление сертификатов Let's Encrypt (`VPHP_AUTO_TLS_DOMAIN`), HTTPS/WSS с HSTS, нативное **Gzip-сжатие**, **SSE/Chunked-стриминг** и **Prometheus `/metrics`**.
-- **Production-драйверы БД и кэша:** **PostgreSQL Wire v3** с нативным **TLS (`SSLRequest` + `PG_SSLMODE`)**, SCRAM-SHA-256 и пулом **16–64 соединений** (`PG_POOL_SIZE`), **Redis RESP2/RESP3** с пулом **16–64 соединений** (`REDIS_POOL_SIZE`), нативным **TLS (`rediss://`/`REDIS_TLS`)** и однопроходным **pipelining** (`redis_incr_expire`), настоящий **`libsqlite3` PDO** (WAL, ACID, JOIN), Kafka, Native TLS SMTP, `scrypt` / **`Argon2id` (`--argon2`)** и **AES-256-GCM (`vp2:`)**.
-- **Проверено санитайзерами и нагрузкой в CI:** `--sanitize=address` (ASan/UBSan), `--sanitize=thread` (TSan) и `wrk` stress-тесты на каждый коммит.
+### Что даёт VPHP `v2.5.0` проекту Vondic:
+- **Одиночный бинарник без PHP-FPM:** AST tree-shaking включает только реально используемые модули рантайма (66 модулей, 516 функций бэкенда).
+- **Event-Driven HTTP (`epoll`+`eventfd` на Linux / `WSAPoll` на Windows):** idle Keep-Alive соединения паркуются вне потоков (`146k+ req/s` в CI-бенчмарке `wrk`), SSL-терминация и продление сертификатов в продакшене выполняются через **Edge Nginx + Certbot**, в самом бинарнике работают нативный **Gzip**, **SSE/Chunked-стриминг**, **Prometheus `/metrics`** и live-телеметрия пулов в `/health`.
+- **Масштабируемые драйверы БД и кэша:** **PostgreSQL Wire v3** с пулом **16 слотов** (`PG_POOL_SIZE`, через PgBouncer / SCRAM-SHA-256 + опциональный TLS `SSLRequest`), **Redis 7** с пулом **16 слотов** (`REDIS_POOL_SIZE`), поддержкой Redis 6+ ACL (`REDIS_USER`) и **однопроходным pipelining** (`redis_incr_expire` для DoS/DDoS rate-limiting в 1 RTT вместо 2), lock-free WebSocket + `MSG_NOSIGNAL`, Kafka, Native TLS SMTP.
+- **Усиленная криптография и безопасность:** настоящий **`Argon2id` (`--argon2`, 19 MiB)**, **AES-256-GCM (`vp2:`)**, строгий JWT `exp` + проверка активных сессий в PostgreSQL + Redis blacklist, защита от Slowloris и подделки `X-Forwarded-For`, проверено **ASan/UBSan + TSan** в CI.
 
 ---
 
@@ -66,9 +66,10 @@
 ### 2. Подготовьте `.env`, PostgreSQL и Redis
 ```bash
 cp .env.example .env
-# Заполните PG_*, PG_POOL_SIZE=16, PG_SSLMODE=prefer, REDIS_*, REDIS_POOL_SIZE=16, REDIS_TLS,
-# JWT_SECRET, VPROTO_MASTER_KEY, SMTP_*, ALLOWED_ORIGINS
-# Опционально: VPHP_TLS_CERT / VPHP_TLS_KEY (встроенный HTTPS/WSS без Nginx), VPHP_HTTP_GZIP=true, VPHP_METRICS=true
+# Заполните PG_*, PG_POOL_SIZE=16, PG_SSLMODE=disable (за PgBouncer) или prefer/require,
+# REDIS_*, REDIS_POOL_SIZE=16, JWT_SECRET, VPROTO_MASTER_KEY, SMTP_*, ALLOWED_ORIGINS
+# VPHP_WORKERS=64, VPHP_KEEPALIVE_TIMEOUT_MS=15000, VPHP_HTTP_GZIP=true, VPHP_METRICS=true
+# SSL-сертификаты выпускает и продлевает Edge Nginx + Certbot (встроенный ACME отключён)
 ```
 
 ```bash
@@ -95,7 +96,7 @@ cd frontend; npm install; npm run build; cd ..
 # Запуск сервера
 .\build\vondic-server.exe
 ```
-Сервер отдаёт интерфейс (`/web`), API и `/health` (с телеметрией пулов `pg_pool` / `redis_pool`) на **`http://127.0.0.1:8080`** (или **`https://`** при заданных `VPHP_TLS_CERT`/`VPHP_TLS_KEY`), WebSocket на **`ws://127.0.0.1:8081`** (или **`wss://`**).
+Сервер отдаёт интерфейс (`/web`), API и `/health` (с live-телеметрией пулов `pg_pool` / `redis_pool`) на **`http://127.0.0.1:8080`**, WebSocket на **`ws://127.0.0.1:8081`** (в продакшене проксируется через Edge Nginx + Certbot).
 
 ---
 
