@@ -26,7 +26,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Build latest VPHP compiler (v1.6.0+) directly from the vphp-compiler branch (cached across backend rebuilds)
 ARG VPHP_REPO="https://github.com/KnopMops/vondic-new.git"
 ARG VPHP_BRANCH="vphp-compiler"
-ARG VPHP_VERSION="1.7.0"
+ARG VPHP_VERSION="1.8.0"
 RUN git clone --depth 1 --branch "${VPHP_BRANCH}" "${VPHP_REPO}" /tmp/vphp-src && \
     cd /tmp/vphp-src && \
     cargo build --release && \

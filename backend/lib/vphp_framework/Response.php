@@ -28,9 +28,17 @@ function json_not_found(string $method, string $path): string {
     ]);
 }
 
+function xss_clean(string $s): string {
+    $out = str_replace("&", "&amp;", $s);
+    $out = str_replace("<", "&lt;", $out);
+    $out = str_replace(">", "&gt;", $out);
+    $out = str_replace("\"", "&quot;", $out);
+    return str_replace("'", "&#39;", $out);
+}
+
 function html_page(string $title, string $bodyHtml): string {
     return "<!DOCTYPE html><html lang='ru'><head><meta charset='UTF-8'><title>"
-        . $title
+        . xss_clean($title)
         . "</title></head><body>"
         . $bodyHtml
         . "</body></html>";

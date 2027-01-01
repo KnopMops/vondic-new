@@ -24,6 +24,24 @@ require_once "modules/stickers/stickers.routes.php";
 function handle(string $method, string $path, string $body): string {
     metrics_inc("vondic_api_requests_total");
     $req = new Request($method, $path, $body);
+    $ip = $req->ip();
+
+    // Distributed Redis / in-memory DoS & DDoS rate limits per IP
+    if (route_is($req, "POST", "/api/auth/login") && !ddos_rate_limit("login:" . $ip, 15)) {
+        return res_json(429, ["error" => "rate_limited", "message" => "Слишком много попыток входа. Подождите 1 минуту."]);
+    }
+    if (route_is($req, "POST", "/api/auth/register") && !ddos_rate_limit("reg:" . $ip, 5)) {
+        return res_json(429, ["error" => "rate_limited", "message" => "Слишком много регистраций с вашего IP. Подождите 1 минуту."]);
+    }
+    if (str_starts_with($req->path, "/api/auth/recovery") && !ddos_rate_limit("rec:" . $ip, 6)) {
+        return res_json(429, ["error" => "rate_limited", "message" => "Слишком много запросов восстановления. Подождите 1 минуту."]);
+    }
+    if (route_is($req, "POST", "/api/support/tickets/create") && !ddos_rate_limit("sup:" . $ip, 10)) {
+        return res_json(429, ["error" => "rate_limited", "message" => "Слишком много обращений. Подождите 1 минуту."]);
+    }
+    if (str_starts_with($req->path, "/api/") && !ddos_rate_limit("api:" . $ip, 180)) {
+        return res_json(429, ["error" => "rate_limited", "message" => "Превышен лимит запросов (DoS-защита). Повторите через минуту."]);
+    }
 
     if (route_is($req, "GET", "/")) {
         return html_page(cfg("title"), "<h1>" . cfg("title") . " API</h1>");

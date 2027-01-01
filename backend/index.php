@@ -18,6 +18,7 @@ require_once "models/CallRoomModel.php";
 require_once "router.php";
 
 env_load(".env");
+vondic_redis_init();
 $pgOk = pg_init_from_env();
 metrics_gauge("vondic_pg_connected", $pgOk ? 1.0 : 0.0);
 if ($pgOk) {

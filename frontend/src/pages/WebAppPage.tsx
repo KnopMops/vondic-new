@@ -2710,7 +2710,17 @@ export function WebAppPage({ onNavigate }: WebAppPageProps) {
 
   async function uploadSingleBlob(blob: Blob, ext: string, origFilename?: string): Promise<{ url: string; type: string; size?: number; name?: string } | null> {
     if (blob.size > MAX_UPLOAD_BYTES) {
-      toast.error('Файл слишком большой (максимум 10 МБ)');
+      const sizeMb = (blob.size / (1024 * 1024)).toFixed(1);
+      toast.error(`Файл слишком большой (${sizeMb} МБ, максимум 10 МБ)`, {
+        description: 'Загрузите файл в облако (Яндекс Диск / Google Диск) и вставьте ссылку в сообщение.',
+        action: {
+          label: 'Вставить ссылку',
+          onClick: () => {
+            setInputText((prev) => (prev ? `${prev} https://` : 'https://'));
+          },
+        },
+        duration: 8000,
+      });
       return null;
     }
     const headers: Record<string, string> = { 'Content-Type': 'application/octet-stream' };
