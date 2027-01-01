@@ -52,7 +52,7 @@ const DOC_SECTIONS: DocSection[] = [
     icon: Rocket,
     intro: [
       'Vondic — быстрый защищённый мессенджер с чистым интерфейсом (светлая и тёмная темы), личными и групповыми чатами, каналами, HD-звонками WebRTC, сквозным шифрованием E2EE, 24-часовыми историями, ботами, Public API v1 и десктопным приложением.',
-      'Бэкенд Vondic написан на PHP 8.x и скомпилирован в одиночный нативный C++20 бинарник собственным компилятором VPHP v2.0.0 — без PHP-FPM, без задержек интерпретатора, со встроенным Gzip-сжатием, Redis 7 и WebSocket.',
+      'Бэкенд Vondic написан на PHP 8.x и скомпилирован в одиночный нативный C++20 бинарник собственным компилятором VPHP v2.3.0 — без PHP-FPM, без задержек интерпретатора, со встроенным Gzip-сжатием, Redis 7 и WebSocket.',
     ],
     steps: [
       {
@@ -238,17 +238,17 @@ curl -X POST https://vondic.ru/public/v1/auth/me \\
   {
     id: 'vphp-compiler',
     group: 'VPHP & Инфраструктура',
-    title: '8. Компилятор VPHP v2.0.0 (vphpc)',
+    title: '8. Компилятор VPHP v2.3.0 (vphpc)',
     subtitle: 'Нативный AOT-компилятор PHP 8.x → C++20 в одиночный бинарник',
     icon: Cpu,
     intro: [
       'VPHP (vphpc) — самостоятельный бесплатный компилятор на Rust, который транспилирует PHP 8.1–8.4 в чистый C++20 и собирает один исполняемый файл для Windows x64 или Linux x64 без PHP-FPM, Nginx и внешних библиотек.',
-      'Исходный код компилятора находится в ветке vphp-compiler, а готовые релизы — на GitHub Releases (tag: vphpc). В v2.0.0 добавлены пакетный менеджер, самообновление vphpc update и прямая поддержка Composer/Packagist.',
+      'Исходный код компилятора находится в ветке vphp-compiler, а готовые релизы — на GitHub Releases (tag: vphpc). В v2.3.0 добавлены пакетный менеджер, самообновление vphpc update и прямая поддержка Composer/Packagist.',
     ],
     steps: [
       {
         title: 'Шаг 1. Установите vphpc',
-        text: 'Скачайте vphp-v2.0.0-windows-x64.zip (или соберите из исходников командой cargo build --release в ветке vphp-compiler). Убедитесь, что в системе установлен g++ (C++20).',
+        text: 'Скачайте vphp-v2.3.0-windows-x64.zip (или соберите из исходников командой cargo build --release в ветке vphp-compiler). Убедитесь, что в системе установлен g++ (C++20).',
       },
       {
         title: 'Шаг 2. Создайте проект из шаблона',
@@ -265,7 +265,7 @@ curl -X POST https://vondic.ru/public/v1/auth/me \\
     ],
     codeBlocks: [
       {
-        label: 'Основные команды CLI vphpc v2.0.0',
+        label: 'Основные команды CLI vphpc v2.3.0',
         code: `vphpc init my-api --template api     # REST API + Gzip + SSE + /metrics
 vphpc init my-crud --template crud   # Автономный CRUD на встроенном SQL/PDO
 vphpc check                          # Мгновенная проверка типов и синтаксиса
@@ -289,7 +289,7 @@ vphpc build --prod                   # Продакшн-сборка (-O3 + Mult
     subtitle: 'Удобная разработка веб-сервисов и API на нативном PHP',
     icon: Layers,
     intro: [
-      'VPHP Framework v2.0 (доступен в архиве vphp-framework-v2.0.0.zip и в папке backend/lib/vphp_framework) даёт привычный синтаксис уровня Laravel/Symfony с нулевыми зависимостями и 100% нативной компиляцией.',
+      'VPHP Framework v2.0 (доступен в архиве vphp-framework-v2.3.0.zip и в папке backend/lib/vphp_framework) даёт привычный синтаксис уровня Laravel/Symfony с нулевыми зависимостями и 100% нативной компиляцией.',
     ],
     bullets: [
       { label: 'Параметризованный роутер (Router.php)', text: 'route_get($req, "/api/users/{id}"), route_post/put/patch/delete, route_param($req, $pattern, "id").' },
@@ -339,11 +339,11 @@ function handle(string $method, string $path, string $body): string {
   {
     id: 'vphp-packages',
     group: 'VPHP & Инфраструктура',
-    title: '10. Пакетный менеджер VPHP v2.0.0, Composer и создание библиотеки',
+    title: '10. Пакетный менеджер VPHP v2.3.0, Composer и создание библиотеки',
     subtitle: 'Установка VPHP/GitHub/Packagist пакетов, самообновление и публикация своей библиотеки',
     icon: Code2,
     intro: [
-      'В бинарник vphpc v2.0.0 встроен собственный пакетный менеджер (с поддержкой официального реестра, GitHub-репозиториев и Composer/Packagist без установки PHP/Composer) и система самообновления vphpc update с проверкой SHA-256.',
+      'В бинарник vphpc v2.3.0 встроен собственный пакетный менеджер (с поддержкой официального реестра, GitHub-репозиториев и Composer/Packagist без установки PHP/Composer) и система самообновления vphpc update с проверкой SHA-256.',
       'Любой разработчик может подключить готовую библиотеку с Packagist или создать свою на PHP 8.x, выложить в GitHub и устанавливать одной командой.',
     ],
     steps: [
