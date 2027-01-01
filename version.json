@@ -1,8 +1,8 @@
 {
-  "version": "2.3.0",
-  "windows_url": "https://github.com/KnopMops/vphp-compilator/releases/download/v2.3.0/vphpc-v2.3.0-windows-x64.exe",
-  "linux_url": "https://github.com/KnopMops/vphp-compilator/releases/download/v2.3.0/vphpc-v2.3.0-linux-x64",
-  "windows_sha256": "487b958909b95fe9f4eec2cd176c427dba17491ed0a6df58f041a5fe0a28f303",
+  "version": "2.3.1",
+  "windows_url": "https://github.com/KnopMops/vphp-compilator/releases/download/v2.3.1/vphpc-v2.3.1-windows-x64.exe",
+  "linux_url": "https://github.com/KnopMops/vphp-compilator/releases/download/v2.3.1/vphpc-v2.3.1-linux-x64",
+  "windows_sha256": "d37a79f87ded496cf40b3508bc2426f54f5c5c29e859849f8d313100d1cc9675",
   "linux_sha256": "none",
-  "notes": "VPHP v2.3.0: interactive TUI package selector (vphpc select / vphpc add) powered by KnopMops/vphp-base-packages/packages.json"
+  "notes": "VPHP v2.3.1: path traversal guard & recursive copy & Ctrl+C restore in vphpc select, GitHub Actions CI (Linux + Windows + --argon2 security test + sha256)"
 }

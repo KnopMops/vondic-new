@@ -926,6 +926,7 @@ fn read_tui_key() -> char {
         let mut stdin = io::stdin();
         let key = if stdin.read_exact(&mut b).is_ok() {
             match b[0] {
+                3 => 'q', // Ctrl+C -> restore stty sane and exit cleanly
                 b'\r' | b'\n' => '\n',
                 b' ' => ' ',
                 b'q' | b'Q' => 'q',
@@ -1016,19 +1017,31 @@ pub fn cmd_select_base_packages() -> Result<(), String> {
         return Err("Не удалось склонировать KnopMops/vphp-base-packages".into());
     }
 
-    let dest_root = Path::new("vphp_packages");
-    let _ = fs::create_dir_all(dest_root);
-    for pkg in chosen {
-        let src = tmp_dir.join(&pkg.path);
-        let dst = dest_root.join(pkg.name.replace('/', "_"));
-        let _ = fs::create_dir_all(&dst);
-        if let Ok(entries) = fs::read_dir(&src) {
+    fn copy_dir_recursive(src: &Path, dst: &Path) {
+        let _ = fs::create_dir_all(dst);
+        if let Ok(entries) = fs::read_dir(src) {
             for ent in entries.flatten() {
-                if ent.path().is_file() {
-                    let _ = fs::copy(ent.path(), dst.join(ent.file_name()));
+                let p = ent.path();
+                let target = dst.join(ent.file_name());
+                if p.is_dir() {
+                    copy_dir_recursive(&p, &target);
+                } else if p.is_file() {
+                    let _ = fs::copy(&p, &target);
                 }
             }
         }
+    }
+
+    let dest_root = Path::new("vphp_packages");
+    let _ = fs::create_dir_all(dest_root);
+    for pkg in chosen {
+        if pkg.path.contains("..") || pkg.path.starts_with('/') || pkg.path.starts_with('\\') || pkg.path.contains(':') {
+            eprintln!("  ✗ Пропущен небезопасный путь пакета '{}': {}", pkg.name, pkg.path);
+            continue;
+        }
+        let src = tmp_dir.join(&pkg.path);
+        let dst = dest_root.join(pkg.name.replace('/', "_"));
+        copy_dir_recursive(&src, &dst);
         println!("  ✓ Установлен {} -> {}", pkg.name, dst.display());
     }
     let _ = fs::remove_dir_all(&tmp_dir);

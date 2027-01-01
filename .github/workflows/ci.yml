@@ -1,0 +1,39 @@
+name: VPHP Compiler CI
+
+on:
+  push:
+    branches: [ main, vphp-compiler ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, windows-latest ]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux C++ & OpenSSL/Argon2/SQLite dev libs
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y g++ libssl-dev libargon2-dev libsqlite3-dev
+
+      - name: Build vphpc (release)
+        run: cargo build --release
+
+      - name: Verify vphpc & run security test check
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            ./target/release/vphpc.exe --version
+            ./target/release/vphpc.exe check tests/test_security_v20.php
+            sha256sum target/release/vphpc.exe
+          else
+            ./target/release/vphpc --version
+            ./target/release/vphpc check tests/test_security_v20.php
+            ./target/release/vphpc build --prod --argon2 --no-update-check tests/test_security_v20.php -o /tmp/test_sec
+            /tmp/test_sec
+            sha256sum target/release/vphpc
+          fi
