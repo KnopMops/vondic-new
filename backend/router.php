@@ -39,6 +39,13 @@ function handle(string $method, string $path, string $body): string {
     if (route_is($req, "POST", "/api/support/tickets/create") && !ddos_rate_limit("sup:" . $ip, 10)) {
         return res_json(429, ["error" => "rate_limited", "message" => "Слишком много обращений. Подождите 1 минуту."]);
     }
+    if (str_starts_with($req->path, "/api/media/upload")) {
+        $u = auth_get_user($req);
+        $quotaKey = $u !== "" ? ("u:" . $u) : ("ip:" . $ip);
+        if (!ddos_daily_quota("upload:" . $quotaKey, 40)) {
+            return res_json(429, ["error" => "upload_quota_exceeded", "message" => "Дневной лимит загрузок (40 файлов / 24 ч) исчерпан. Загрузите файл в облако (Яндекс Диск / Google Диск) и отправьте ссылку."]);
+        }
+    }
     if (str_starts_with($req->path, "/api/") && !ddos_rate_limit("api:" . $ip, 180)) {
         return res_json(429, ["error" => "rate_limited", "message" => "Превышен лимит запросов (DoS-защита). Повторите через минуту."]);
     }

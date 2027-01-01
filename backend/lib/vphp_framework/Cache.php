@@ -68,6 +68,19 @@ function ddos_rate_limit(string $bucket, int $maxPerMin): bool {
     return rate_limit_allow($bucket, $maxPerMin);
 }
 
+// Daily quota (24h window) in Redis with in-memory fallback (e.g. media uploads per user/IP)
+function ddos_daily_quota(string $bucket, int $maxPerDay): bool {
+    if (vondic_redis_ready()) {
+        $key = "vondic:day:" . $bucket;
+        $cnt = redis_incr($key);
+        if ($cnt === 1) {
+            redis_expire($key, 86400);
+        }
+        return $cnt <= $maxPerDay;
+    }
+    return rate_limit_allow("day:" . $bucket, $maxPerDay);
+}
+
 class Cache {
     public string $prefix;
     public int $defaultTtl;
