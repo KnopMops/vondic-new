@@ -20,7 +20,7 @@ RUN npm run build
 FROM rust:1.83-bookworm AS backend-builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      g++ libssl-dev libargon2-dev ca-certificates curl git && \
+      g++ libssl-dev libargon2-dev libsqlite3-dev ca-certificates curl git && \
     rm -rf /var/lib/apt/lists/*
 
 # Build latest VPHP compiler directly from the vphp-compilator repo (auto-invalidates cache on new commits!)
@@ -48,7 +48,7 @@ RUN --mount=type=cache,target=/src/build/.vphp_cache \
 FROM debian:bookworm-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      libssl3 libargon2-1 ca-certificates curl && \
+      libssl3 libargon2-1 libsqlite3-0 ca-certificates curl && \
     rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

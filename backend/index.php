@@ -18,17 +18,19 @@ require_once "models/CallRoomModel.php";
 require_once "router.php";
 
 env_load(".env");
-vondic_redis_init();
+$redisOk = vondic_redis_init();
+metrics_gauge("vondic_redis_connected", $redisOk ? 1.0 : 0.0);
+
 $pgOk = pg_init_from_env();
 metrics_gauge("vondic_pg_connected", $pgOk ? 1.0 : 0.0);
 if ($pgOk) {
-    log_info("Подключено к пулу PostgreSQL (4 соединения)");
+    log_info("Подключено к пулу PostgreSQL: " . pg_pool_stats());
     db_migrate();
 } else {
     log_warn("PostgreSQL недоступен, работаем на встроенном Store + LRU кэше");
 }
 
-// VPHP v1.5–1.6 Production HTTP features (zero infra changes)
+// VPHP v2.4.0 Production HTTP features (epoll/WSAPoll Keep-Alive reactor + optional native TLS 1.2/1.3)
 $gzipEnabled = strtolower(env_get("VPHP_HTTP_GZIP")) !== "false";
 http_set_gzip($gzipEnabled);
 $metricsEnabled = strtolower(env_get("VPHP_METRICS")) === "true";
@@ -37,11 +39,22 @@ if ($metricsEnabled) {
     log_info("Prometheus /metrics endpoint включён");
 }
 
+$tlsCert = trim(env_get("VPHP_TLS_CERT"));
+$tlsKey = trim(env_get("VPHP_TLS_KEY"));
+if ($tlsCert !== "" && $tlsKey !== "") {
+    http_enable_tls($tlsCert, $tlsKey);
+    log_info("Нативный TLS 1.2/1.3 (HTTPS/WSS) активирован");
+}
+
 $wsPort = env_int("WS_PORT");
 if ($wsPort === 0) {
     $wsPort = 8081;
 }
-ws_start($wsPort);
+if ($tlsCert !== "" && $tlsKey !== "") {
+    ws_start_tls($wsPort, $tlsCert, $tlsKey);
+} else {
+    ws_start($wsPort);
+}
 
 $port = env_int("APP_PORT");
 if ($port === 0) {

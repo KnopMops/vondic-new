@@ -44,7 +44,9 @@ if (false) {
     function base64url_decode(string $data): string { return ""; }
     function jwt_sign(string $payloadJson, string $secret): string { return ""; }
     function jwt_verify(string $token, string $secret): string { return ""; }
-    function argon2_hash(string $password, string $salt): string { return ""; }
+    function argon2_hash(string $password, string $salt = ""): string { return ""; }
+    function argon2id_native_hash(string $password, string $salt = ""): string { return ""; }
+    function password_verify_hash(string $password, string $storedHash): bool { return false; }
     function vproto_encrypt(string $plaintext, string $key): string { return ""; }
     function vproto_decrypt(string $ciphertext, string $key): string { return ""; }
     function vproto_decrypt_json(string $json, string $key): string { return ""; }
@@ -54,16 +56,23 @@ if (false) {
     function cache_get(string $key): string { return ""; }
     function cache_del(string $key): void {}
 
-    // --- PostgreSQL Native Wire Protocol Pool ---
+    // --- PostgreSQL Native Wire Protocol Pool (v2.4.0: TLS SSLRequest + 2..64 Pool) ---
     function pg_connect(string $host, int $port, string $user, string $pass, string $db): bool { return true; }
+    function pg_set_pool_size(int $size): void {}
+    function pg_set_sslmode(string $mode, string $rootCert = ""): void {}
+    function pg_pool_stats(): string { return "{}"; }
+    function pg_last_error(): string { return ""; }
     function pg_ident(string $ident): string { return ""; }
     function pg_escape(string $val): string { return ""; }
     function pg_query_json(string $sql): string { return "[]"; }
     function pg_exec_params(string $sql, array $params): string { return "[]"; }
 
-    // --- Native HTTP / WebSocket Servers ---
+    // --- Native HTTP (epoll/WSAPoll + TLS 1.2/1.3) & WebSocket (ws/wss) Servers ---
     function vphp_http_serve(int $port, string $handlerFn): void {}
+    function vphp_http_serve_tls(int $port, string $handlerFn, string $certPath, string $keyPath): void {}
+    function http_enable_tls(string $certPath, string $keyPath): void {}
     function ws_start(int $port): void {}
+    function ws_start_tls(int $port, string $certPath = "", string $keyPath = ""): void {}
     function ws_broadcast(string $jsonPayload): void {}
     function ws_online_users(): string { return "[]"; }
 
@@ -130,10 +139,16 @@ if (false) {
     function assert_eq(mixed $actual, mixed $expected, string $msg = ""): void {}
     function assert_true(bool $cond, string $msg = ""): void {}
 
-    // --- VPHP v1.4.0: Redis RESP Client, Universal HTTP Client & Embedded SQL/PDO ---
-    function redis_connect(string $host = "127.0.0.1", int $port = 6379, string $password = "", int $db = 0): bool { return false; }
+    // --- VPHP v2.4.0: Pooled Redis TLS Client, Universal HTTP Client & Native SQLite3/PG PDO ---
+    function redis_set_pool_size(int $size): void {}
+    function redis_connect(string $host = "127.0.0.1", int $port = 6379, string $password = "", int $db = 0, bool $useTls = false): bool { return false; }
     function redis_close(): void {}
+    function redis_ping(): bool { return false; }
+    function redis_pool_stats(): string { return "{}"; }
     function redis_cmd(array $args): string { return ""; }
+    function redis_pipeline(array $commands): array { return []; }
+    function redis_incr_expire(string $key, int $ttlSec): int { return 0; }
+    function redis_mget(array $keys): array { return []; }
     function redis_get(string $key): string { return ""; }
     function redis_set(string $key, string $val, int $ttlSec = 0): bool { return false; }
     function redis_del(string $key): int { return 0; }
@@ -152,6 +167,12 @@ if (false) {
     function pdo_exec(string $connId, string $sql, array $params = []): int { return 0; }
     function pdo_query(string $connId, string $sql, array $params = []): string { return "[]"; }
     function pdo_query_one(string $connId, string $sql, array $params = []): array { return []; }
+    function pdo_begin(string $connId): bool { return false; }
+    function pdo_commit(string $connId): bool { return false; }
+    function pdo_rollback(string $connId): bool { return false; }
+    function pdo_last_insert_id(string $connId): int { return 0; }
+    function pdo_error(string $connId): string { return ""; }
+    function pdo_driver(string $connId): string { return ""; }
     function pdo_close(string $connId): void {}
     function file_exists(string $path): bool { return false; }
     function is_dir(string $path): bool { return false; }

@@ -56,7 +56,7 @@ function handle(string $method, string $path, string $body): string {
 
     if (route_is($req, "GET", "/health")) {
         metrics_gauge("vondic_ws_online_users", floatval(count(json_decode(ws_online_users()))));
-        return "{\"status\":\"ok\",\"service\":\"vondic\",\"vphp\":\"1.7.0\",\"kafka\":" . kafka_status() . "}";
+        return "{\"status\":\"ok\",\"service\":\"vondic\",\"vphp\":\"2.4.0\",\"pg_pool\":" . pg_pool_stats() . ",\"redis_pool\":" . redis_pool_stats() . ",\"kafka\":" . kafka_status() . "}";
     }
 
     $res = auth_routes($req);
