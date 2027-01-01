@@ -561,4 +561,54 @@ inline void pdo_close(const std::string& conn_id) {
     }
 }
 
+#ifdef VPHP_USE_SQLITE
+// Native SQLite3 backend (full ACID, WAL, JOIN, indexes) — enabled with `vphpc build --sqlite`
+inline bool sqlite_native_exec(const std::string& db_path, const std::string& sql) {
+    sqlite3* db = nullptr;
+    if (sqlite3_open_v2(db_path.c_str(), &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr) != SQLITE_OK) {
+        if (db) sqlite3_close(db);
+        return false;
+    }
+    sqlite3_exec(db, "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;", nullptr, nullptr, nullptr);
+    char* errmsg = nullptr;
+    int rc = sqlite3_exec(db, sql.c_str(), nullptr, nullptr, &errmsg);
+    if (errmsg) sqlite3_free(errmsg);
+    sqlite3_close(db);
+    return rc == SQLITE_OK;
+}
+
+inline std::string sqlite_native_query_json(const std::string& db_path, const std::string& sql) {
+    sqlite3* db = nullptr;
+    if (sqlite3_open_v2(db_path.c_str(), &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr) != SQLITE_OK) {
+        if (db) sqlite3_close(db);
+        return "[]";
+    }
+    sqlite3_exec(db, "PRAGMA journal_mode=WAL;", nullptr, nullptr, nullptr);
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+        sqlite3_close(db);
+        return "[]";
+    }
+    std::string out = "[";
+    int cols = sqlite3_column_count(stmt);
+    bool first = true;
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        if (!first) out += ",";
+        first = false;
+        Array row;
+        row.is_list = false;
+        for (int i = 0; i < cols; ++i) {
+            const char* cname = sqlite3_column_name(stmt, i);
+            const unsigned char* cval = sqlite3_column_text(stmt, i);
+            row.set(cname ? cname : "", cval ? reinterpret_cast<const char*>(cval) : "");
+        }
+        out += json_encode(row);
+    }
+    out += "]";
+    sqlite3_finalize(stmt);
+    sqlite3_close(db);
+    return out;
+}
+#endif
+
 }  // namespace vphp

@@ -28,6 +28,9 @@
 #include <openssl/ssl.h>
 #include <openssl/err.h>
 #endif
+#ifdef VPHP_USE_SQLITE
+#include <sqlite3.h>
+#endif
 #include <sstream>
 #include <string>
 #include <thread>

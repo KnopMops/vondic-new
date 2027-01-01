@@ -371,6 +371,31 @@ inline std::string vproto_encrypt(const std::string& plaintext, const std::strin
     for (auto& b : nonce) b = static_cast<uint8_t>(rd());
 #endif
 
+    // Standard AES-256-GCM (OpenSSL EVP_aes_256_gcm, hardware AES-NI) on Linux -> "vp2:" format
+#ifndef _WIN32
+    {
+        auto aes_key = crypto::sha256_bytes(reinterpret_cast<const uint8_t*>(secret.data()), secret.size());
+        EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
+        if (ctx) {
+            std::vector<uint8_t> ct(plaintext.size());
+            uint8_t tag[16];
+            int outl1 = 0, outl2 = 0;
+            bool ok = EVP_EncryptInit_ex(ctx, EVP_aes_256_gcm(), nullptr, nullptr, nullptr) == 1 &&
+                      EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, 12, nullptr) == 1 &&
+                      EVP_EncryptInit_ex(ctx, nullptr, nullptr, aes_key.data(), nonce) == 1 &&
+                      (plaintext.empty() || EVP_EncryptUpdate(ctx, ct.data(), &outl1,
+                          reinterpret_cast<const unsigned char*>(plaintext.data()), static_cast<int>(plaintext.size())) == 1) &&
+                      EVP_EncryptFinal_ex(ctx, ct.data() + outl1, &outl2) == 1 &&
+                      EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_GET_TAG, 16, tag) == 1;
+            EVP_CIPHER_CTX_free(ctx);
+            if (ok) {
+                return "vp2:" + crypto::base64url_encode(nonce, 12) + "." +
+                       crypto::base64url_encode(ct.data(), static_cast<size_t>(outl1 + outl2)) + "." +
+                       crypto::base64url_encode(tag, 16);
+            }
+        }
+    }
+#endif
     auto enc_key = crypto::hmac_sha256(secret, "vproto_enc_key");
     auto mac_key = crypto::hmac_sha256(secret, "vproto_mac_key");
 
@@ -402,7 +427,38 @@ inline std::string vproto_encrypt(const std::string& plaintext, const std::strin
 }
 
 inline std::string vproto_decrypt(const std::string& token, const std::string& secret) {
-    if (secret.empty() || token.compare(0, 4, "vp1:") != 0) return token;
+    if (secret.empty()) return token;
+#ifndef _WIN32
+    if (token.compare(0, 4, "vp2:") == 0) {
+        auto d1 = token.find('.', 4);
+        if (d1 == std::string::npos) return "";
+        auto d2 = token.find('.', d1 + 1);
+        if (d2 == std::string::npos) return "";
+        std::string nonce_s = crypto::base64url_decode(token.substr(4, d1 - 4));
+        std::string ct_s = crypto::base64url_decode(token.substr(d1 + 1, d2 - d1 - 1));
+        std::string tag_s = crypto::base64url_decode(token.substr(d2 + 1));
+        if (nonce_s.size() != 12 || tag_s.size() != 16) return "";
+        auto aes_key = crypto::sha256_bytes(reinterpret_cast<const uint8_t*>(secret.data()), secret.size());
+        EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
+        if (!ctx) return "";
+        std::string pt(ct_s.size(), '\0');
+        int outl1 = 0, outl2 = 0;
+        bool ok = EVP_DecryptInit_ex(ctx, EVP_aes_256_gcm(), nullptr, nullptr, nullptr) == 1 &&
+                  EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, 12, nullptr) == 1 &&
+                  EVP_DecryptInit_ex(ctx, nullptr, nullptr, aes_key.data(),
+                      reinterpret_cast<const unsigned char*>(nonce_s.data())) == 1 &&
+                  (ct_s.empty() || EVP_DecryptUpdate(ctx, reinterpret_cast<unsigned char*>(pt.data()), &outl1,
+                      reinterpret_cast<const unsigned char*>(ct_s.data()), static_cast<int>(ct_s.size())) == 1) &&
+                  EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_TAG, 16,
+                      const_cast<char*>(tag_s.data())) == 1 &&
+                  EVP_DecryptFinal_ex(ctx, reinterpret_cast<unsigned char*>(pt.data()) + outl1, &outl2) == 1;
+        EVP_CIPHER_CTX_free(ctx);
+        if (!ok) return "";
+        pt.resize(static_cast<size_t>(outl1 + outl2));
+        return pt;
+    }
+#endif
+    if (token.compare(0, 4, "vp1:") != 0) return token;
     auto d1 = token.find('.', 4);
     if (d1 == std::string::npos) return "";
     auto d2 = token.find('.', d1 + 1);
@@ -413,6 +469,31 @@ inline std::string vproto_decrypt(const std::string& token, const std::string& s
     std::string tag_b64 = token.substr(d2 + 1);
     if (nonce_s.size() != 12) return "";
 
+    // Standard AES-256-GCM (OpenSSL EVP_aes_256_gcm, hardware AES-NI) on Linux -> "vp2:" format
+#ifndef _WIN32
+    {
+        auto aes_key = crypto::sha256_bytes(reinterpret_cast<const uint8_t*>(secret.data()), secret.size());
+        EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
+        if (ctx) {
+            std::vector<uint8_t> ct(plaintext.size());
+            uint8_t tag[16];
+            int outl1 = 0, outl2 = 0;
+            bool ok = EVP_EncryptInit_ex(ctx, EVP_aes_256_gcm(), nullptr, nullptr, nullptr) == 1 &&
+                      EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, 12, nullptr) == 1 &&
+                      EVP_EncryptInit_ex(ctx, nullptr, nullptr, aes_key.data(), nonce) == 1 &&
+                      (plaintext.empty() || EVP_EncryptUpdate(ctx, ct.data(), &outl1,
+                          reinterpret_cast<const unsigned char*>(plaintext.data()), static_cast<int>(plaintext.size())) == 1) &&
+                      EVP_EncryptFinal_ex(ctx, ct.data() + outl1, &outl2) == 1 &&
+                      EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_GET_TAG, 16, tag) == 1;
+            EVP_CIPHER_CTX_free(ctx);
+            if (ok) {
+                return "vp2:" + crypto::base64url_encode(nonce, 12) + "." +
+                       crypto::base64url_encode(ct.data(), static_cast<size_t>(outl1 + outl2)) + "." +
+                       crypto::base64url_encode(tag, 16);
+            }
+        }
+    }
+#endif
     auto enc_key = crypto::hmac_sha256(secret, "vproto_enc_key");
     auto mac_key = crypto::hmac_sha256(secret, "vproto_mac_key");
     std::string mac_key_str(reinterpret_cast<const char*>(mac_key.data()), 32);
@@ -590,6 +671,7 @@ struct PgPool {
     std::string dbname;
     bool configured = false;
     size_t rr = 0;
+    bool in_tx[SIZE] = {false, false, false, false};
 };
 
 inline PgPool& pg_pool() {
@@ -900,26 +982,46 @@ inline int& pg_tx_slot() {
     return slot;
 }
 
-// Executes SQL on a pooled connection (auto-reconnects on dropped socket; pins slot during transactions)
-inline std::string pg_query_json(const std::string& sql) {
-    auto& pool = pg_pool();
+// Exclusive slot selector for PostgreSQL pool (supports transactions across both simple & parameterized queries)
+inline size_t pg_select_slot_locked(PgPool& pool, const std::string& sql) {
     std::string sql_up = strtoupper(trim(sql));
     bool is_begin = str_starts_with(sql_up, "BEGIN") || str_starts_with(sql_up, "START TRANSACTION");
     bool is_end = str_starts_with(sql_up, "COMMIT") || str_starts_with(sql_up, "ROLLBACK") || str_starts_with(sql_up, "END");
 
+    size_t idx = 0;
+    if (pg_tx_slot() >= 0 && static_cast<size_t>(pg_tx_slot()) < PgPool::SIZE) {
+        idx = static_cast<size_t>(pg_tx_slot());
+    } else {
+        // Prefer a slot not currently owned by another thread's transaction
+        idx = pool.rr++ % PgPool::SIZE;
+        for (size_t tries = 0; tries < PgPool::SIZE; ++tries) {
+            size_t cand = (idx + tries) % PgPool::SIZE;
+            if (!pool.in_tx[cand]) { idx = cand; break; }
+        }
+        if (is_begin) {
+            pg_tx_slot() = static_cast<int>(idx);
+            pool.in_tx[idx] = true;
+        }
+    }
+    if (is_end) {
+        if (pg_tx_slot() >= 0 && static_cast<size_t>(pg_tx_slot()) < PgPool::SIZE) {
+            pool.in_tx[static_cast<size_t>(pg_tx_slot())] = false;
+        }
+        pg_tx_slot() = -1;
+    }
+    return idx;
+}
+
+// Executes SQL on a pooled connection (auto-reconnects on dropped socket; pins slot during transactions)
+inline std::string pg_query_json(const std::string& sql) {
+    auto& pool = pg_pool();
     size_t idx = 0;
     std::string host, user, password, dbname;
     int64_t port = 5432;
     {
         std::lock_guard<std::mutex> lk(pool.cfg_mtx);
         if (!pool.configured) return "[]";
-        if (pg_tx_slot() >= 0 && static_cast<size_t>(pg_tx_slot()) < PgPool::SIZE) {
-            idx = static_cast<size_t>(pg_tx_slot());
-        } else {
-            idx = pool.rr++ % PgPool::SIZE;
-            if (is_begin) pg_tx_slot() = static_cast<int>(idx);
-        }
-        if (is_end) pg_tx_slot() = -1;
+        idx = pg_select_slot_locked(pool, sql);
         host = pool.host; port = pool.port; user = pool.user; password = pool.password; dbname = pool.dbname;
     }
 
@@ -1010,7 +1112,7 @@ inline std::string pg_query_params(const std::string& sql, const std::vector<std
     {
         std::lock_guard<std::mutex> lk(pool.cfg_mtx);
         if (!pool.configured) return "[]";
-        idx = pool.rr++ % PgPool::SIZE;
+        idx = pg_select_slot_locked(pool, sql);
         host = pool.host; port = pool.port; user = pool.user; password = pool.password; dbname = pool.dbname;
     }
 

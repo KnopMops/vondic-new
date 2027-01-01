@@ -117,9 +117,17 @@ inline std::vector<uint8_t> make_text_frame(const std::string& payload) {
 inline void ws_broadcast(const std::string& message) {
     auto frame = ws_internal::make_text_frame(message);
     auto& h = ws_internal::hub();
-    std::lock_guard<std::mutex> lock(h.mtx);
-    for (auto fd : h.clients) {
+    decltype(h.clients) targets;
+    {
+        std::lock_guard<std::mutex> lock(h.mtx);
+        targets = h.clients;
+    }
+    for (auto fd : targets) {
+#ifdef _WIN32
         send(fd, reinterpret_cast<const char*>(frame.data()), static_cast<int>(frame.size()), 0);
+#else
+        send(fd, reinterpret_cast<const char*>(frame.data()), static_cast<int>(frame.size()), MSG_NOSIGNAL);
+#endif
     }
 }
 

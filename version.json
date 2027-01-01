@@ -1,8 +1,8 @@
 {
-  "version": "2.1.0",
-  "windows_url": "https://github.com/KnopMops/vphp-compilator/releases/download/v2.1.0/vphpc-v2.1.0-windows-x64.exe",
-  "linux_url": "https://github.com/KnopMops/vphp-compilator/releases/download/v2.1.0/vphpc-v2.1.0-linux-x64",
-  "windows_sha256": "d20432a572a4ab6e2806f33497132c83c8cad32f0dc3e8e352edae437c941074",
+  "version": "2.2.0",
+  "windows_url": "https://github.com/KnopMops/vphp-compilator/releases/download/v2.2.0/vphpc-v2.2.0-windows-x64.exe",
+  "linux_url": "https://github.com/KnopMops/vphp-compilator/releases/download/v2.2.0/vphpc-v2.2.0-linux-x64",
+  "windows_sha256": "78dd74b2542bd6fe77f7f4c35259215c7a882221936e7400c03bdc2005ff7e01",
   "linux_sha256": "none",
-  "notes": "VPHP v2.1.0: PostgreSQL SCRAM-SHA-256 (RFC 5802/7677), pinned pool transactions (BEGIN/COMMIT/ROLLBACK), 15s PG socket timeouts, Slowloris 2s header deadline, optional --sqlite flag"
+  "notes": "VPHP v2.2.0: AES-256-GCM (EVP_aes_256_gcm) for vproto, exclusive PG pool transactions in pg_query_params & pg_query_json, lock-free WS broadcast send(), real libsqlite3 under --sqlite"
 }
