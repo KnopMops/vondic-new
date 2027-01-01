@@ -20,7 +20,12 @@
 #include <memory>
 #include <mutex>
 #include <queue>
+#include <random>
 #include <regex>
+#ifndef _WIN32
+#include <openssl/evp.h>
+#include <openssl/rand.h>
+#endif
 #include <sstream>
 #include <string>
 #include <thread>

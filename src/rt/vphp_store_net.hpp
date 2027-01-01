@@ -847,7 +847,7 @@ inline Array http_request(
     if (tsec < 1) tsec = 1;
     if (tsec > 120) tsec = 120;
 
-    TlsClient client;
+    NativeTlsSocket client;
     std::string err;
     if (!client.connect_tcp(host, port, tsec, err)) {
         return res;
@@ -886,11 +886,9 @@ inline Array http_request(
     }
 
     std::string raw_resp;
-    char buf[8192];
-    while (true) {
-        int n = client.read_some(buf, sizeof(buf));
-        if (n <= 0) break;
-        raw_resp.append(buf, static_cast<size_t>(n));
+    while (client.read_more()) {
+        raw_resp.append(client.plain_buf);
+        client.plain_buf.clear();
         if (raw_resp.size() > 32 * 1024 * 1024) break; // 32MB safety cap
     }
 
