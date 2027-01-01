@@ -1,8 +1,8 @@
 {
-  "version": "2.0.2",
-  "windows_url": "https://github.com/KnopMops/vphp-compilator/releases/download/v2.0.2/vphpc-v2.0.2-windows-x64.exe",
-  "linux_url": "https://github.com/KnopMops/vphp-compilator/releases/download/v2.0.2/vphpc-v2.0.2-linux-x64",
-  "windows_sha256": "a1e9693207448f7bb658397ef8de8d21bfad2f35bbf6f564d5d053ee7e75e13e",
+  "version": "2.0.3",
+  "windows_url": "https://github.com/KnopMops/vphp-compilator/releases/download/v2.0.3/vphpc-v2.0.3-windows-x64.exe",
+  "linux_url": "https://github.com/KnopMops/vphp-compilator/releases/download/v2.0.3/vphpc-v2.0.3-linux-x64",
+  "windows_sha256": "3d64ece086a85b239e3172ab7e7270cee12b9905c816aafcd581c54d2eb96018",
   "linux_sha256": "none",
-  "notes": "VPHP v2.0.2: require Bearer JWT on /api/media/upload, DB session check on auth_get_user, EML header sanitization, UTF-8 without BOM version.json"
+  "notes": "VPHP v2.0.3: fix Host/Origin CORS bypass, restrict X-Forwarded-For to trusted proxies, remove hardcoded Vondic SMTP/upload defaults, cap session cache TTL to JWT exp"
 }

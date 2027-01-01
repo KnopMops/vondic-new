@@ -111,13 +111,20 @@ inline std::string origin_from_referer(const std::string& ref) {
     return slash == std::string::npos ? ref : ref.substr(0, slash);
 }
 
-inline bool is_origin_allowed(const std::string& origin, const std::string& host_hdr) {
+inline bool is_trusted_proxy_ip(const std::string& ip) {
+    if (strtolower(env_get("TRUST_PROXY")) == "true") return true;
+    return ip == "127.0.0.1" || ip == "::1" ||
+           str_starts_with(ip, "10.") ||
+           str_starts_with(ip, "192.168.") ||
+           str_starts_with(ip, "172.16.") || str_starts_with(ip, "172.17.") ||
+           str_starts_with(ip, "172.18.") || str_starts_with(ip, "172.19.") ||
+           str_starts_with(ip, "172.2") || str_starts_with(ip, "172.30.") ||
+           str_starts_with(ip, "172.31.");
+}
+
+inline bool is_origin_allowed(const std::string& origin, const std::string& /*host_hdr*/) {
     if (origin.empty()) return false;
     std::string o = strtolower(trim(origin));
-    if (!host_hdr.empty()) {
-        std::string h = strtolower(trim(host_hdr));
-        if (o == "http://" + h || o == "https://" + h) return true;
-    }
     std::string list = env_get("ALLOWED_ORIGINS");
     if (list.empty()) {
         list = "http://127.0.0.1:8080,http://localhost:8080,http://localhost:3000,http://127.0.0.1:3000";
@@ -401,7 +408,8 @@ inline void http_serve(int64_t port, HttpHandler handler) {
 
                 constexpr size_t MAX_MEDIA_BYTES = 10 * 1024 * 1024;
                 constexpr size_t MAX_API_BYTES = 64 * 1024;
-                bool is_upload = (method == "POST" && str_starts_with(path, "/api/media/upload"));
+                bool media_upload_enabled = strict_site_api || (strtolower(env_get("VPHP_ENABLE_MEDIA_UPLOAD")) == "true");
+                bool is_upload = media_upload_enabled && (method == "POST" && str_starts_with(path, "/api/media/upload"));
                 size_t max_allowed = is_upload ? MAX_MEDIA_BYTES : MAX_API_BYTES;
 
                 size_t content_len = 0;
@@ -467,13 +475,15 @@ inline void http_serve(int64_t port, HttpHandler handler) {
                 if (raw.size() > total_msg_len) leftover = raw.substr(total_msg_len);
 
                 std::string real_ip = client_ip;
-                std::string xff = extract_http_header(hdr_block, "x-forwarded-for");
-                if (!xff.empty()) {
-                    auto comma = xff.find(',');
-                    real_ip = trim(comma == std::string::npos ? xff : xff.substr(0, comma));
-                } else {
-                    std::string xri = extract_http_header(hdr_block, "x-real-ip");
-                    if (!xri.empty()) real_ip = xri;
+                if (is_trusted_proxy_ip(client_ip)) {
+                    std::string xff = extract_http_header(hdr_block, "x-forwarded-for");
+                    if (!xff.empty()) {
+                        auto comma = xff.find(',');
+                        real_ip = trim(comma == std::string::npos ? xff : xff.substr(0, comma));
+                    } else {
+                        std::string xri = extract_http_header(hdr_block, "x-real-ip");
+                        if (!xri.empty()) real_ip = xri;
+                    }
                 }
                 ReqContextGuard _req_ctx_guard(
                     real_ip,

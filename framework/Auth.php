@@ -211,7 +211,17 @@ function auth_get_user(string $token): string {
     if (auth_user_is_banned($uname)) {
         return "";
     }
-    rcache_set("sess:" . $tokenHash, $uname, 3600);
+    $cacheTtl = 3600;
+    if (isset($claims["exp"]) && intval($claims["exp"]) > 0) {
+        $remSec = intval((intval($claims["exp"]) - now_ms()) / 1000);
+        if ($remSec <= 0) {
+            return "";
+        }
+        if ($remSec < $cacheTtl) {
+            $cacheTtl = $remSec;
+        }
+    }
+    rcache_set("sess:" . $tokenHash, $uname, $cacheTtl);
     return $uname;
 }
 

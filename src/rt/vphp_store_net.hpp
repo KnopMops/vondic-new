@@ -392,7 +392,9 @@ inline bool native_smtp_deliver(
     int code = s.read_smtp_reply(rep);
     if (code != 220) { err_out = "SMTP greeting failed: " + trim(rep); return false; }
 
-    if (!s.write_all("EHLO vondic.local\r\n") || s.read_smtp_reply(rep) != 250) {
+    std::string ehlo_dom = env_get("SMTP_EHLO_DOMAIN");
+    if (ehlo_dom.empty()) ehlo_dom = "localhost";
+    if (!s.write_all("EHLO " + ehlo_dom + "\r\n") || s.read_smtp_reply(rep) != 250) {
         err_out = "SMTP EHLO failed: " + trim(rep); return false;
     }
     if (!implicit_ssl) {
@@ -400,7 +402,7 @@ inline bool native_smtp_deliver(
             err_out = "SMTP STARTTLS failed: " + trim(rep); return false;
         }
         if (!s.start_tls(host, err_out)) return false;
-        if (!s.write_all("EHLO vondic.local\r\n") || s.read_smtp_reply(rep) != 250) {
+        if (!s.write_all("EHLO " + ehlo_dom + "\r\n") || s.read_smtp_reply(rep) != 250) {
             err_out = "SMTP post-TLS EHLO failed: " + trim(rep); return false;
         }
     }
@@ -484,8 +486,10 @@ class AsyncMailBroker {
                 }
                 return out;
             };
+            std::string app_label = env_get("APP_NAME");
+            if (app_label.empty()) app_label = "VPHP";
             std::string eml =
-                "From: Vondic <" + clean_hdr_addr(from) + ">\r\n"
+                "From: " + clean_hdr_addr(app_label) + " <" + clean_hdr_addr(from) + ">\r\n"
                 "To: <" + clean_hdr_addr(job.to) + ">\r\n"
                 "Subject: =?UTF-8?B?" + mail_b64_encode(job.subject) + "?=\r\n"
                 "Message-ID: <" + gen_id("vmsg") + "@" + host + ">\r\n"
