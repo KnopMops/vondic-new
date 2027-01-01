@@ -23,10 +23,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       g++ libssl-dev ca-certificates curl git && \
     rm -rf /var/lib/apt/lists/*
 
-# Build latest VPHP compiler directly from the vphp-compilator repo (cached across backend rebuilds)
+# Build latest VPHP compiler directly from the vphp-compilator repo (auto-invalidates cache on new commits!)
 ARG VPHP_REPO="https://github.com/KnopMops/vphp-compilator.git"
 ARG VPHP_BRANCH="main"
-ARG VPHP_VERSION="2.0.3"
+ADD https://api.github.com/repos/KnopMops/vphp-compilator/git/refs/heads/main /tmp/vphp_ref.json
 RUN git clone --depth 1 --branch "${VPHP_BRANCH}" "${VPHP_REPO}" /tmp/vphp-src && \
     cd /tmp/vphp-src && \
     cargo build --release && \
