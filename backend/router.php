@@ -40,7 +40,7 @@ function handle(string $method, string $path, string $body): string {
         return res_json(429, ["error" => "rate_limited", "message" => "Слишком много обращений. Подождите 1 минуту."]);
     }
     if (str_starts_with($req->path, "/api/media/upload")) {
-        $u = auth_get_user($req);
+        $u = auth_get_user($req->token());
         $quotaKey = $u !== "" ? ("u:" . $u) : ("ip:" . $ip);
         if (!ddos_daily_quota("upload:" . $quotaKey, 40)) {
             return res_json(429, ["error" => "upload_quota_exceeded", "message" => "Дневной лимит загрузок (40 файлов / 24 ч) исчерпан. Загрузите файл в облако (Яндекс Диск / Google Диск) и отправьте ссылку."]);
