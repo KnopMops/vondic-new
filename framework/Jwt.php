@@ -29,7 +29,7 @@ function jwt_parse(string $token): array {
     $cached = cache_get("jwt:" . $th);
     if ($cached !== "") {
         $claims = json_decode($cached);
-        if (isset($claims["exp"]) && (int)$claims["exp"] > 0 && now_ms() > (int)$claims["exp"]) {
+        if (isset($claims["exp"]) && intval($claims["exp"]) > 0 && now_ms() > intval($claims["exp"])) {
             cache_del("jwt:" . $th);
             return [];
         }
@@ -41,7 +41,7 @@ function jwt_parse(string $token): array {
         return [];
     }
     $claims = json_decode($payload);
-    if (isset($claims["exp"]) && (int)$claims["exp"] > 0 && now_ms() > (int)$claims["exp"]) {
+    if (isset($claims["exp"]) && intval($claims["exp"]) > 0 && now_ms() > intval($claims["exp"])) {
         return [];
     }
     cache_set("jwt:" . $th, $payload, 300);
