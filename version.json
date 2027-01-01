@@ -1,8 +1,8 @@
 {
-  "version": "1.7.0",
-  "windows_url": "https://github.com/KnopMops/vondic-new/releases/download/vphpc/vphpc-v1.7.0-windows-x64.exe",
-  "linux_url": "https://github.com/KnopMops/vondic-new/releases/download/vphpc/vphpc-v1.7.0-linux-x64",
+  "version": "1.8.0",
+  "windows_url": "https://github.com/KnopMops/vondic-new/releases/download/vphpc/vphpc-v1.8.0-windows-x64.exe",
+  "linux_url": "https://github.com/KnopMops/vondic-new/releases/download/vphpc/vphpc-v1.8.0-linux-x64",
   "windows_sha256": "none",
   "linux_sha256": "none",
-  "notes": "Self-updater (vphpc update) + built-in zero-dep package manager (vphpc add/remove/install/search/pkg) + @vendor/pkg imports"
+  "notes": "Direct Packagist/Composer package support (vphpc add composer:vendor/pkg) with automatic composer.json PSR-4/files autoloading & AOT compatibility audit"
 }

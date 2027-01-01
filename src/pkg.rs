@@ -488,7 +488,53 @@ fn install_single_package(pkg_spec: &str, ver_hint: &str, registry: &[RegistryPk
     let cache_dir = vphp_home_dir().join("cache");
     fs::create_dir_all(&cache_dir).map_err(|e| e.to_string())?;
 
-    // Case A: github:owner/repo[@ref]
+    // Case A: composer:vendor/package (Packagist API -> zipball -> AOT compatibility check)
+    if let Some(comp_rest) = pkg_spec.strip_prefix("composer:") {
+        let (pkg_name, _req_ver) = match comp_rest.split_once('@') {
+            Some((n, v)) => (n.trim(), v.trim()),
+            None => (comp_rest.trim(), ""),
+        };
+        let parts: Vec<&str> = pkg_name.split('/').collect();
+        if parts.len() != 2 {
+            return Err(format!("Invalid Composer package '{}'. Expected composer:vendor/package", pkg_spec));
+        }
+        let api_url = format!("https://repo.packagist.org/p2/{}/{}.json", parts[0], parts[1]);
+        let meta = curl_fetch_string(&api_url, 15)?;
+        let dist_pos = meta
+            .find("\"dist\"")
+            .ok_or_else(|| format!("Packagist metadata for '{}' has no dist archive", pkg_name))?;
+        let dist_slice = &meta[dist_pos..];
+        let zip_url = json_extract_str(dist_slice, "url")
+            .ok_or_else(|| format!("No dist.url found in Packagist for '{}'", pkg_name))?;
+        let version = json_extract_str(&meta[..dist_pos], "version")
+            .unwrap_or_else(|| "latest".into());
+
+        let target_dir = packages_root.join(parts[0]).join(parts[1]);
+        let safe_ver = version.replace('/', "_");
+        let cache_zip = cache_dir.join(format!("composer_{}_{}_{}.zip", parts[0], parts[1], safe_ver));
+        if !cache_zip.exists() {
+            curl_download_file(&zip_url, &cache_zip, 45)?;
+        }
+        let sha = sha256_hex(&fs::read(&cache_zip).map_err(|e| e.to_string())?);
+        let tmp_extract = cache_dir.join(format!("_tmp_comp_{}_{}", parts[0], parts[1]));
+        let _ = fs::remove_dir_all(&tmp_extract);
+        extract_zip(&cache_zip, &tmp_extract)?;
+        let _ = fs::remove_dir_all(&target_dir);
+        let mut inner = tmp_extract.clone();
+        if let Ok(mut rd) = fs::read_dir(&tmp_extract) {
+            if let Some(Ok(first)) = rd.next() {
+                if first.path().is_dir() {
+                    inner = first.path();
+                }
+            }
+        }
+        copy_dir_recursive(&inner, &target_dir)?;
+        let _ = fs::remove_dir_all(&tmp_extract);
+        audit_aot_compatibility(&target_dir, pkg_name);
+        return Ok((pkg_name.to_string(), version, sha));
+    }
+
+    // Case B: github:owner/repo[@ref]
     if let Some(gh_rest) = pkg_spec.strip_prefix("github:") {
         let (repo_part, git_ref) = match gh_rest.split_once('@') {
             Some((r, rf)) => (r, rf),
@@ -697,5 +743,113 @@ pub fn resolve_package_require(spec: &str) -> Option<PathBuf> {
             return Some(p);
         }
     }
+    // Fallback: inspect composer.json autoload.files
+    if let Ok(raw) = fs::read_to_string(pkg_dir.join("composer.json")) {
+        if let Some(fpos) = raw.find("\"files\"") {
+            if let Some(lb) = raw[fpos..].find('[') {
+                if let Some(rb) = raw[fpos + lb..].find(']') {
+                    let inner = &raw[fpos + lb + 1..fpos + lb + rb];
+                    for tok in inner.split(',') {
+                        let rel = tok.trim().trim_matches('"').replace("\\/", "/");
+                        if !rel.is_empty() {
+                            let cand = pkg_dir.join(rel);
+                            if cand.exists() {
+                                return Some(cand);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     None
+}
+
+/// Scans installed `vphp_packages/*/*/composer.json` for PSR-4 namespace roots
+pub fn collect_installed_psr4() -> Vec<(String, PathBuf)> {
+    let mut out = Vec::new();
+    let root = PathBuf::from("vphp_packages");
+    let Ok(vendors) = fs::read_dir(&root) else { return out; };
+    for v_ent in vendors.flatten() {
+        if !v_ent.path().is_dir() { continue; }
+        let Ok(pkgs) = fs::read_dir(v_ent.path()) else { continue; };
+        for p_ent in pkgs.flatten() {
+            let pdir = p_ent.path();
+            if !pdir.is_dir() { continue; }
+            let Ok(raw) = fs::read_to_string(pdir.join("composer.json")) else { continue; };
+            if let Some(p4) = raw.find("\"psr-4\"") {
+                if let Some(lb) = raw[p4..].find('{') {
+                    if let Some(rb) = raw[p4 + lb..].find('}') {
+                        let block = &raw[p4 + lb + 1..p4 + lb + rb];
+                        for entry in block.split(',') {
+                            if let Some((k, v)) = entry.split_once(':') {
+                                let ns = k.trim().trim_matches('"').replace("\\\\", "\\");
+                                let rel = v.trim().trim_matches('"').replace("\\/", "/");
+                                if !ns.is_empty() && !rel.is_empty() {
+                                    out.push((ns, pdir.join(rel)));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn scan_php_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = fs::read_dir(dir) else { return; };
+    for ent in rd.flatten() {
+        let p = ent.path();
+        if p.is_dir() {
+            let name = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            if name != "tests" && name != "test" && !name.starts_with('.') {
+                scan_php_files(&p, out);
+            }
+        } else if p.extension().and_then(|s| s.to_str()) == Some("php") {
+            out.push(p);
+        }
+    }
+}
+
+fn audit_aot_compatibility(pkg_dir: &Path, pkg_name: &str) {
+    let mut files = Vec::new();
+    scan_php_files(pkg_dir, &mut files);
+    let mut warnings = Vec::new();
+    let patterns = [
+        ("ReflectionClass", "Reflection API"),
+        ("ReflectionMethod", "Reflection API"),
+        ("ReflectionFunction", "Reflection API"),
+        ("eval(", "eval()"),
+        ("function __call(", "magic __call()"),
+        ("function __get(", "magic __get()"),
+        ("function __set(", "magic __set()"),
+    ];
+    for f in &files {
+        if let Ok(src) = fs::read_to_string(f) {
+            for (pat, label) in patterns {
+                if src.contains(pat) {
+                    let fname = f.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                    warnings.push(format!("{} ({})", fname, label));
+                    break;
+                }
+            }
+        }
+    }
+    if warnings.is_empty() {
+        println!(
+            "[vphpc aot] OK — пакет '{}' ({} PHP-файл(ов)) совместим с AOT-компиляцией!",
+            pkg_name,
+            files.len()
+        );
+    } else {
+        let preview: Vec<String> = warnings.iter().take(4).cloned().collect();
+        println!(
+            "[vphpc aot] ВНИМАНИЕ — пакет '{}' использует динамические фичи PHP ({} файл(ов): {}). Части пакета могут не скомпилироваться в AOT.",
+            pkg_name,
+            warnings.len(),
+            preview.join(", ")
+        );
+    }
 }

@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/release-v1.7.0-6366f1?style=for-the-badge" alt="Release v1.7.0" />
+  <img src="https://img.shields.io/badge/release-v1.8.0-6366f1?style=for-the-badge" alt="Release v1.8.0" />
   <img src="https://img.shields.io/badge/framework-v2.0%20(Laravel--style)-ec4899?style=for-the-badge" alt="VPHP Framework v2.0" />
   <img src="https://img.shields.io/badge/PHP-8.1--8.4-8b5cf6?style=for-the-badge" alt="PHP 8.x" />
   <img src="https://img.shields.io/badge/backend-C%2B%2B20%20AOT-22d3ee?style=for-the-badge" alt="C++20 AOT" />
@@ -201,7 +201,7 @@ VPHP поставляется со **встроенным Language Server (`vphp
 | `vphpc fmt <file.php>` | Автоформатирование PHP-файла |
 | `vphpc lsp` | Запуск встроенного Language Server (JSON-RPC 2.0 stdio) |
 | `vphpc update [--force]` | Автообновление `vphpc` до последнего релиза с GitHub (с проверкой SHA-256) |
-| `vphpc add <pkg\|github:user/repo>` | Установить пакет в `vphp_packages/`, прописать в `vphp.cfg` и `vphp.lock` |
+| `vphpc add <pkg\|github:user/repo\|composer:vendor/pkg>` | Установить пакет из реестра, GitHub или Packagist (`composer:`) с AOT-проверкой |
 | `vphpc remove <pkg>` | Удалить пакет из проекта |
 | `vphpc install` | Установить все зависимости из `[dependencies]` в `vphp.cfg` |
 | `vphpc search [query]` | Поиск пакетов в официальном реестре `registry.json` |
@@ -257,6 +257,7 @@ cargo build --release
 
 ## История версий
 
+- **`v1.8.0`** — Прямая установка **Composer/Packagist-пакетов** (`vphpc add composer:vendor/pkg`) без PHP и Composer, автоподключение `composer.json` (`autoload.psr-4` и `autoload.files`) и встроенный **AOT Compatibility Audit**.
 - **`v1.7.0`** — Автопроверка обновлений при `build` + самообновление `vphpc update` (с SHA-256) + встроенный пакетный менеджер (`vphpc add/remove/install/search/pkg`, `vphp.cfg [dependencies]`, `vphp.lock`, импорты `require_once "@vendor/pkg"`, официальный `registry.json` и пакеты `vphp/framework`, `vphp/mailer`, `vphp/bot-sdk`).
 - **`v1.6.1`** — Precompiled Header (`vphp_common.hpp.gch`) для ускорения холодных Multi-TU сборок (−25%) + **VPHP Framework v2.0** (Laravel/Symfony-стиль).
 - **`v1.6.0`** — Нативный LSP-сервер (`vphpc lsp`), готовое расширение VS Code / Antigravity (`editors/vscode-vphp`), подсветка `vphp.cfg`.

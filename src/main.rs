@@ -7,7 +7,7 @@ mod pkg;
 mod runtime_gen;
 mod typecheck;
 
-const VPHP_VERSION: &str = "1.7.0";
+const VPHP_VERSION: &str = "1.8.0";
 const VPHP_IDE_STUBS: &str = include_str!("rt/vphp_stubs.php");
 
 fn ensure_ide_stubs(target_dir: &Path) {
@@ -171,7 +171,10 @@ fn load_php_with_requires(
         .map_err(|e| format!("Failed to read {}: {}", canon.display(), e))?;
     let raw = raw.trim_start_matches('\u{FEFF}');
     let base_dir = canon.parent().unwrap_or_else(|| Path::new("."));
-    let psr4 = load_psr4_map(base_dir);
+    let mut psr4 = load_psr4_map(base_dir);
+    for (ns, pdir) in pkg::collect_installed_psr4() {
+        psr4.push((ns, pdir));
+    }
     let display_name = php_path.display().to_string();
 
     let mut out = String::new();
@@ -692,7 +695,7 @@ fn print_usage() {
     eprintln!("  vphpc fmt   <file.php>                                                 Format PHP source file");
     eprintln!("  vphpc lsp                                                              Start native Language Server (JSON-RPC stdio)");
     eprintln!("  vphpc update [--force]                                                 Update vphpc to latest GitHub release");
-    eprintln!("  vphpc add <pkg|github:owner/repo>                                      Install package into vphp_packages/ & vphp.cfg");
+    eprintln!("  vphpc add <pkg|github:owner/repo|composer:vendor/pkg>                  Install package into vphp_packages/ & vphp.cfg");
     eprintln!("  vphpc remove <pkg>                                                     Remove package from vphp.cfg & vphp_packages/");
     eprintln!("  vphpc install                                                          Install all [dependencies] from vphp.cfg");
     eprintln!("  vphpc search [query]                                                   Search official VPHP package registry");
