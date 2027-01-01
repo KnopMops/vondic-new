@@ -1,11 +1,11 @@
 <?php
 
 function auth_hash_password(string $password): string {
-    return argon2_hash($password, "vondic_a2_salt");
+    return argon2_hash($password, "");
 }
 
 function auth_verify_password(string $password, string $storedHash): bool {
-    return auth_hash_password($password) === $storedHash;
+    return password_verify_hash($password, $storedHash);
 }
 
 function auth_collect_tracker_info(): array {
@@ -199,10 +199,29 @@ function auth_get_user(string $token): string {
     if ($uname === "") {
         return "";
     }
+    // Verify session still exists in PostgreSQL (survives restarts & 24h LRU expiry)
+    $sq = orm_table("sessions");
+    $sq->select("token");
+    $sq->where("token", $tokenHash);
+    $sq->limit(1);
+    $sRow = pg_first_row($sq->selectJson());
+    if ($sRow["token"] === "") {
+        return "";
+    }
     if (auth_user_is_banned($uname)) {
         return "";
     }
-    rcache_set("sess:" . $tokenHash, $uname, 3600);
+    $cacheTtl = 3600;
+    if (isset($claims["exp"]) && intval($claims["exp"]) > 0) {
+        $remSec = intval((intval($claims["exp"]) - now_ms()) / 1000);
+        if ($remSec <= 0) {
+            return "";
+        }
+        if ($remSec < $cacheTtl) {
+            $cacheTtl = $remSec;
+        }
+    }
+    rcache_set("sess:" . $tokenHash, $uname, $cacheTtl);
     return $uname;
 }
 
