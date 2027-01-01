@@ -469,31 +469,6 @@ inline std::string vproto_decrypt(const std::string& token, const std::string& s
     std::string tag_b64 = token.substr(d2 + 1);
     if (nonce_s.size() != 12) return "";
 
-    // Standard AES-256-GCM (OpenSSL EVP_aes_256_gcm, hardware AES-NI) on Linux -> "vp2:" format
-#ifndef _WIN32
-    {
-        auto aes_key = crypto::sha256_bytes(reinterpret_cast<const uint8_t*>(secret.data()), secret.size());
-        EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
-        if (ctx) {
-            std::vector<uint8_t> ct(plaintext.size());
-            uint8_t tag[16];
-            int outl1 = 0, outl2 = 0;
-            bool ok = EVP_EncryptInit_ex(ctx, EVP_aes_256_gcm(), nullptr, nullptr, nullptr) == 1 &&
-                      EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, 12, nullptr) == 1 &&
-                      EVP_EncryptInit_ex(ctx, nullptr, nullptr, aes_key.data(), nonce) == 1 &&
-                      (plaintext.empty() || EVP_EncryptUpdate(ctx, ct.data(), &outl1,
-                          reinterpret_cast<const unsigned char*>(plaintext.data()), static_cast<int>(plaintext.size())) == 1) &&
-                      EVP_EncryptFinal_ex(ctx, ct.data() + outl1, &outl2) == 1 &&
-                      EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_GET_TAG, 16, tag) == 1;
-            EVP_CIPHER_CTX_free(ctx);
-            if (ok) {
-                return "vp2:" + crypto::base64url_encode(nonce, 12) + "." +
-                       crypto::base64url_encode(ct.data(), static_cast<size_t>(outl1 + outl2)) + "." +
-                       crypto::base64url_encode(tag, 16);
-            }
-        }
-    }
-#endif
     auto enc_key = crypto::hmac_sha256(secret, "vproto_enc_key");
     auto mac_key = crypto::hmac_sha256(secret, "vproto_mac_key");
     std::string mac_key_str(reinterpret_cast<const char*>(mac_key.data()), 32);
