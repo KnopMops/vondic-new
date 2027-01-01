@@ -1690,6 +1690,9 @@ inline std::string http_response(int64_t status_code, const std::string& content
 // ---- Standard PHP Scalar Cast & Math Helpers ----
 template <typename T>
 inline std::string strval(const T& v) { return to_string(v); }
+inline int64_t intval(int64_t v) { return v; }
+inline int64_t intval(int v) { return static_cast<int64_t>(v); }
+inline int64_t intval(double v) { return static_cast<int64_t>(v); }
 template <typename T>
 inline int64_t intval(const T& v) { return to_int(v); }
 template <typename T>
