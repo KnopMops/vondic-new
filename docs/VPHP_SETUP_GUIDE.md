@@ -1,132 +1,70 @@
-# Гайд по установке и настройке VPHP Compiler v1.0.0
+# Гайд по установке VPHP Compiler v2.4.0 и Vondic Public API v1
 
-**Официальный релиз компилятора:** [github.com/KnopMops/vondic-new/releases/tag/vphpc](https://github.com/KnopMops/vondic-new/releases/tag/vphpc)
+**Официальный репозиторий и релизы VPHP:** [github.com/KnopMops/vphp-compilator/releases/tag/v2.4.0](https://github.com/KnopMops/vphp-compilator/releases/tag/v2.4.0)  
+**Базовые пакеты (`vphpc select`):** [github.com/KnopMops/vphp-base-packages](https://github.com/KnopMops/vphp-base-packages)
 
-**VPHP v1.0.0** — полностью самодостаточный нативный компилятор PHP → C++20 (написан на Rust).
-Начиная с **v1.0.0**, **папка `runtime/` больше не нужна**: компилятор сам анализирует AST вашего PHP-кода и **автоматически генерирует** ровно те модули рантайма, которые реально используются (`core`, `log`, `crypto_cache_pg`, `store_net`, `ws`, `http`).
-
----
-
-## 1. Состав starter-архива VPHP v1.0.0
-
-После распаковки архива `vphp-v1.0.0-windows-x64.zip` (или `vphp-v1.0.0-linux-x64.tar.gz`) вы получаете чистый проект **без внешней папки `runtime/`**:
-
-```text
-my-vphp-app/
-├── vphpc.exe (или vphpc на Linux)   # Единый самодостаточный компилятор VPHP v1.0.0
-├── vphp.cfg                         # Конфигурация сборки
-├── .env.example                     # Шаблон переменных окружения
-├── index.php                        # Стартовый HTTP-сервер
-└── SETUP_GUIDE.md                   # Этот гайд
-```
-
-Также можно скачать **только один файл** `vphpc.exe` (или `vphpc`) и создать проект в любой папке командой:
-
-```bash
-./vphpc init
-```
+**VPHP v2.4.0** — полностью самодостаточный AOT-компилятор PHP 8.1–8.4 → C++20 (написан на Rust). Компилятор анализирует AST проекта и автоматически генерирует в бинарник только реально используемые модули рантайма (`core`, `log`, `crypto_cache_pg`, `store_net`, `ws`, `redis`, `db`, `http`).
 
 ---
 
-## 2. Установка зависимостей
+## 1. Установка зависимостей
 
 ### Windows 10 / 11
 1. Установите **MinGW-w64 GCC 13/14+** (поддержка C++20) и добавьте `bin/` в `PATH`:
    ```powershell
    g++ --version
    ```
-2. Скачайте `vphp-v1.0.0-windows-x64.zip` (или один файл `vphpc-v1.0.0-windows-x64.exe`) из [релиза `vphpc`](https://github.com/KnopMops/vondic-new/releases/tag/vphpc).
+2. Скачайте `vphp-v2.4.0-windows-x64.zip` (или `vphpc-v2.4.0-windows-x64.exe`) из [GitHub Releases (`v2.4.0`)](https://github.com/KnopMops/vphp-compilator/releases/tag/v2.4.0).
 3. Проверьте версию:
    ```powershell
    .\vphpc.exe --version
-   # vphpc 1.0.0 (Rust -> C++20 Native PHP, Auto-Generated Zero-Dependency Runtime)
+   # vphpc 2.4.0 (Rust -> C++20 Native PHP, Auto-Generated Zero-Dependency Runtime)
    ```
 
-### Rocky Linux 9 / Linux
-1. Установите `g++` и `curl`:
+### Linux (Ubuntu / Debian / Rocky Linux)
+1. Установите `g++`, OpenSSL, Argon2id и SQLite3 dev-библиотеки:
    ```bash
-   sudo dnf install -y gcc-c++ curl
-   g++ --version
+   sudo apt-get update && sudo apt-get install -y g++ libssl-dev libargon2-dev libsqlite3-dev
    ```
-2. Скачайте Linux-архив из [релиза `vphpc`](https://github.com/KnopMops/vondic-new/releases/tag/vphpc), распакуйте и выдайте права:
+2. Скачайте `vphpc-v2.4.0-linux-x64` (или `vphp-v2.4.0-linux-x64.tar.gz`) из [GitHub Releases (`v2.4.0`)](https://github.com/KnopMops/vphp-compilator/releases/tag/v2.4.0):
    ```bash
-   chmod +x ./vphpc
-   ./vphpc --version
+   chmod +x ./vphpc-v2.4.0-linux-x64
+   sudo mv ./vphpc-v2.4.0-linux-x64 /usr/local/bin/vphpc
+   vphpc --version
    ```
 
 ---
 
-## 3. Автогенерация рантайма (AST Tree-Shaking)
-
-Во время `vphpc build` или `vphpc emit` компилятор сканирует AST и подключает только нужные подсистемы:
+## 2. Автогенерация рантайма (AST Tree-Shaking)
 
 | Что использует ваш PHP-код | Автоматически генерируемые модули |
 |---|---|
-| `echo`, классы, массивы, JSON, `.env`/`.cfg` | `core` |
+| `echo`, классы, `enum`, `match`, массивы, JSON, `.env`/`.cfg` | `core` |
 | `log_info`, `log_error`, `log_security`, ... | `+ log` |
-| `pg_*`, `jwt_*`, `argon2_*`, `vproto_*`, `cache_*`, `sha256_hex` | `+ crypto_cache_pg` |
-| `kv_*`, `mail_send`, `http_get`, `http_post_json`, `req_*`, `geoip_lookup` | `+ store_net` |
-| `ws_start`, `ws_broadcast`, `ws_online_users` | `+ ws` |
-| `vphp_http_serve` | `+ http` (ThreadPool, Keep-Alive, SPA, Site Gate) |
-
-Обычный CLI-скрипт компилируется с одним модулем `core` за доли секунды, а полноценный сервер получает HTTP/WS/PG/Crypto автоматически.
-
----
-
-## 4. Настройка `vphp.cfg` и `.env`
-
-### `vphp.cfg` (параметры компиляции)
-```ini
-[compiler]
-entry = index.php
-out_dir = build
-name = app-server
-keep_cpp = false
-opt = -O3
-
-[app]
-title = My VPHP v1.0 App
-```
-
-### `.env` (секреты, БД и логирование — не коммитится в Git!)
-```ini
-APP_PORT=8080
-LOG_LEVEL=info
-LOG_HTTP=true
-LOG_SQL=false
-LOG_COLOR=true
-LOG_FILE=logs/app.log
-STRICT_SITE_API=false
-
-JWT_SECRET=your_random_secret
-PG_HOST=127.0.0.1
-PG_PORT=5432
-PG_USER=postgres
-PG_PASS=postgres
-PG_DB=mydb
-```
+| `pg_*`, `jwt_*`, `argon2_*`, `vproto_*`, `cache_*`, `sha256_hex` | `+ crypto_cache_pg` (PG TLS `SSLRequest` + пул 2–64 + SCRAM-SHA-256 + AES-256-GCM) |
+| `redis_*` | `+ redis` (пул 2–64 + TLS `rediss://` + 1-RTT pipelining) |
+| `pdo_*` | `+ db` (нативный `libsqlite3` с WAL/ACID/JOIN/prepared + PG DSN) |
+| `kv_*`, `mail_send`, `http_request*`, `kafka_*`, `req_*` | `+ store_net` |
+| `ws_start`, `ws_start_tls`, `ws_broadcast`, `ws_online_users` | `+ ws` (lock-free WS + WSS TLS 1.2/1.3) |
+| `vphp_http_serve`, `vphp_http_serve_tls`, `http_enable_tls` | `+ http` (`epoll`/`WSAPoll` Keep-Alive реактор + HTTPS TLS 1.2/1.3 + HSTS + Gzip + SSE + `/metrics`) |
 
 ---
 
-## 5. Команды CLI и запуск
+## 3. Команды CLI и запуск
 
 ```bash
-# Создать стартовый проект в текущей папке
-./vphpc init
-
-# Собрать нативный бинарник (Windows -> build/app-server.exe, Linux -> build/app-server)
-./vphpc build --prod
-
-# Собрать и сразу запустить
-./vphpc run
-
-# Вывести полностью автономный C++20 файл (компилируется без -Iruntime!)
-./vphpc emit index.php -o build/standalone.cpp
+vphpc init my-app --template api     # Создать стартовый проект (api | crud | ws | cli)
+vphpc select                         # Интерактивный выбор базовых пакетов
+vphpc check                          # Проверка типов и синтаксиса за миллисекунды
+vphpc test tests/                    # Нативный запуск юнит-тестов test_*()
+vphpc build --prod --argon2 --sqlite # Продакшн-сборка (-O3 + Multi-TU + PCH + strip)
+vphpc watch                          # Горячая пересборка при сохранении .php
+vphpc update                         # Самообновление vphpc с проверкой SHA-256
 ```
 
 ---
 
-## 6. Vondic Public API v1 (по API-ключу `X-API-Key`)
+## 4. Vondic Public API v1 (по API-ключу `X-API-Key`)
 
 Внутренние маршруты `/api/*` защищены от прямых запросов и доступны только с сайта Vondic.
 Для сторонних сайтов, бэкендов и ботов открыт **Public API v1** по заголовку `X-API-Key: vkey_...` (ваш личный ключ и ключи OAuth-приложений доступны в **Настройки → OAuth и Public API**).

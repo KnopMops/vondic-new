@@ -58,16 +58,17 @@
 
 ## Локальный запуск
 
-### 1. Скачайте компилятор `vphpc`
-Бинарники не хранятся в git-репозитории — скачайте свежий релиз со страницы [GitHub Releases](https://github.com/KnopMops/vondic-new/releases/tag/vphpc):
+### 1. Скачайте компилятор `vphpc` (`v2.4.0`)
+Бинарники не хранятся в git-репозитории — скачайте свежий релиз со страницы [GitHub Releases (`vphp-compilator` v2.4.0)](https://github.com/KnopMops/vphp-compilator/releases/tag/v2.4.0):
 - **Windows:** положите `vphpc.exe` в корень проекта (или добавьте в `PATH`).
 - **Linux:** положите `vphpc` в `/usr/local/bin/vphpc` (`chmod +x`).
 
-### 2. Подготовьте `.env` и PostgreSQL
+### 2. Подготовьте `.env`, PostgreSQL и Redis
 ```bash
 cp .env.example .env
-# Заполните PG_*, JWT_SECRET, VPROTO_MASTER_KEY, SMTP_*, ALLOWED_ORIGINS
-# Опционально: VPHP_HTTP_GZIP=true, VPHP_METRICS=true
+# Заполните PG_*, PG_POOL_SIZE=16, PG_SSLMODE=prefer, REDIS_*, REDIS_POOL_SIZE=16, REDIS_TLS,
+# JWT_SECRET, VPROTO_MASTER_KEY, SMTP_*, ALLOWED_ORIGINS
+# Опционально: VPHP_TLS_CERT / VPHP_TLS_KEY (встроенный HTTPS/WSS без Nginx), VPHP_HTTP_GZIP=true, VPHP_METRICS=true
 ```
 
 ```bash
@@ -94,7 +95,7 @@ cd frontend; npm install; npm run build; cd ..
 # Запуск сервера
 .\build\vondic-server.exe
 ```
-Сервер отдаёт интерфейс (`/web`) и API на **`http://127.0.0.1:8080`**, WebSocket на **`ws://127.0.0.1:8081`**.
+Сервер отдаёт интерфейс (`/web`), API и `/health` (с телеметрией пулов `pg_pool` / `redis_pool`) на **`http://127.0.0.1:8080`** (или **`https://`** при заданных `VPHP_TLS_CERT`/`VPHP_TLS_KEY`), WebSocket на **`ws://127.0.0.1:8081`** (или **`wss://`**).
 
 ---
 
