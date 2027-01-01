@@ -79,7 +79,7 @@ class Cache {
 
     public function set(string $key, string $value, int $ttlSec): void {
         $full = $this->prefix . ":" . $key;
-        if (cache_get("__vondic_redis_ok") === "1") {
+        if (cache_get("__vondic_redis_ready") === "1") {
             redis_set($full, $value, $ttlSec);
         }
         cache_set($full, $value, $ttlSec);
@@ -87,7 +87,7 @@ class Cache {
 
     public function put(string $key, string $value): void {
         $full = $this->prefix . ":" . $key;
-        if (cache_get("__vondic_redis_ok") === "1") {
+        if (cache_get("__vondic_redis_ready") === "1") {
             redis_set($full, $value, $this->defaultTtl);
         }
         cache_set($full, $value, $this->defaultTtl);
@@ -95,7 +95,7 @@ class Cache {
 
     public function get(string $key): string {
         $full = $this->prefix . ":" . $key;
-        if (cache_get("__vondic_redis_ok") === "1") {
+        if (cache_get("__vondic_redis_ready") === "1") {
             $val = redis_get($full);
             if ($val !== "") { return $val; }
         }
@@ -104,7 +104,7 @@ class Cache {
 
     public function forget(string $key): void {
         $full = $this->prefix . ":" . $key;
-        if (cache_get("__vondic_redis_ok") === "1") {
+        if (cache_get("__vondic_redis_ready") === "1") {
             redis_del($full);
         }
         cache_del($full);
