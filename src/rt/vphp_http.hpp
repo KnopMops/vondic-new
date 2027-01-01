@@ -318,7 +318,7 @@ inline void http_serve(int64_t port, HttpHandler handler) {
     bool strict_site_api = (strict_cfg == "true" || strict_cfg == "1");
     if (strtolower(env_get("VPHP_HTTP_GZIP")) == "false") http_set_gzip(false);
     if (strtolower(env_get("VPHP_METRICS")) == "true") http_enable_metrics(true);
-    log_info(std::string("Защита внутреннего API (только сайт Vondic): ") + (strict_site_api ? "ВКЛЮЧЕНА" : "выключена"));
+    log_info(std::string("Защита внутреннего API (STRICT_SITE_API): ") + (strict_site_api ? "ВКЛЮЧЕНА" : "выключена"));
 
     while (!shutdown_requested()) {
         fd_set rfds;
@@ -443,12 +443,22 @@ inline void http_serve(int64_t port, HttpHandler handler) {
                     "Permissions-Policy: camera=(self), microphone=(self), display-capture=(self)\r\n"
                     "X-XSS-Protection: 1; mode=block\r\n";
 
+                std::string gate_prefix = strtolower(env_get("SITE_GATE_PREFIX"));
+                if (gate_prefix.empty()) gate_prefix = "vphp";
+                std::string gate_client_hdr = "x-" + gate_prefix + "-client";
+                std::string gate_client_val = gate_prefix + "-web";
+                std::string gate_tok_hdr = "x-" + gate_prefix + "-gate";
+                std::string gate_cookie_name = gate_prefix + "_media_gate";
+                std::string gate_meta_name = gate_prefix + "-gate";
+
+                std::string csp_connect = env_get("VPHP_CSP_CONNECT_SRC");
+                if (csp_connect.empty()) csp_connect = "'self' ws: wss:";
                 std::string csp_header =
                     "Content-Security-Policy: default-src 'self'; script-src 'self'; "
                     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
                     "font-src 'self' https://fonts.gstatic.com; "
                     "img-src 'self' data: blob: https:; media-src 'self' blob: https:; "
-                    "connect-src 'self' ws: wss: https://vondic.ru https://*.vondic.ru wss://*.vondic.ru http://127.0.0.1:8080 http://127.0.0.1:8081 http://localhost:8080 http://localhost:8081 https://*.cloudpub.ru wss://*.cloudpub.ru; "
+                    "connect-src " + csp_connect + "; "
                     "frame-ancestors 'none'; base-uri 'self'; form-action 'self'\r\n";
 
                 if (content_len > max_allowed) {
@@ -511,7 +521,7 @@ inline void http_serve(int64_t port, HttpHandler handler) {
                 } else if (method == "GET" && clean_p == "/api/csrf") {
                     if (strict_site_api && !origin_ok) {
                         log_security("Блокировка /api/csrf с недоверенного источника: ip=" + real_ip + " origin=" + eff_origin);
-                        std::string err = R"({"error":"forbidden_origin","message":"Доступ разрешён только с сайта Vondic"})";
+                        std::string err = R"({"error":"forbidden_origin","message":"Доступ запрещён политикой Origin"})";
                         std::string resp = "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json; charset=utf-8\r\n" + sec_headers + conn_resp_hdr + "Content-Length: " + std::to_string(err.size()) + "\r\n\r\n" + err;
                         send_all(client_fd, resp.data(), resp.size());
                         log_http(method, clean_p, 403, steady_ms() - req_start_ms, real_ip);
@@ -521,7 +531,7 @@ inline void http_serve(int64_t port, HttpHandler handler) {
                         std::string resp =
                             "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\n" +
                             sec_headers +
-                            "Set-Cookie: vondic_media_gate=" + g + "; Path=/; HttpOnly; SameSite=Lax\r\n"
+                            "Set-Cookie: " + gate_cookie_name + "=" + g + "; Path=/; HttpOnly; SameSite=Lax\r\n"
                             "Cache-Control: no-store\r\n" + conn_resp_hdr +
                             "Content-Length: " + std::to_string(ok.size()) + "\r\n\r\n" + ok;
                         send_all(client_fd, resp.data(), resp.size());
@@ -530,10 +540,10 @@ inline void http_serve(int64_t port, HttpHandler handler) {
                 } else if (strict_site_api && is_internal_protected_api(clean_p) &&
                            !(method == "GET" && clean_p == "/oauth/authorize") &&
                            (!origin_ok ||
-                            extract_http_header(hdr_block, "x-vondic-client") != "vondic-web" ||
-                            !site_gate_verify(extract_http_header(hdr_block, "x-vondic-gate")))) {
+                            extract_http_header(hdr_block, gate_client_hdr) != gate_client_val ||
+                            !site_gate_verify(extract_http_header(hdr_block, gate_tok_hdr)))) {
                     log_security("Прямой доступ к скрытому API заблокирован: " + method + " " + clean_p + " ip=" + real_ip + " origin=" + eff_origin);
-                    std::string err = R"({"error":"forbidden_api_access","message":"Прямой доступ к внутреннему API запрещён. Используйте веб-интерфейс Vondic."})";
+                    std::string err = R"({"error":"forbidden_api_access","message":"Прямой доступ к внутреннему API запрещён"})";
                     std::string resp = "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json; charset=utf-8\r\n" + sec_headers + conn_resp_hdr + "Content-Length: " + std::to_string(err.size()) + "\r\n\r\n" + err;
                     send_all(client_fd, resp.data(), resp.size());
                     log_http(method, clean_p, 403, steady_ms() - req_start_ms, real_ip);
@@ -609,12 +619,12 @@ inline void http_serve(int64_t port, HttpHandler handler) {
                                          cache_get("jwt_blacklist:" + sha256_hex(bearer_tok)) != "1" &&
                                          !jwt_verify(bearer_tok, jwt_sec).empty();
                     bool has_site_gate = origin_ok &&
-                                         extract_http_header(hdr_block, "x-vondic-client") == "vondic-web" &&
-                                         site_gate_verify(extract_http_header(hdr_block, "x-vondic-gate"));
+                                         extract_http_header(hdr_block, gate_client_hdr) == gate_client_val &&
+                                         site_gate_verify(extract_http_header(hdr_block, gate_tok_hdr));
                     bool media_auth_ok = !strict_media || (has_site_gate && has_valid_jwt);
                     if (safe && !media_auth_ok) {
                         log_security("Отказ прямого доступа к медиа: " + fname + " ip=" + real_ip);
-                        std::string forb = R"({"error":"forbidden_media","message":"Прямой доступ к медиа запрещён. Просмотр доступен только авторизованным пользователям внутри Vondic."})";
+                        std::string forb = R"({"error":"forbidden_media","message":"Прямой доступ к медиа запрещён. Требуется авторизация."})";
                         std::string resp = "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json; charset=utf-8\r\n" + sec_headers + conn_resp_hdr + "Content-Length: " + std::to_string(forb.size()) + "\r\n\r\n" + forb;
                         send_all(client_fd, resp.data(), resp.size());
                         log_http(method, clean_p, 403, steady_ms() - req_start_ms, real_ip);
@@ -662,7 +672,7 @@ inline void http_serve(int64_t port, HttpHandler handler) {
                             std::string fdata((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
                             std::string mime = mime_for_path(target.string());
                             if (str_ends_with(target.string(), "index.html")) {
-                                std::string meta = "<meta name=\"vondic-gate\" content=\"" + site_gate_issue() + "\" />";
+                                std::string meta = "<meta name=\"" + gate_meta_name + "\" content=\"" + site_gate_issue() + "\" />";
                                 auto head_end = fdata.find("</head>");
                                 if (head_end != std::string::npos) fdata.insert(head_end, meta);
                             }

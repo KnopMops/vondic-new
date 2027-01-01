@@ -1,6 +1,6 @@
 [package]
 name = "vphpc"
-version = "2.2.1"
+version = "2.2.2"
 edition = "2021"
 description = "VPHP v2.0.0 — Native PHP 8.x to C++20 compiler with OpenSSL/scrypt/optional-Argon2id, HTTP/WS/Gzip/SSE/Prometheus/PostgreSQL/Redis/SQLite-PDO runtime and native LSP server"
 

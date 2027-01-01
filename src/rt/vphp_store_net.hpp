@@ -626,7 +626,8 @@ inline std::string kafka_build_produce_v3(
     kafka_be16(req, 0);        // api_key = Produce
     kafka_be16(req, 3);        // api_version = 3
     kafka_be32(req, corr_id);  // correlation_id
-    std::string cid = "vondic-vphp";
+    std::string cid = env_get("KAFKA_CLIENT_ID");
+    if (cid.empty()) cid = "vphp-client";
     kafka_be16(req, static_cast<int16_t>(cid.size()));
     req.append(cid);
     kafka_be16(req, -1);       // transactional_id = null
@@ -776,11 +777,13 @@ inline bool mail_send(const std::string& to, const std::string& subject, const s
 
     std::string via_kafka = strtolower(trim(env_get("MAIL_VIA_KAFKA")));
     bool strict_kafka = (via_kafka == "true" || via_kafka == "1");
-    bool kafka_ok = kafka_publish("vondic.mail", to, payload);
+    std::string mail_topic = env_get("MAIL_TOPIC");
+    if (mail_topic.empty()) mail_topic = "vphp.mail";
+    bool kafka_ok = kafka_publish(mail_topic, to, payload);
 
     if (strict_kafka) {
         if (kafka_ok) {
-            log_info("[mail] Задача отправлена в Kafka (topic=vondic.mail, id=" + mail_id + ") -> " + to + " | " + subject);
+            log_info("[mail] Задача отправлена в Kafka (topic=" + mail_topic + ", id=" + mail_id + ") -> " + to + " | " + subject);
         } else {
             log_error("[mail] MAIL_VIA_KAFKA=true, но Kafka выключена или KAFKA_BROKERS не задан!");
         }

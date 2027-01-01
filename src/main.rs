@@ -7,7 +7,7 @@ mod pkg;
 mod runtime_gen;
 mod typecheck;
 
-const VPHP_VERSION: &str = "2.2.1";
+const VPHP_VERSION: &str = "2.2.2";;
 static ARGON2_ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static SQLITE_ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const VPHP_IDE_STUBS: &str = include_str!("rt/vphp_stubs.php");
