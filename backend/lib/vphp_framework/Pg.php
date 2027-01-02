@@ -10,15 +10,14 @@ function pg_init_from_env(): bool {
         $port = 5432;
     }
     $poolSize = env_int("PG_POOL_SIZE");
-    if ($poolSize < 2) {
-        $poolSize = 16;
+    if ($poolSize >= 2) {
+        pg_set_pool_size($poolSize);
     }
-    pg_set_pool_size($poolSize);
-
     $sslMode = trim(env_get("PG_SSLMODE"));
     $sslRootCert = trim(env_get("PG_SSLROOTCERT"));
-    pg_set_sslmode($sslMode !== "" ? $sslMode : "prefer", $sslRootCert);
-
+    if ($sslMode !== "" || $sslRootCert !== "") {
+        pg_set_sslmode($sslMode !== "" ? $sslMode : "prefer", $sslRootCert);
+    }
     $user = env_get("PG_USER");
     $pass = env_get("PG_PASS");
     $db = env_get("PG_DB");
@@ -46,10 +45,40 @@ function pg_status(): string {
 }
 
 function pg_first_row(string $jsonArray): array {
-    if ($jsonArray === "[]" || $jsonArray === "") {
+    $s = trim($jsonArray);
+    if ($s === "" || $s === "[]" || substr($s, 0, 1) !== "[") {
         return [];
     }
-    $trimmed = str_replace("[", "", $jsonArray);
-    $trimmed = str_replace("]", "", $trimmed);
-    return json_decode($trimmed);
+    $n = strlen($s);
+    $start = -1;
+    $depth = 0;
+    $in_str = false;
+    $esc = false;
+    for ($i = 1; $i < $n; $i++) {
+        $c = substr($s, $i, 1);
+        if ($in_str) {
+            if ($esc) {
+                $esc = false;
+            } elseif ($c === "\\") {
+                $esc = true;
+            } elseif ($c === "\"") {
+                $in_str = false;
+            }
+            continue;
+        }
+        if ($c === "\"") {
+            $in_str = true;
+        } elseif ($c === "{") {
+            if ($start === -1) {
+                $start = $i;
+            }
+            $depth++;
+        } elseif ($c === "}") {
+            $depth--;
+            if ($depth === 0 && $start !== -1) {
+                return json_decode(substr($s, $start, $i - $start + 1));
+            }
+        }
+    }
+    return [];
 }

@@ -65,9 +65,13 @@ class Validator {
     public function intRange(string $field, int $min, int $max, string $label = ""): void {
         $v = $this->val($field);
         if ($v !== "") {
+            $name = ($label !== "") ? $label : $field;
+            if (preg_match("/^-?[0-9]+$/", $v) === 0) {
+                $this->addError("Поле '" . $name . "' должно быть целым числом");
+                return;
+            }
             $n = to_int($v);
             if ($n < $min || $n > $max) {
-                $name = ($label !== "") ? $label : $field;
                 $this->addError("Поле '" . $name . "' должно быть от " . strval($min) . " до " . strval($max));
             }
         }

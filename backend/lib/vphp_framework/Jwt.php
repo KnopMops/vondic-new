@@ -24,6 +24,10 @@ function jwt_parse(string $token): array {
     if ($token === "" || jwt_secret() === "") {
         return [];
     }
+    // [SEC-09] Always enforce revocation blacklist BEFORE cache or signature verification
+    if (jwt_is_revoked($token)) {
+        return [];
+    }
     $th = sha256_hex($token);
     // 1. Check sharded LRU+TTL cache first
     $cached = cache_get("jwt:" . $th);
@@ -48,12 +52,12 @@ function jwt_parse(string $token): array {
     return $claims;
 }
 
-function jwt_revoke_hash(string $tokenHash): void {
+function jwt_revoke_hash(string $tokenHash, int $ttlSeconds = 604800): void {
     if ($tokenHash === "") {
         return;
     }
     cache_del("jwt:" . $tokenHash);
-    cache_set("jwt_blacklist:" . $tokenHash, "1", 86400);
+    cache_set("jwt_blacklist:" . $tokenHash, "1", $ttlSeconds);
 }
 
 function jwt_revoke(string $token): void {
