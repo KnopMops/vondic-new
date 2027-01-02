@@ -1,7 +1,7 @@
 <?php
 
 function auth_hash_password(string $password): string {
-    return argon2id_native_hash($password, "");
+    return argon2_hash($password, "");
 }
 
 function auth_verify_password(string $password, string $storedHash): bool {
@@ -91,45 +91,33 @@ function auth_check_session_anomaly(string $username, array $info, string $exclu
         $uRow = pg_first_row($uq->selectJson());
         $email = $uRow["email"];
 
-        $msg = "Внимание! Возможно, ваш аккаунт @" . $username . " был взломан.\n\n"
-            . "Зафиксирован вход с нового IP-адреса или страны, не совпадающих с вашими другими сессиями:\n"
-            . "IP-адрес: " . $newIp . "\n"
-            . "Страна и город: " . $info["country"] . ", " . $info["city"] . " (" . $newCc . ")\n"
-            . "Устройство: " . $info["device"] . "\n"
-            . "Браузер: " . $info["browser"] . "\n"
-            . "Предыдущая сессия: " . $prev["ip"] . " (" . $prev["country"] . ", " . $prev["city"] . ")\n\n"
-            . "Если это были не вы, немедленно смените пароль и завершите неизвестные сессии в Настройках Vondic.";
+        $appName = env_get("APP_NAME");
+        if ($appName === "") {
+            $appName = "VPHP App";
+        }
+        $msg = "Security alert for account @" . $username . ":\n\n"
+            . "New login detected from a different IP/country:\n"
+            . "IP: " . $newIp . "\n"
+            . "Location: " . $info["country"] . ", " . $info["city"] . " (" . $newCc . ")\n"
+            . "Device: " . $info["device"] . " / " . $info["browser"] . "\n"
+            . "Previous session: " . $prev["ip"] . " (" . $prev["country"] . ", " . $prev["city"] . ")\n\n"
+            . "If this wasn't you, change your password and revoke unknown sessions immediately.";
 
         if ($email !== "") {
-            mail_send($email, "Vondic Безопасность: возможен взлом аккаунта @" . $username, $msg);
+            mail_send($email, $appName . " Security Alert: new login @" . $username, $msg);
         } else {
-            echo "[vondic-security] Аномальный вход @" . $username . " | IP=" . $newIp . " (" . $info["country"] . ", " . $info["city"] . ") | Почта не привязана\n";
-        }
-
-        // Also alert in system bot Vondic on /web session anomaly (login sends its own message with exact new sessionHash)
-        if (!$forceSend && $excludeHash !== "") {
-            $locTxt = $info["city"];
-            if ($info["country"] !== "") {
-                $locTxt = ($locTxt !== "") ? ($locTxt . ", " . $info["country"]) : $info["country"];
-            }
-            if ($locTxt === "") {
-                $locTxt = "Не определено";
-            }
-            $botAlert = "⚠️ Внимание! Возможно, ваш аккаунт @" . $username . " был взломан!\n\n"
-                . "Зафиксирована активность с нового IP или страны:\n"
-                . "IP-адрес: " . $newIp . "\n"
-                . "Локация: " . $locTxt . "\n"
-                . "Устройство: " . $info["device"] . " · " . $info["browser"] . "\n\n"
-                . "[bot_ui:{\"inline\":[[{\"text\":\"Это я\",\"callback_data\":\"sec_confirm:" . $excludeHash . "\",\"style\":\"success\"},{\"text\":\"Закрыть сессию\",\"callback_data\":\"sec_revoke:" . $excludeHash . "\",\"style\":\"danger\"}]]}]";
-            vondic_bot_notify($username, $botAlert, "⚠️ Возможен взлом аккаунта (IP " . $newIp . ")");
+            log_security("Session anomaly @" . $username . " | IP=" . $newIp . " (" . $info["country"] . ", " . $info["city"] . ")");
         }
     }
     return "true";
 }
 
 function auth_issue_token_with_info(string $userId, string $username, array $info): string {
-    // 10-year persistent session (Telegram-style, stored as SHA-256 hash in PostgreSQL!)
-    $token = jwt_create($userId, $username, 315360000);
+    $ttl = env_int("JWT_TTL_SEC");
+    if ($ttl <= 0) {
+        $ttl = 604800; // Default 7 days (override via JWT_TTL_SEC in .env)
+    }
+    $token = jwt_create($userId, $username, $ttl);
     $tokenHash = auth_hash_token($token);
     $now = now_ms();
     $ins = orm_table("sessions");
@@ -147,8 +135,9 @@ function auth_issue_token_with_info(string $userId, string $username, array $inf
         "created_at" => $now,
         "last_active" => $now
     ]);
-    // Cache active session in Redis for instant zero-latency auth lookup
-    rcache_set("sess:" . $tokenHash, $username, 3600);
+    // Cache active session in Redis, strictly bounded by JWT TTL (prevents short-TTL bypass)
+    $sessCacheTtl = ($ttl < 3600) ? $ttl : 3600;
+    rcache_set("sess:" . $tokenHash, $username, $sessCacheTtl);
     return $token;
 }
 

@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/backend-VPHP%20v1.0.4--alpha%20(C%2B%2B20)-6366f1?style=for-the-badge" alt="VPHP v1.0.4-alpha" />
+  <img src="https://img.shields.io/badge/backend-VPHP%20v1.0.0--beta%20(C%2B%2B20)-6366f1?style=for-the-badge" alt="VPHP v1.0.0-beta" />
   <img src="https://img.shields.io/badge/framework-VPHP%20Framework-ec4899?style=for-the-badge" alt="VPHP Framework" />
   <img src="https://img.shields.io/badge/frontend-React%2019%20%2B%20TypeScript-0ea5e9?style=for-the-badge" alt="React 19" />
   <img src="https://img.shields.io/badge/desktop-Tauri%20%2B%20PWA-8b5cf6?style=for-the-badge" alt="Tauri Desktop + PWA" />
@@ -40,19 +40,19 @@
 
 ---
 
-## Компилятор VPHP `v1.0.4-alpha` (`vphpc`)
+## Компилятор VPHP `v1.0.0-beta` (`vphpc`)
 
-Бэкенд Vondic написан на строгом диалекте PHP 8.x и компилируется в единый нативный C++20 бинарник собственным открытым компилятором **VPHP `v1.0.4-alpha`** (MIT License, репозиторий [`vphp-compilator`](https://github.com/KnopMops/vphp-compilator), базовые пакеты [`vphp-base-packages`](https://github.com/KnopMops/vphp-base-packages), [ROADMAP.md](https://github.com/KnopMops/vphp-compilator/blob/main/ROADMAP.md), ASan/UBSan + TSan + `libFuzzer` + `wrk` CI).
+Бэкенд Vondic написан на строгом диалекте PHP 8.x и компилируется в единый нативный C++20 бинарник собственным открытым компилятором **VPHP `v1.0.0-beta`** (MIT License, репозиторий [`vphp-compilator`](https://github.com/KnopMops/vphp-compilator), базовые пакеты [`vphp-base-packages`](https://github.com/KnopMops/vphp-base-packages), [ROADMAP.md](https://github.com/KnopMops/vphp-compilator/blob/main/ROADMAP.md), ASan/UBSan + TSan + `libFuzzer` + `wrk` CI).
 
-- **Скачать сборку компилятора (`v1.0.4-alpha`):** [GitHub Releases](https://github.com/KnopMops/vphp-compilator/releases)
+- **Скачать сборку компилятора (`v1.0.0-beta`):** [GitHub Releases](https://github.com/KnopMops/vphp-compilator/releases)
 - **Документация, честные ограничения Alpha и Docker-стенд:** [`vphp-compilator` → README.md](https://github.com/KnopMops/vphp-compilator/blob/main/README.md)
 - **Гайд по установке и Public API:** [docs/VPHP_SETUP_GUIDE.md](docs/VPHP_SETUP_GUIDE.md)
 
-### Что даёт VPHP `v1.0.4-alpha` проекту Vondic:
+### Что даёт VPHP `v1.0.0-beta` проекту Vondic:
 - **Одиночный бинарник без PHP-FPM:** AST tree-shaking включает только реально используемые модули рантайма (66 модулей, 516 функций бэкенда), вложенные типизированные `O(1)` массивы, настоящая `std::pmr` Request Arena (256 КБ/поток).
 - **Event-Driven HTTP (`epoll`+`eventfd` на Linux / `WSAPoll`+UDP wakeup на Windows):** idle Keep-Alive соединения паркуются вне потоков; SSL-терминация и автопродление сертификатов в продакшене выполняются через **Edge Nginx + Certbot**, в самом бинарнике работают нативный **Gzip**, **SSE/Chunked-стриминг**, **Prometheus `/metrics`** и live-телеметрия пулов в `/health`.
 - **Масштабируемые драйверы БД и кэша:** **PostgreSQL Wire v3** с пулом **16 слотов** (`PG_POOL_SIZE`, через PgBouncer / SCRAM-SHA-256 + RAII `ROLLBACK` незавершённых транзакций), **Redis 7** с пулом **16 слотов** (`REDIS_POOL_SIZE`), поддержкой Redis 6+ ACL (`REDIS_USER`) и **однопроходным pipelining** (`redis_incr_expire` для DoS/DDoS rate-limiting в 1 RTT вместо 2), lock-free WebSocket с JWT-аутентификацией и лимитами, Kafka, Native TLS SMTP.
-- **Безопасность (`v1.0.4-alpha` Security Hardening):** защита от **HTTP/1.1 Request Smuggling & CRLF Response Splitting**, **HTTP/2 Header Injection / Rapid Reset / CONTINUATION flood**, **SMTP dot-stuffing (RFC 5321)**, строгий JSON-разбор **JWT (`alg == HS256`, обязательный `exp`, `nbf`, `iat`, Redis + LRU blacklist)**, **SSRF single-DNS pinning** (0 вызовов `curl`), **`Argon2id` (`--argon2`)**, кроссплатформенный **AES-256-GCM (`vp2:` — OpenSSL + Win32 CNG)**, fail-closed **`crypto_random_bytes()`**, проверено **ASan/UBSan + TSan + `libFuzzer`** в CI.
+- **Безопасность (`v1.0.0-beta` Security Hardening):** защита от **HTTP/1.1 Request Smuggling & CRLF Response Splitting**, **HTTP/2 Header Injection / Rapid Reset / CONTINUATION flood**, **SMTP dot-stuffing (RFC 5321)**, строгий JSON-разбор **JWT (`alg == HS256`, обязательный `exp`, `nbf`, `iat`, Redis + LRU blacklist)**, **SSRF single-DNS pinning** (0 вызовов `curl`), **`Argon2id` (`--argon2`)**, кроссплатформенный **AES-256-GCM (`vp2:` — OpenSSL + Win32 CNG)**, fail-closed **`crypto_random_bytes()`**, проверено **ASan/UBSan + TSan + `libFuzzer`** в CI.
 
 ### Прямой тест в Docker (`vphpc bench -t 4 -c 64 -d 10`, PostgreSQL 16, 0 ошибок)
 
@@ -63,7 +63,7 @@
 | **FrankenPHP (Worker)** | 22 669 / `6.77 мс` | 22 392 / `6.85 мс` | 21 313 / `7.29 мс` | `53.78 MiB` |
 | **PHP-FPM 8.3 + Nginx** | 13 482 / `12.03 мс` | 13 205 / `13.14 мс` | 7 655 / `16.63 мс` | `37.36 MiB` |
 
-### Локальные замеры Vondic + VPHP `v1.0.4-alpha`
+### Локальные замеры Vondic + VPHP `v1.0.0-beta`
 
 | Метрика | Результат | Примечание |
 |---|---|---|
@@ -77,7 +77,7 @@
 
 ## Локальный запуск
 
-### 1. Скачайте компилятор `vphpc` (`v1.0.4-alpha`)
+### 1. Скачайте компилятор `vphpc` (`v1.0.0-beta`)
 Бинарники не хранятся в git-репозитории — скачайте сборку со страницы [GitHub Releases (`vphp-compilator`)](https://github.com/KnopMops/vphp-compilator/releases):
 - **Windows:** положите `vphpc.exe` в корень проекта (или добавьте в `PATH`).
 - **Linux:** положите `vphpc` в `/usr/local/bin/vphpc` (`chmod +x`).
@@ -108,7 +108,7 @@ docker run -d --name vondic-pg \
 # Сборка фронтенда
 cd frontend; npm install; npm run build; cd ..
 
-# Диагностика окружения, проверка и продакшн-сборка бэкенда через VPHP v1.0.4-alpha
+# Диагностика окружения, проверка и продакшн-сборка бэкенда через VPHP v1.0.0-beta
 .\vphpc.exe doctor --offline
 .\vphpc.exe check
 .\vphpc.exe build --prod
