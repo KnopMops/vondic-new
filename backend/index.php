@@ -18,6 +18,7 @@ require_once "models/CallRoomModel.php";
 require_once "router.php";
 
 env_load(".env");
+log_info("Vondic Backend запущен (компилятор VPHP v" . vphp_version() . ")");
 $redisOk = vondic_redis_init();
 metrics_gauge("vondic_redis_connected", $redisOk ? 1.0 : 0.0);
 
@@ -30,7 +31,7 @@ if ($pgOk) {
     log_warn("PostgreSQL недоступен, работаем на встроенном Store + LRU кэше");
 }
 
-// VPHP v2.4.0 Production HTTP features (epoll/WSAPoll Keep-Alive reactor + optional native TLS 1.2/1.3)
+// VPHP v1.0.0-beta Production HTTP features (non-blocking epoll/WSAPoll Keep-Alive reactor + optional native TLS 1.2/1.3)
 $gzipEnabled = strtolower(env_get("VPHP_HTTP_GZIP")) !== "false";
 http_set_gzip($gzipEnabled);
 $metricsEnabled = strtolower(env_get("VPHP_METRICS")) === "true";
