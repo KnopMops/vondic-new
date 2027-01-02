@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/backend-VPHP%20v1.0.0--alpha%20(C%2B%2B20)-6366f1?style=for-the-badge" alt="VPHP v1.0.4-alpha" />
+  <img src="https://img.shields.io/badge/backend-VPHP%20v1.0.4--alpha%20(C%2B%2B20)-6366f1?style=for-the-badge" alt="VPHP v1.0.4-alpha" />
   <img src="https://img.shields.io/badge/framework-VPHP%20Framework-ec4899?style=for-the-badge" alt="VPHP Framework" />
   <img src="https://img.shields.io/badge/frontend-React%2019%20%2B%20TypeScript-0ea5e9?style=for-the-badge" alt="React 19" />
   <img src="https://img.shields.io/badge/desktop-Tauri%20%2B%20PWA-8b5cf6?style=for-the-badge" alt="Tauri Desktop + PWA" />
@@ -52,7 +52,7 @@
 - **Одиночный бинарник без PHP-FPM:** AST tree-shaking включает только реально используемые модули рантайма (66 модулей, 516 функций бэкенда), вложенные типизированные `O(1)` массивы, настоящая `std::pmr` Request Arena (256 КБ/поток).
 - **Event-Driven HTTP (`epoll`+`eventfd` на Linux / `WSAPoll`+UDP wakeup на Windows):** idle Keep-Alive соединения паркуются вне потоков; SSL-терминация и автопродление сертификатов в продакшене выполняются через **Edge Nginx + Certbot**, в самом бинарнике работают нативный **Gzip**, **SSE/Chunked-стриминг**, **Prometheus `/metrics`** и live-телеметрия пулов в `/health`.
 - **Масштабируемые драйверы БД и кэша:** **PostgreSQL Wire v3** с пулом **16 слотов** (`PG_POOL_SIZE`, через PgBouncer / SCRAM-SHA-256 + RAII `ROLLBACK` незавершённых транзакций), **Redis 7** с пулом **16 слотов** (`REDIS_POOL_SIZE`), поддержкой Redis 6+ ACL (`REDIS_USER`) и **однопроходным pipelining** (`redis_incr_expire` для DoS/DDoS rate-limiting в 1 RTT вместо 2), lock-free WebSocket с JWT-аутентификацией и лимитами, Kafka, Native TLS SMTP.
-- **Эталонная безопасность (`v2.9.0` Security Hardening):** защита от **HTTP/1.1 Request Smuggling (RFC 9112)**, **Slowloris на теле запроса**, **HTTP/2 Rapid Reset (CVE-2023-44487)** и **`CONTINUATION` flood (CVE-2024-27316)**, строгий JSON-разбор **JWT `alg == HS256` и корневого `exp`**, пост-DNS **SSRF-защита** (0 вызовов `curl`), **`Argon2id` (`--argon2`)**, **AES-256-GCM (`vp2:`)**, **`BCryptGenRandom`** на Windows, проверено **ASan/UBSan + TSan + `libFuzzer`** в CI.
+- **Безопасность (`v1.0.4-alpha` Security Hardening):** защита от **HTTP/1.1 Request Smuggling & CRLF Response Splitting**, **HTTP/2 Header Injection / Rapid Reset / CONTINUATION flood**, **SMTP dot-stuffing (RFC 5321)**, строгий JSON-разбор **JWT (`alg == HS256`, обязательный `exp`, `nbf`, `iat`, Redis + LRU blacklist)**, **SSRF single-DNS pinning** (0 вызовов `curl`), **`Argon2id` (`--argon2`)**, кроссплатформенный **AES-256-GCM (`vp2:` — OpenSSL + Win32 CNG)**, fail-closed **`crypto_random_bytes()`**, проверено **ASan/UBSan + TSan + `libFuzzer`** в CI.
 
 ### Прямой тест в Docker (`vphpc bench -t 4 -c 64 -d 10`, PostgreSQL 16, 0 ошибок)
 
@@ -139,20 +139,19 @@ cd frontend; npm install; npm run build; cd ..
 │   ├── python/vondic_bot/      # aiogram-style Python Bot SDK
 │   └── php/vondic_bot.php      # Компилируемый VPHP Bot SDK
 ├── vphp.cfg                    # Конфигурация компилятора VPHP
-└── LICENSE                     # Раздельная лицензия (Vondic / VPHP)
+└── LICENSE                     # PolyForm Noncommercial License 1.0.0 (Vondic) / MIT (VPHP)
 ```
 
 ---
 
 ## Лицензия / License
 
-Проект использует раздельную лицензию ([LICENSE](LICENSE)):
-
-### 1. Мессенджер Vondic — **Только просмотр исходного кода (All Rights Reserved)**
-- Исходный код мессенджера Vondic открыт **исключительно для просмотра и личного ознакомления**.
-- **Запрещено** продавать, перепродавать, сублицензировать, хостить в публичный доступ или распространять исходный код / бинарники проекта Vondic третьим лицам без письменного согласия правообладателя.
+### 1. Мессенджер Vondic — **PolyForm Noncommercial License 1.0.0** (`PolyForm-Noncommercial-1.0.0`)
+- Стандартная проверенная лицензия [PolyForm Noncommercial 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0) ([LICENSE](LICENSE)).
+- Разрешено **только личное и некоммерческое использование** (просмотр, изучение, тестирование, учебные/исследовательские цели).
+- **Запрещено** коммерческое использование, продажа, перепродажа, монетизация и коммерческий хостинг/SaaS без письменного разрешения правообладателя.
 
 ### 2. Компилятор VPHP (`vphpc`) — **MIT License (Open Source)**
-- Компилятор **VPHP (`vphpc`)**, его рантайм, базовые пакеты и расширение VS Code распространяются под стандартной открытой лицензией **MIT** ([`vphp-compilator/LICENSE`](https://github.com/KnopMops/vphp-compilator/blob/main/LICENSE)).
+- Компилятор **VPHP (`vphpc`)**, его рантайм, базовые пакеты и расширение VS Code распространяются в отдельных репозиториях под стандартной открытой лицензией **MIT** ([`vphp-compilator/LICENSE`](https://github.com/KnopMops/vphp-compilator/blob/main/LICENSE)).
 
 Полный текст условий: [LICENSE](LICENSE).

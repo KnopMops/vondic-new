@@ -1,89 +1,121 @@
-VONDIC & VPHP DUAL LICENSE
-Copyright (c) 2026 Vondic (KnopMops). All Rights Reserved.
+PolyForm Noncommercial License 1.0.0
 
-================================================================================
-РУССКАЯ ВЕРСИЯ
-================================================================================
+https://polyformproject.org/licenses/noncommercial/1.0.0
+SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
-Данная лицензия разделяет условия использования на две части:
-  ЧАСТЬ A — Мессенджер и проект Vondic (строго только просмотр исходного кода)
-  ЧАСТЬ B — Компилятор VPHP (vphpc) (лицензия MIT — свободный Open Source)
+Copyright (c) 2026-2027 Vondic (KnopMops). All Rights Reserved.
 
---------------------------------------------------------------------------------
-ЧАСТЬ A: ПРОЕКТ VONDIC (ТОЛЬКО ПРОСМОТР ИСХОДНОГО КОДА — ALL RIGHTS RESERVED)
---------------------------------------------------------------------------------
-Относится ко всему проекту Vondic (backend/, frontend/, sdk/, конфигурациям,
-дизайну, архитектуре, логотипам и бренду Vondic, за исключением компилятора VPHP).
-
-1. Разрешённое использование
-   Правообладатель предоставляет ограниченное, неисключительное, отзывное право
-   исключительно на ПРОСМОТР и ознакомление с исходным кодом проекта Vondic в
-   личных некоммерческих учебных целях.
-
-2. Строгие запреты для проекта Vondic
-   Без предварительного явного письменного разрешения правообладателя СТРОГО
-   ЗАПРЕЩАЕТСЯ:
-   - Продавать, перепродавать, сдавать в аренду, сублицензировать или любым
-     иным способом монетизировать сервис Vondic, его исходный код, бинарные
-     сборки или производные работы.
-   - Выкладывать, публиковать, размещать (хостить) или предоставлять сервис
-     Vondic (в исходном или изменённом виде) в публичный / общий доступ
-     (включая публичные серверы, SaaS-платформы, веб-сайты, приложения,
-     зеркала и публичные форки, распространяемые третьим лицам).
-   - Распространять, копировать или передавать исходный код либо собранные
-     исполняемые файлы проекта Vondic третьим лицам.
-   - Удалять или изменять уведомления об авторских правах и данную лицензию.
-
---------------------------------------------------------------------------------
-ЧАСТЬ B: КОМПИЛЯТОР VPHP / vphpc (MIT LICENSE)
---------------------------------------------------------------------------------
-Компилятор VPHP (vphpc), его рантайм, базовые пакеты и расширение VS Code
-распространяются на условиях стандартной открытой лицензии MIT:
+Note: The VPHP Compiler (vphpc), its runtime, base packages, and VS Code
+extension are maintained in separate repositories under the MIT License:
 https://github.com/KnopMops/vphp-compilator/blob/main/LICENSE
 
---------------------------------------------------------------------------------
-ОТКАЗ ОТ ГАРАНТИЙ
---------------------------------------------------------------------------------
-Обе части предоставляются «КАК ЕСТЬ» (AS IS), без каких-либо явных или
-подразумеваемых гарантий.
-
-================================================================================
-ENGLISH VERSION
 ================================================================================
 
-This license is split into two distinct parts:
-  PART A — Vondic Messenger Project (Source-View Only — All Rights Reserved)
-  PART B — VPHP Compiler (vphpc) (MIT License — Open Source)
+Acceptance
 
---------------------------------------------------------------------------------
-PART A: VONDIC PROJECT (SOURCE-VIEW ONLY — ALL RIGHTS RESERVED)
---------------------------------------------------------------------------------
-Applies to the entire Vondic messenger project (backend/, frontend/, sdk/,
-design, branding, and assets — excluding the VPHP Compiler).
+In order to get any license under these terms, you must agree to them as both
+strict obligations and conditions to all your licenses.
 
-1. Permitted Use
-   You are granted a limited, non-exclusive, revocable right SOLELY to view
-   and read the source code of Vondic for personal, non-commercial study.
+Copyright License
 
-2. Strictly Prohibited Actions
-   Without prior explicit written consent from the copyright holder, you may NOT:
-   - Sell, resell, rent, lease, sublicense, or commercially exploit Vondic,
-     its source code, compiled binaries, or any derivative works.
-   - Publish, host, deploy, operate, or make the Vondic service (in original
-     or modified form) publicly accessible (including public servers, SaaS,
-     websites, apps, or public mirrors).
-   - Redistribute or transfer Vondic source code or binaries in whole or part.
-   - Remove or alter copyright notices or this license.
+The licensor grants you a copyright license for the software to do everything
+you might do with the software that would otherwise infringe the licensor's
+copyright in it for any permitted purpose. However, you may only distribute the
+software according to Distribution License and make changes or new works based
+on the software according to Changes and New Works License.
 
---------------------------------------------------------------------------------
-PART B: VPHP COMPILER / vphpc (MIT LICENSE)
---------------------------------------------------------------------------------
-The VPHP Compiler (vphpc), its runtime, base packages, and VS Code extension
-are licensed under the standard OSI-approved MIT License:
-https://github.com/KnopMops/vphp-compilator/blob/main/LICENSE
+Distribution License
 
---------------------------------------------------------------------------------
-DISCLAIMER
---------------------------------------------------------------------------------
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED.
+The licensor grants you an additional copyright license to distribute copies of
+the software. Your license to distribute covers distributing the software with
+changes and new works permitted under Changes and New Works License.
+
+Notices
+
+You must ensure that anyone who gets a copy of any part of the software from you
+also gets a copy of these terms or the URL for them above, as well as copies of
+any plain-text lines beginning with `Required Notice:` that the licensor
+provided with the software. For example:
+
+> Required Notice: Copyright (c) 2026-2027 Vondic (KnopMops) (https://github.com/KnopMops/vondic-new)
+
+Changes and New Works License
+
+The licensor grants you an additional copyright license to make changes and new
+works based on the software for any permitted purpose.
+
+Patent License
+
+The licensor grants you a patent license for the software that covers patent
+claims the licensor can license, or becomes able to license, that you would
+infringe by using the software.
+
+Noncommercial Purposes
+
+Any noncommercial purpose is a permitted purpose.
+
+Personal Uses
+
+Personal use for research, experiment, and testing for the benefit of public
+knowledge, personal study, private entertainment, hobby projects, amateur
+pursuits, or religious observance, without any anticipated commercial
+application, is use for a permitted purpose.
+
+Noncommercial Organizations
+
+Use by any charitable organization, educational institution, public research
+organization, public safety or health organization, environmental protection
+organization, or government institution is use for a permitted purpose
+regardless of the source of funding or obligations resulting from the funding.
+
+Fair Use
+
+You may have "fair use" rights for the software under the law. These terms do
+not limit them.
+
+No Other Rights
+
+These terms do not allow you to sublicense or transfer any of your licenses to
+anyone else, or prevent the licensor from granting licenses to anyone else.
+These terms do not imply any other licenses.
+
+Patent Defense
+
+If you make any written claim that the software infringes or contributes to
+infringement of any patent, your patent license for the software granted under
+these terms ends immediately. If your company makes such a claim, your patent
+license ends immediately for work on behalf of your company.
+
+Violations
+
+The first time you are notified in writing that you have violated any of these
+terms, or done anything with the software not covered by your licenses, your
+licenses can nonetheless continue if you come into full compliance with these
+terms, and take practical steps to correct past violations, within 32 days of
+receiving notice. Otherwise, all your licenses end immediately.
+
+No Liability
+
+***As far as the law allows, the software comes as is, without any warranty or
+condition, and the licensor will not be liable to you for any damages arising
+out of these terms or the use or nature of the software, under any kind of
+legal claim.***
+
+Definitions
+
+The **licensor** is the individual or entity offering these terms, and the
+**software** is the software the licensor makes available under these terms.
+
+**You** refers to the individual or entity agreeing to these terms.
+
+**Your company** is any legal entity, sole proprietorship, or other kind of
+organization that you work for, plus all organizations that have control over,
+are under the control of, or are under common control with that organization.
+**Control** means ownership of substantially all the assets of an entity, or the
+power to direct its management and policies by vote, contract, or otherwise.
+Control can be direct or indirect.
+
+**Your licenses** are all the licenses granted to you for the software under
+these terms.
+
+**Use** means anything you do with the software requiring one of your licenses.
