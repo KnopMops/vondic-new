@@ -59,7 +59,7 @@ function jwt_revoke_hash(string $tokenHash, int $ttlSeconds = 604800): void {
     cache_del("jwt:" . $tokenHash);
     cache_set("jwt_blacklist:" . $tokenHash, "1", $ttlSeconds);
     if (env_get("REDIS_HOST") !== "") {
-        redis_setex("jwt_blacklist:" . $tokenHash, $ttlSeconds, "1");
+        redis_set("jwt_blacklist:" . $tokenHash, "1", $ttlSeconds);
     }
 }
 
