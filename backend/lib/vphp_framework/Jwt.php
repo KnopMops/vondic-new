@@ -58,6 +58,9 @@ function jwt_revoke_hash(string $tokenHash, int $ttlSeconds = 604800): void {
     }
     cache_del("jwt:" . $tokenHash);
     cache_set("jwt_blacklist:" . $tokenHash, "1", $ttlSeconds);
+    if (env_get("REDIS_HOST") !== "") {
+        redis_setex("jwt_blacklist:" . $tokenHash, $ttlSeconds, "1");
+    }
 }
 
 function jwt_revoke(string $token): void {
@@ -71,5 +74,15 @@ function jwt_is_revoked(string $token): bool {
     if ($token === "") {
         return false;
     }
-    return cache_get("jwt_blacklist:" . sha256_hex($token)) === "1";
+    $th = sha256_hex($token);
+    if (cache_get("jwt_blacklist:" . $th) === "1") {
+        return true;
+    }
+    if (env_get("REDIS_HOST") !== "") {
+        if (redis_get("jwt_blacklist:" . $th) === "1") {
+            cache_set("jwt_blacklist:" . $th, "1", 3600);
+            return true;
+        }
+    }
+    return false;
 }
